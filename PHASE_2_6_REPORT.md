@@ -190,7 +190,7 @@ Verification on the locked environment:
 - Docs updated fail-closed: `README.md` security model now declares the verified 0.10.21 pin
   and the re-verify-on-bump policy; `main.py` and `model_store.py` docstrings aligned.
 
-Commit: `d30c4d1` (dependency change + docs).
+Commit: `5d8aa2f` (dependency change + docs).
 
 **Residual notes.** Performance: 0.10.21 detect is ~2× slower than 0.10.35 (10.5 ms vs 5.4 ms
 median, still >30 FPS headroom). Live-camera smoke test still requires a TCC-granted app
