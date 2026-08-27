@@ -1,0 +1,22 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+build/
+dist/
+.venv/
+
+# Tooling
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+
+# Third-party reference repo (READ-ONLY, never part of this repo's history)
+reference/
+
+# Model cache (downloaded artifact, integrity-checked at runtime anyway)
+models/
+*.task
+
+# OS
+.DS_Store

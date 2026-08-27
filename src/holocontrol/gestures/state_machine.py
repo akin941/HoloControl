@@ -1,0 +1,422 @@
+"""Gesture state machine: hysteresis, debounce, and per-hand tracking.
+
+Phase 2.4: Ready-pinch bug fix + temporal trajectory + hold flicker safety.
+
+State machine (pinch action):
+  UNARMED    - hand just appeared, must observe FAR first
+  FAR_ARMED  - hand observed FAR, ready to detect closing
+  CLOSING    - ratio below enter threshold, waiting for confirmation
+  PINCHED    - contact confirmed, action emitted
+  HOLD       - contact maintained
+  RELEASING  - contact lost, waiting for confirmation to release
+
+Key behaviors:
+  - UNARMED: hand appears with ratio already below ENTER -> no PINCH.
+    Must observe ratio above EXIT first, then transitions to FAR_ARMED.
+  - Temporal trajectory: closing must show decreasing ratio, not just
+    hovering near threshold.
+  - Hold flicker safety: HOLD exit requires multiple consecutive frames
+    above EXIT threshold before transitioning to RELEASING.
+  - PINCH_RELEASE emitted once, then ACTION NONE.
+"""
+
+from __future__ import annotations
+
+from holocontrol import config
+from holocontrol.gestures.detector import (
+    classify_pose,
+    compute_gesture_scores,
+    compute_pose_scores,
+)
+from holocontrol.gestures.geometry import compute_features
+from holocontrol.gestures.types import (
+    Action,
+    CalibrationProfile,
+    Gesture,
+    GestureReading,
+    HandFeatures,
+    Pose,
+)
+from holocontrol.vision.landmarks import Hand
+
+
+class _PinchStateMachine:
+    """Temporal PINCH action detector with ready-pinch safety.
+
+    States:
+      UNARMED    - hand just appeared, must observe FAR first
+      FAR_ARMED  - hand observed FAR, ready to detect closing
+      CLOSING    - ratio below enter, waiting for confirmation
+      PINCHED    - contact confirmed, action emitted
+      HOLD       - contact maintained
+      RELEASING  - contact lost, waiting for confirmation to release
+
+    Ready-pinch safety: if hand appears with ratio already below ENTER,
+    the state machine stays UNARMED until ratio rises above EXIT.  This
+    prevents false PINCH_HOLD when a hand enters the frame already pinched.
+
+    Phase 2.5 contact fusion:
+      A frame only counts toward PINCH when BOTH the calibrated global 2D
+      contact (contact_2d < ENTER) AND the local fingertip gap agree.  A
+      NEAR-but-not-touching hand has a large tip gap even if the global
+      ratio dips low, so LOCAL + GLOBAL must agree before arming.
+    """
+
+    UNARMED = "UNARMED"
+    FAR_ARMED = "FAR_ARMED"
+    CLOSING = "CLOSING"
+    PINCHED = "PINCHED"
+    HOLD = "HOLD"
+    RELEASING = "RELEASING"
+
+    def __init__(self, profile: CalibrationProfile | None = None) -> None:
+        self._profile = profile or CalibrationProfile()
+        self._state = self.UNARMED
+        self._confirm_count = 0
+        self._blocked = False
+        self._hold_exit_count = 0
+        # Temporal trajectory: recent contact_2d values.
+        self._trajectory: list[float] = []
+
+    @property
+    def state(self) -> str:
+        return self._state
+
+    @property
+    def active(self) -> bool:
+        return self._state in (self.PINCHED, self.HOLD)
+
+    @property
+    def armed(self) -> bool:
+        return self._state in (self.FAR_ARMED, self.CLOSING)
+
+    def _record_trajectory(self, contact_2d: float) -> None:
+        """Record contact_2d for temporal trajectory analysis."""
+        self._trajectory.append(contact_2d)
+        max_traj = config.PINCH_TRAJECTORY_FRAMES
+        if len(self._trajectory) > max_traj:
+            self._trajectory = self._trajectory[-max_traj:]
+
+    def _is_closing(self) -> bool:
+        """Check if the temporal trajectory shows a closing trend.
+
+        Returns True if the ratio has been generally decreasing over the
+        trajectory window (not just hovering near threshold).
+        """
+        traj = self._trajectory
+        if len(traj) < 3:
+            return True  # Not enough data, allow.
+
+        # Check if the overall trend is decreasing.
+        # Compare first third average to last third average.
+        n = len(traj)
+        third = max(1, n // 3)
+        early_avg = sum(traj[:third]) / third
+        late_avg = sum(traj[-third:]) / third
+
+        # Late should be lower (closing) or not much higher.
+        increase = late_avg - early_avg
+        return increase <= config.PINCH_TRAJECTORY_MAX_INCREASE
+
+    def update(
+        self,
+        contact_2d: float,
+        support_3d: float,
+        pose: Pose,
+        local_gap: float = 0.0,
+    ) -> Action:
+        """Advance the state machine and return the current action event.
+
+        `local_gap` (Phase 2.5) normalizes the tip-tip spacing by distal
+        phalanx length; both global contact_2d AND local_gap must agree
+        below their enter thresholds for a frame to count toward arming.
+        """
+        self._blocked = pose in (Pose.FIST, Pose.TWO_FINGER)
+        self._record_trajectory(contact_2d)
+
+        profile = self._profile
+        effective_enter = profile.contact_enter_2d
+        if support_3d > 0.0:
+            effective_enter = min(
+                effective_enter + config.PINCH_3D_SUPPORT_BONUS,
+                effective_enter * 1.5,
+            )
+        exit_threshold = profile.contact_exit_2d
+
+        def contact_frame() -> bool:
+            """Both global ratio AND local gap agree on genuine contact."""
+            if contact_2d < effective_enter and local_gap < profile.local_gap_enter:
+                return True
+            # Global contact with a large local gap is NEAR, not a pinch.
+            return False
+
+        confirm = config.PINCH_ACTION_CONFIRM_FRAMES
+        exit_confirm = config.PINCH_HOLD_EXIT_CONFIRM_FRAMES
+
+        if self._state == self.UNARMED:
+            # Must observe ratio above EXIT before arming is possible.
+            if contact_2d > exit_threshold:
+                self._state = self.FAR_ARMED
+                self._confirm_count = 0
+                self._trajectory = []  # Don't seed from UNARMED transition.
+                return Action.NONE
+            # Still below EXIT -> stay UNARMED.
+            return Action.NONE
+
+        if self._state == self.FAR_ARMED:
+            if self._blocked:
+                return Action.NONE
+            if contact_frame():
+                self._confirm_count += 1
+                if self._confirm_count >= confirm:
+                    # Check temporal trajectory before arming.
+                    if self._is_closing():
+                        self._state = self.CLOSING
+                        self._confirm_count = 0
+                        return Action.NONE
+                    # Not closing -> stay FAR_ARMED, reset.
+                    self._confirm_count = 0
+            else:
+                self._confirm_count = 0
+            return Action.NONE
+
+        if self._state == self.CLOSING:
+            if contact_frame():
+                self._confirm_count += 1
+                if self._confirm_count >= confirm:
+                    self._state = self.PINCHED
+                    self._confirm_count = 0
+                    self._hold_exit_count = 0
+                    return Action.PINCH_START
+            elif contact_2d > exit_threshold:
+                self._state = self.FAR_ARMED
+                self._confirm_count = 0
+                return Action.NONE
+            else:
+                self._confirm_count = 0
+            return Action.NONE
+
+        if self._state == self.PINCHED:
+            if contact_2d > exit_threshold:
+                self._hold_exit_count += 1
+                if self._hold_exit_count >= exit_confirm:
+                    self._state = self.RELEASING
+                    self._confirm_count = 0
+                    self._hold_exit_count = 0
+                    return Action.NONE
+                return Action.NONE  # Not confirmed yet.
+            self._hold_exit_count = 0
+            self._state = self.HOLD
+            return Action.PINCH_HOLD
+
+        if self._state == self.HOLD:
+            if contact_2d > exit_threshold:
+                self._hold_exit_count += 1
+                if self._hold_exit_count >= exit_confirm:
+                    self._state = self.RELEASING
+                    self._confirm_count = 0
+                    self._hold_exit_count = 0
+                    return Action.NONE  # Transition frame.
+                return Action.PINCH_HOLD  # Not confirmed yet.
+            self._hold_exit_count = 0
+            return Action.PINCH_HOLD
+
+        if self._state == self.RELEASING:
+            if contact_frame():
+                self._state = self.HOLD
+                self._confirm_count = 0
+                self._hold_exit_count = 0
+                return Action.PINCH_HOLD
+            self._confirm_count += 1
+            if self._confirm_count >= confirm:
+                self._state = self.FAR_ARMED
+                self._confirm_count = 0
+                self._trajectory = [contact_2d]
+                return Action.PINCH_RELEASE
+            return Action.NONE
+
+        # Should not reach here.
+        self._state = self.UNARMED
+        self._confirm_count = 0
+        return Action.NONE
+
+    def reset(self) -> None:
+        self._state = self.UNARMED
+        self._confirm_count = 0
+        self._blocked = False
+        self._hold_exit_count = 0
+        self._trajectory = []
+
+
+class HandGestureTracker:
+    """Full per-hand pipeline: features -> pose EMA + pinch action -> reading."""
+
+    def __init__(self, profile: CalibrationProfile | None = None) -> None:
+        self._pinch_sm = _PinchStateMachine(profile=profile)
+        self._smoothed: dict[Gesture, float] = {g: 0.0 for g in Gesture}
+        self._has_history = False
+        self._frames_since_appear = 0
+        self._last_pinch_action = Action.NONE
+        self._hold_count = 0
+
+    def update(self, hand: Hand | None) -> GestureReading:
+        if hand is None:
+            return self._reset_and_report_none()
+
+        features = compute_features(hand.points, hand.world_landmarks)
+
+        # --- Pose pipeline: EMA-smoothed scores ---
+        alpha = config.EMA_ALPHA
+        new_scores = compute_gesture_scores(features)
+        if not self._has_history:
+            self._smoothed = dict(new_scores)
+            self._has_history = True
+        else:
+            for gesture in new_scores:
+                self._smoothed[gesture] = (
+                    alpha * new_scores[gesture]
+                    + (1 - alpha) * self._smoothed.get(gesture, 0.0)
+                )
+
+        self._frames_since_appear += 1
+        pose = self._classify_pose_from_smoothed(features)
+
+        # --- Action pipeline: PINCH state machine ---
+        action = self._pinch_sm.update(
+            contact_2d=features.pinch_contact_2d,
+            support_3d=features.pinch_support_3d,
+            pose=pose,
+            local_gap=features.thumb_index_local_gap,
+        )
+
+        # Track PINCH_HOLD continuity for the action field.
+        if action == Action.PINCH_HOLD:
+            self._hold_count += 1
+        else:
+            self._hold_count = 0
+
+        # --- Build combined legacy Gesture ---
+        gesture = self._combine_gesture(pose, action)
+
+        return GestureReading(
+            gesture=gesture,
+            raw_gesture=gesture,
+            pose=pose,
+            action=action,
+            pinch_ratio=features.pinch_ratio,
+            middle_pinch_ratio=features.middle_pinch_ratio,
+            index_extended=features.index_extended,
+            middle_extended=features.middle_extended,
+            ring_extended=features.ring_extended,
+            pinky_extended=features.pinky_extended,
+            pinch_2d=features.pinch_2d,
+            pinch_3d=features.pinch_3d,
+            middle_pinch_2d=features.middle_pinch_2d,
+            middle_pinch_3d=features.middle_pinch_3d,
+            thumb_index_dist=features.thumb_index_dist,
+            thumb_middle_dist=features.thumb_middle_dist,
+            thumb_ring_dist=features.thumb_ring_dist,
+            thumb_pinky_dist=features.thumb_pinky_dist,
+            point_score=features.point_score,
+            fist_score=features.fist_score,
+            pinch_score=0.0,
+            middle_pinch_score=0.0,
+            two_finger_score=features.two_finger_score,
+            open_palm_score=features.open_palm_score,
+            index_curl=features.index_curl,
+            middle_curl=features.middle_curl,
+            ring_curl=features.ring_curl,
+            pinky_curl=features.pinky_curl,
+            pinch_contact_2d=features.pinch_contact_2d,
+            pinch_support_3d=features.pinch_support_3d,
+            pinch_state=self._pinch_sm.state,
+            point_2d_evidence=features.point_2d_evidence,
+            point_3d_evidence=features.point_3d_evidence,
+            fist_2d_evidence=features.fist_2d_evidence,
+            fist_3d_evidence=features.fist_3d_evidence,
+            fist_veto=features.fist_veto,
+            thumb_index_local_gap=features.thumb_index_local_gap,
+        )
+
+    def _classify_pose_from_smoothed(self, features: HandFeatures) -> Pose:
+        """Select pose from EMA-smoothed scores with winner margin check."""
+        if self._frames_since_appear < config.GESTURE_CONFIRM_FRAMES:
+            return Pose.UNKNOWN
+
+        # Apply veto to FIST score in EMA smoothing.
+        fist_score = self._smoothed.get(Gesture.FIST, 0.0)
+        if features.fist_veto:
+            fist_score = 0.0
+
+        candidates = {
+            Pose.FIST: fist_score,
+            Pose.TWO_FINGER: self._smoothed.get(Gesture.TWO_FINGER, 0.0),
+            Pose.POINT: self._smoothed.get(Gesture.POINT, 0.0),
+            Pose.OPEN_PALM: self._smoothed.get(Gesture.OPEN_PALM, 0.0),
+        }
+        sorted_scores = sorted(candidates.items(), key=lambda kv: kv[1], reverse=True)
+
+        winner_pose, winner_score = sorted_scores[0]
+        second_score = sorted_scores[1][1] if len(sorted_scores) > 1 else 0.0
+        margin = winner_score - second_score
+
+        if winner_score < config.MIN_GESTURE_SCORE:
+            return Pose.UNKNOWN
+        if margin < config.POSE_MIN_MARGIN:
+            return Pose.UNKNOWN
+        return winner_pose
+
+    def _combine_gesture(self, pose: Pose, action: Action) -> Gesture:
+        """Combine pose and action into legacy Gesture enum."""
+        if action == Action.PINCH_START:
+            return Gesture.PINCH
+        if action == Action.PINCH_HOLD:
+            return Gesture.PINCH
+        if action == Action.PINCH_RELEASE:
+            return Gesture.NONE
+        return Gesture(pose.value)
+
+    def reset(self) -> None:
+        self._pinch_sm.reset()
+        self._smoothed = {g: 0.0 for g in Gesture}
+        self._has_history = False
+        self._frames_since_appear = 0
+        self._last_pinch_action = Action.NONE
+        self._hold_count = 0
+
+    def _reset_and_report_none(self) -> GestureReading:
+        self.reset()
+        return GestureReading(
+            gesture=Gesture.NONE,
+            raw_gesture=Gesture.NONE,
+            pose=Pose.NONE,
+            action=Action.NONE,
+            pinch_ratio=None,
+            middle_pinch_ratio=None,
+            pinch_state=self._pinch_sm.state,
+        )
+
+
+class GestureEngine:
+    """Evaluates every detected hand independently.
+
+    Accepts an optional calibrated profile so ENTER/EXIT/local-gap
+    thresholds come from real calibration data at runtime.
+    """
+
+    def __init__(self, profile: CalibrationProfile | None = None) -> None:
+        self._profile = profile
+        self._trackers: dict[str, HandGestureTracker] = {}
+
+    def update(self, hands: list[Hand]) -> dict[str, GestureReading]:
+        readings: dict[str, GestureReading] = {}
+        present = {hand.handedness for hand in hands}
+        for hand in hands:
+            tracker = self._trackers.setdefault(
+                hand.handedness, HandGestureTracker(profile=self._profile)
+            )
+            readings[hand.handedness] = tracker.update(hand)
+        for label, tracker in self._trackers.items():
+            if label not in present:
+                readings[label] = tracker.update(None)
+        return readings

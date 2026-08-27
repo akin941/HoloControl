@@ -1,0 +1,5 @@
+{
+  "contact_enter_2d": 0.1856,
+  "contact_exit_2d": 0.2048,
+  "local_gap_enter": 1.0
+}

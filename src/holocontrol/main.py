@@ -1,0 +1,440 @@
+"""HoloControl entry point: vision + gesture debug prototype.
+
+Pipeline:
+    Camera -> HandLandmarker -> Hands -> GestureEngine -> debug render
+
+Security posture (Phase 2/2.5):
+* Frames are processed strictly in memory; nothing is written to disk.
+* No network access at runtime (the only fetch ever performed is the
+  integrity-checked model download in vision.model_store).
+* No input injection: no Quartz/CGEvent/Accessibility anywhere.
+* Calibration collects only numeric landmark-derived values; camera
+  images are never stored.
+
+Quit with 'q' or Ctrl-C while the debug window has focus.
+"""
+
+from __future__ import annotations
+
+import argparse
+import logging
+import sys
+import time
+
+import numpy as np
+
+from holocontrol import config
+from holocontrol.gestures.calibration import (
+    StageCollector,
+    calibrate,
+    profile_from_json,
+    profile_to_json,
+    validate_sample,
+)
+from holocontrol.gestures.geometry import compute_features, hand_scale
+from holocontrol.gestures.state_machine import GestureEngine
+from holocontrol.stats import LatencyMeter, RateTracker
+from holocontrol.vision.camera import Camera, CameraError
+from holocontrol.vision.debug_view import DebugView
+from holocontrol.vision.hand_tracker import HandTracker
+from holocontrol.vision.landmarks import Hand, Point3D, THUMB_TIP, mirror_x
+
+logger = logging.getLogger(__name__)
+
+
+def _wait_for_new_frame(camera, last_sequence):
+    """Block until the camera produces a fresh frame; returns (frame, t, seq)."""
+    import cv2
+
+    while True:
+        frame, t, sequence = camera.latest()
+        if frame is None or sequence == last_sequence:
+            time.sleep(0.002)
+            if cv2.waitKey(1) & 0xFF == ord("q"):
+                return None, None, last_sequence
+            continue
+        return frame, t, sequence
+
+
+def run_loop(
+    camera_device: int,
+    mirror_preview: bool,
+    gesture_debug: bool,
+    profile=None,
+) -> int:
+    """Blocking main loop. Returns a process exit code."""
+    try:
+        import cv2
+    except ImportError as exc:
+        print("opencv-python is not installed. Run: uv sync", file=sys.stderr)
+        logger.error("cv2 import failed: %s", exc)
+        return 1
+
+    try:
+        camera = Camera(device=camera_device)
+    except CameraError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 1
+
+    tracker: HandTracker | None = None
+    try:
+        tracker = HandTracker()
+    except Exception as exc:
+        camera.close()
+        print(f"error: hand tracker initialization failed: {exc}", file=sys.stderr)
+        return 1
+
+    fps_tracker = RateTracker(window_seconds=1.0)
+    latency_meter = LatencyMeter(alpha=0.1)
+    gesture_latency_meter = LatencyMeter(alpha=0.2)
+    gesture_engine = GestureEngine(profile=profile)
+    debug_view = DebugView(profile=profile)
+    last_sequence = -1
+
+    logger.info("vision + gesture debug loop started")
+    exit_code = 0
+    try:
+        while True:
+            frame, t, sequence = camera.latest()
+            if frame is None or sequence == last_sequence:
+                time.sleep(0.002)
+                if cv2.waitKey(1) & 0xFF == ord("q"):
+                    break
+                continue
+            last_sequence = sequence
+
+            start = time.perf_counter()
+            hands = tracker.detect(frame, t_ms=int(t * 1000))
+            duration_ms = (time.perf_counter() - start) * 1000.0
+
+            gesture_start = time.perf_counter()
+            readings = gesture_engine.update(hands)
+            gesture_duration_ms = (time.perf_counter() - gesture_start) * 1000.0
+
+            display_hands = [
+                Hand(mirror_x(h.points), h.handedness, h.score, h.world_landmarks)
+                if mirror_preview else h
+                for h in hands
+            ]
+            display_frame = (
+                np.ascontiguousarray(frame[:, ::-1, :]) if mirror_preview else frame
+            )
+
+            fps_tracker.update(t)
+            latency_meter.update(duration_ms)
+            gesture_latency_meter.update(gesture_duration_ms)
+
+            annotated = debug_view.draw(
+                display_frame,
+                display_hands,
+                readings,
+                fps_tracker.fps,
+                latency_meter.avg_ms,
+                gesture_latency_meter.avg_ms,
+                gesture_debug=gesture_debug,
+            )
+            cv2.imshow(config.WINDOW_NAME, annotated)
+            if cv2.waitKey(1) & 0xFF == ord("q"):
+                break
+    except KeyboardInterrupt:
+        logger.info("interrupted by user")
+    except Exception:
+        logger.exception("unexpected error in vision loop")
+        exit_code = 1
+    finally:
+        camera.close()
+        tracker.close()
+        cv2.destroyAllWindows()
+
+    logger.info(
+        "session summary fps=%.1f avg_latency_ms=%.1f avg_gesture_latency_ms=%.3f",
+        fps_tracker.fps,
+        latency_meter.avg_ms,
+        gesture_latency_meter.avg_ms,
+    )
+    return exit_code
+
+
+def run_pinch_calibrate(camera_device: int, save_profile: str | None = None) -> int:
+    """Pinch calibration mode: collect clean FAR/NEAR/TOUCH samples.
+
+    Stage flow per pose:
+      1. Prompt the user to get ready.
+      2. Wait for an explicit SPACE/ENTER confirmation ("hazırım").
+      3. Discard PINCH_CALIB_WARMUP_FRAMES transition frames.
+      4. Collect PINCH_CALIB_SAMPLE_FRAMES validated samples.
+
+    Each frame is validated (hand present, confidence, finite scale,
+    finite ratio, no large landmark jump).  No camera images are stored.
+    """
+    try:
+        import cv2
+    except ImportError as exc:
+        print("opencv-python is not installed. Run: uv sync", file=sys.stderr)
+        return 1
+
+    try:
+        camera = Camera(device=camera_device)
+    except CameraError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 1
+
+    tracker: HandTracker | None = None
+    try:
+        tracker = HandTracker()
+    except Exception as exc:
+        camera.close()
+        print(f"error: hand tracker initialization failed: {exc}", file=sys.stderr)
+        return 1
+
+    warmup = config.PINCH_CALIB_WARMUP_FRAMES
+    sample_frames = config.PINCH_CALIB_SAMPLE_FRAMES
+
+    stages = [
+        ("FAR", "Thumb and index clearly APART (open hand)"),
+        ("NEAR", "Fingers CLOSE but NOT touching"),
+        ("TOUCH", "Thumb and index tips TOUCHING"),
+    ]
+
+    global_samples: dict[str, list[float]] = {}
+    local_samples: dict[str, list[float]] = {}
+    rejected: dict[str, dict[str, int]] = {}
+
+    def show_message(frame, message, sub=None):
+        display = np.ascontiguousarray(frame[:, ::-1, :])
+        cv2.putText(display, message, (20, 30), cv2.FONT_HERSHEY_SIMPLEX, 0.7,
+                    (0, 255, 255), 2)
+        if sub:
+            cv2.putText(display, sub, (20, 60), cv2.FONT_HERSHEY_SIMPLEX, 0.6,
+                        (255, 255, 255), 1)
+        cv2.imshow(config.WINDOW_NAME, display)
+        return display
+
+    print("\n=== PINCH CALIBRATION MODE ===")
+    print("No frames are saved to disk. Only numeric landmark values are used.")
+    print("Press SPACE/ENTER when you are in position for each stage.\n")
+
+    last_sequence = -1
+
+    def quit_now():
+        camera.close()
+        tracker.close()
+        cv2.destroyAllWindows()
+        return 1
+
+    try:
+        for stage_name, instruction in stages:
+            print(f"--- {stage_name} ---")
+            print(f"  {instruction}")
+            print("  Position your hand, then press SPACE/ENTER to start sampling.")
+
+            # -- Stage readiness gate: wait for the user to get ready. --
+            ready = False
+            while not ready:
+                frame, _t, sequence = _wait_for_new_frame(camera, last_sequence)
+                if frame is None:
+                    return quit_now()
+                last_sequence = sequence
+                show_message(frame, f"GET READY: {stage_name}",
+                             "Press SPACE/ENTER to begin sampling")
+                key = cv2.waitKey(1) & 0xFF
+                if key in (ord(" "), 13):  # SPACE or ENTER
+                    ready = True
+
+            # -- Collect validated samples (warm-up + sampling window). --
+            print(f"  Sampling {sample_frames} validated frames "
+                  f"(after {warmup} warm-up frames)...")
+
+            collector = StageCollector(stage_name, sample_frames, warmup)
+            prev_thumb: Point3D | None = None
+
+            while not collector.is_done:
+                frame, _t, sequence = _wait_for_new_frame(camera, last_sequence)
+                if frame is None:
+                    show_message(frame, "QUIT", "")
+                    return quit_now()
+                last_sequence = sequence
+
+                hands = tracker.detect(frame, t_ms=int(_t * 1000))
+                if not hands:
+                    collector.observe_frame(False, "no_hand", None, None)
+                    show_message(frame, f"SAMPLING: {stage_name}",
+                                 f"waiting for hand ({len(collector.samples)}/{sample_frames})")
+                    cv2.waitKey(1)
+                    continue
+
+                hand = hands[0]
+                features = compute_features(hand.points, hand.world_landmarks)
+                scale = hand_scale(hand.points)
+
+                jump = 0.0
+                if prev_thumb is not None:
+                    jump = float(np.hypot(
+                        hand.points[THUMB_TIP].x - prev_thumb.x,
+                        hand.points[THUMB_TIP].y - prev_thumb.y,
+                    ))
+                prev_thumb = hand.points[THUMB_TIP]
+
+                ok, reason = validate_sample(
+                    has_hand=True,
+                    tracking_confidence=hand.score,
+                    hand_scale_value=scale,
+                    ratio_finite=features.pinch_contact_2d is not None
+                    and float(np.isfinite(features.pinch_contact_2d)),
+                    local_finite=float(np.isfinite(features.thumb_index_local_gap)),
+                    point_jump=jump,
+                )
+                collector.observe_frame(
+                    ok, reason, features.pinch_contact_2d,
+                    features.thumb_index_local_gap,
+                )
+
+                status = ("warming up"
+                          if collector.in_warmup
+                          else f"{len(collector.samples)}/{sample_frames}")
+                show_message(frame, f"SAMPLING: {stage_name}",
+                             f"PINCH2D={features.pinch_contact_2d:.3f} "
+                             f"LOCAL={features.thumb_index_local_gap:.3f} "
+                             f"({status}, rejected={sum(collector.rejected.values())})")
+                cv2.waitKey(1)
+
+            global_samples[stage_name] = collector.samples
+            local_samples[stage_name] = collector.local_samples
+            rejected[stage_name] = collector.rejected
+            print(f"  accepted={len(collector.samples)}\trejected={dict(collector.rejected)}")
+
+        # -- Run the calibration pipeline (pure Python, testable). --
+        result = calibrate(global_samples, local_samples)
+
+        print("\n=== CALIBRATION RESULT ===\n")
+        for stage in ("FAR", "NEAR", "TOUCH"):
+            g = result.global_gap.get(stage)
+            l = result.local_gap.get(stage)
+            if g is None or not g.has_data():
+                print(f"  {stage}: no valid data")
+                continue
+            print(f"  {stage}:")
+            print(f"    accepted        = {g.n_raw}")
+            print(f"    global median   = {g.raw_median:.4f} "
+                  f"(p10={g.raw_p10:.4f} p90={g.raw_p90:.4f})")
+            if g.n_outliers_removed:
+                print(f"    global FILTERED = {g.filtered_median:.4f} "
+                      f"(p10={g.filtered_p10:.4f} p90={g.filtered_p90:.4f}) "
+                      f"[{g.n_outliers_removed} outliers removed]")
+            else:
+                print(f"    global (no outliers) = {g.filtered_median:.4f}")
+            if l is not None and l.has_data():
+                print(f"    local  median   = {l.filtered_median:.4f} "
+                      f"(p10={l.filtered_p10:.4f} p90={l.filtered_p90:.4f})")
+            print()
+
+        print("--- SEPARABILITY ---")
+        sep = result.separation
+        print(f"  TOUCH p90 = {sep.touch_p90:.4f}\tNEAR p10 = {sep.near_p10:.4f}")
+        print(f"  Gap (NEAR p10 - TOUCH p90) = {sep.gap:.4f}")
+        print(f"  Rank: {sep.rank}")
+        if sep.overlap_detected:
+            print("  OVERLAP DETECTED: TOUCH and NEAR distributions overlap;")
+            print("  raw thresholds would classify non-touching hands as PINCH.")
+
+        if result.profile is not None:
+            print("\n--- SUGGESTED THRESHOLDS (safe) ---")
+            print(f"  ENTER  = {result.profile.contact_enter_2d:.4f}")
+            print(f"  EXIT   = {result.profile.contact_exit_2d:.4f}")
+            print(f"  LOCAL  = {result.profile.local_gap_enter:.4f}")
+            print(f"  ENTER estimated NEAR false-positive rate = {sep.enter_fp_rate:.1%}")
+            print(f"  ENTER estimated TOUCH recall            = {sep.enter_recall:.1%}")
+            print("\n  Reason:")
+            for line in result.reason.split(". "):
+                if line.strip():
+                    print(f"    - {line.strip()}.")
+            if save_profile:
+                with open(save_profile, "w") as fh:
+                    fh.write(profile_to_json(result.profile) + "\n")
+                print(f"\n  Profile saved to {save_profile}")
+        else:
+            print("\n--- NO SAFE THRESHOLD RECOMMENDED ---")
+            print(f"  Reason: {result.reason}")
+
+        print("\nCalibration complete. Press any key to exit.")
+        cv2.waitKey(0)
+
+    except KeyboardInterrupt:
+        print("\nCalibration interrupted.")
+    finally:
+        camera.close()
+        tracker.close()
+        cv2.destroyAllWindows()
+
+    return 0
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description="HoloControl vision debug prototype")
+    parser.add_argument("--device", type=int, default=config.CAMERA_DEVICE, help="camera index")
+    parser.add_argument(
+        "--no-mirror",
+        action="store_true",
+        help="disable mirrored (selfie-view) preview",
+    )
+    parser.add_argument(
+        "--gesture-debug",
+        action="store_true",
+        help="show detailed gesture scores, curl values, and contact distances",
+    )
+    parser.add_argument(
+        "--pinch-calibrate",
+        action="store_true",
+        help="run pinch threshold calibration mode",
+    )
+    parser.add_argument(
+        "--save-profile",
+        type=str,
+        default=None,
+        metavar="PROFILE.json",
+        help="with --pinch-calibrate, save the calibrated profile to PROFILE.json",
+    )
+    parser.add_argument(
+        "--pinch-profile",
+        type=str,
+        default=None,
+        metavar="PROFILE.json",
+        help="load calibrated pinch thresholds (ENTER/EXIT/local gap) from PROFILE.json",
+    )
+    args = parser.parse_args()
+
+    logging.basicConfig(
+        level=logging.INFO,
+        format="%(asctime)s %(levelname)s %(name)s: %(message)s",
+    )
+
+    if args.pinch_calibrate:
+        sys.exit(run_pinch_calibrate(args.device, save_profile=args.save_profile))
+
+    profile = None
+    if args.pinch_profile:
+        try:
+            with open(args.pinch_profile) as fh:
+                profile = profile_from_json(fh.read())
+            logger.info(
+                "Using calibrated profile: enter=%s exit=%s local=%s",
+                profile.contact_enter_2d,
+                profile.contact_exit_2d,
+                profile.local_gap_enter,
+            )
+        except (OSError, ValueError, KeyError) as exc:
+            print(f"error: could not load profile {args.pinch_profile}: {exc}", file=sys.stderr)
+            sys.exit(1)
+
+    sys.exit(
+        run_loop(
+            args.device,
+            mirror_preview=not args.no_mirror,
+            gesture_debug=args.gesture_debug,
+            profile=profile,
+        )
+    )
+
+
+if __name__ == "__main__":
+    main()

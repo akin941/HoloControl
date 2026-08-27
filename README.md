@@ -1,0 +1,138 @@
+# HoloControl
+
+Camera-based gesture control platform for macOS (Apple Silicon), built with
+privacy as a first-class constraint.
+
+**Status: Phase 1 — Vision Debug Prototype.**
+Phase 1 opens the MacBook camera, detects hands in real time with MediaPipe,
+renders the 21 hand landmarks and a debug overlay (handedness, confidence,
+FPS, latency), and nothing more. No mouse control yet.
+
+## Goal & Architecture
+
+Long-term target architecture:
+
+```
+Camera
+  -> Vision / Hand Tracking
+  -> Landmarks
+  -> Gesture Engine
+  -> Platform-independent Action Protocol
+       |                |                  |
+  macOS Mouse      3D Interface      ROS2 / Robotics
+```
+
+Phase 1 implements the first three stages plus a debug renderer:
+
+```
+MacBook Camera
+  -> OpenCV capture (latest-frame-only threaded reader)
+  -> MediaPipe Hand Landmarker (VIDEO mode)
+  -> 21 landmarks per hand (up to 2 hands)
+  -> landmark/skeleton visualization + debug overlay
+```
+
+Planned future packages (not implemented yet): `gestures/`, `filters/`,
+`protocol/`, `platform/macos/`, `ui/`.
+
+## Reference Attribution
+
+The third-party repository [`gokulmc/tactyle-touch`](https://github.com/tactyle)
+(Apache License 2.0) was reviewed **strictly as an architectural reference**
+during design and lives read-only under `reference/tactyle-touch/`. It is
+excluded from this repository via `.gitignore`, is never executed or built,
+and no source code was copied from it. HoloControl is an independent
+implementation; only high-level architectural ideas (latest-frame capture,
+pure gesture state machine, isolated event-injection backend) were used as
+inspiration.
+
+## Requirements
+
+- Apple Silicon Mac (arm64), macOS 13+
+- [uv](https://docs.astral.sh/uv/) (manages Python 3.12 and the lock file)
+- A working webcam (built-in MacBook camera is fine)
+
+Python 3.12 is pinned deliberately (`requires-python = ">=3.12,<3.13"`)
+because MediaPipe does not yet publish wheels for newer CPython versions.
+
+## Setup
+
+```bash
+uv sync --extra dev     # creates .venv from uv.lock, installs exact locked versions
+uv run pytest           # run unit tests (no camera needed)
+```
+
+Dependency integrity: all runtime dependencies are resolved once into
+`uv.lock` with hashes; installs reproduce that file exactly.
+
+## Run
+
+```bash
+uv run holocontrol            # mirrored selfie-view preview
+uv run holocontrol --no-mirror
+uv run holocontrol --device 1 # pick another camera index
+```
+
+Quit with `q` in the debug window or Ctrl-C.
+
+### First run: model download
+
+On first launch the app needs the MediaPipe hand-landmarker weights
+(~7.8 MB). It downloads them **once**, over HTTPS, from the official Google
+bucket:
+
+    https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task
+
+Integrity is enforced, not optional:
+
+- The expected **SHA256 is pinned in source code**
+  (`fbc2a30080c3c557093b5ddfc334698132eb341044ccee322ccf8bcf3607cde1`),
+  alongside the expected byte size.
+- The downloaded file is verified against the pin **before** being placed in
+  the cache (`~/.cache/holocontrol/models/`). On mismatch it is deleted and
+  the app refuses to start.
+- Every subsequent run re-verifies the cached copy's hash before use.
+
+To pre-seed the cache offline, place a copy of the model at
+`~/.cache/holocontrol/models/hand_landmarker.task`; it will be hash-verified
+like any downloaded one.
+
+### macOS Camera permission
+
+The first run triggers the standard macOS prompt:
+*"python would like to access the camera"* (or your terminal app's name).
+Grant it once in **System Settings > Privacy & Security > Camera**.
+If you previously denied access, quit the app, enable it there, and start
+again. No other permission is requested — Phase 1 never touches
+Accessibility, Screen Recording, Input Monitoring, or Microphone.
+
+## Security Model
+
+- **In-memory processing only.** Camera frames are never written to disk,
+  never encoded into logs, and never sent anywhere.
+- **No network at runtime.** The application contains no HTTP client, no
+  WebSocket, no telemetry, analytics, or crash reporting. The single
+  exception is the one-time, hash-pinned model download described above.
+- **No input injection.** Phase 1 imports no Quartz/CGEvent APIs and
+  requires no Accessibility permission.
+- **Minimal logging.** Technical metrics only (FPS, latency, errors); no
+  frame data or personally identifying information.
+- **Pinned supply chain.** Exact dependency versions live in `uv.lock`;
+  the model file has a pinned SHA256.
+
+## Project Layout
+
+```
+src/holocontrol/
+    main.py              entry point + frame loop
+    config.py            tunables (single fixed profile for Phase 1)
+    stats.py             FPS / latency measurement (pure)
+    vision/
+        camera.py        latest-frame-only threaded capture
+        hand_tracker.py  MediaPipe Hand Landmarker wrapper
+        landmarks.py     data types + pure coordinate helpers
+        debug_view.py    OpenCV overlay rendering
+        model_store.py   hash-pinned model cache/download
+tests/                   pure-logic unit tests (no camera needed)
+reference/               READ-ONLY third-party reference (gitignored)
+```
