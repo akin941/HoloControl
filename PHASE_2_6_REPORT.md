@@ -1,8 +1,8 @@
 # Phase 2.6 — MediaPipe Telemetry Security Remediation
 
-Status: **BLOCKED ON DECISION** — analysis complete, no dependency change applied to the
-repository yet. The security posture documentation was updated (fail-closed), the current
-working tree is unchanged at `mediapipe==0.10.35`, and the decision is handed to the user.
+Status: **COMPLETE** — decision A taken. Analysis → user decision (`A) switch to
+mediapipe 0.10.21`) → isolated dependency change applied, verified telemetry-free.
+Repo diff is the single dependency change described in §6/§14. No Phase 3 work started.
 
 ---
 
@@ -161,3 +161,39 @@ opt-out. Per instruction, no silent fallback occurs — the user chooses:
 
 HoloControl's own code, all thresholds, the calibration pipeline, and `pinch_profile.json`
 are untouched by every option. No Phase 3 work is started.
+
+---
+
+## 14. DECISION + IMPLEMENTATION (user chose A)
+
+**Chosen: A) switch to mediapipe 0.10.21.**
+
+Applied to the repository as an isolated dependency change:
+
+- `pyproject.toml`: `mediapipe==0.10.35` → **`mediapipe==0.10.21`**,
+  `numpy==2.5.2` → **`numpy==1.26.4`** (mediapipe 0.10.21 declares `numpy<2`),
+  `opencv-python==4.14.0.94` → **`opencv-contrib-python==4.10.0.84`**
+  (`numpy>=2` vs `numpy<2` are mutually exclusive; mediapipe 0.10.21 itself ships
+  `opencv-contrib-python`, which 4.10.0.84 satisfies on numpy 1.26). No other pins changed.
+- `uv.lock` regenerated (`uv lock`, exact/hashed pinning preserved).
+- `.venv` re-synced — `mediapipe 0.10.21`, `numpy 1.26.4`, `cv2 4.10.0` confirmed.
+
+Verification on the locked environment:
+
+- **Full suite: 339 passed** (0.30 s).
+- **Telemetry regression:** 75 s headless HandLandmarker session + teardown — zero
+  `clearcut|telemetry|playlog|upload|Failed to send` on stderr; per-PID `lsof -i` shows no
+  sockets; installed `libmediapipe.dylib` scores **0** Clearcut/`play.googleapis.com` string
+  hits (tolerances documented in §2–§3).
+- **pinch_profile.json** byte-identical, still loads (`0.1856 / 0.2048 / 1.0`, ENTER < EXIT);
+  no recalibration (same SHA-256-pinned `.task` model → geometry invariant).
+- Docs updated fail-closed: `README.md` security model now declares the verified 0.10.21 pin
+  and the re-verify-on-bump policy; `main.py` and `model_store.py` docstrings aligned.
+
+Commit: `d30c4d1` (dependency change + docs).
+
+**Residual notes.** Performance: 0.10.21 detect is ~2× slower than 0.10.35 (10.5 ms vs 5.4 ms
+median, still >30 FPS headroom). Live-camera smoke test still requires a TCC-granted app
+session (CLI context is blocked) and should be run by the user to confirm end-to-end quality;
+a re-verify of landmark geometry against the old wheel can be done then, and any meaningful
+drift would only be reported, never auto-calibrated.

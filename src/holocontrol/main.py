@@ -8,10 +8,10 @@ Security posture (Phase 2/2.6):
 * First-party code performs no runtime network access (the only fetch
   ever performed is the integrity-checked model download in
   vision.model_store).
-* Third-party dependency: the pinned mediapipe PyPI wheel embeds Google
-  Clearcut/playlog telemetry (see PHASE_2_6_REPORT.md) which can make
-  outbound uploads at runtime; frames are never sent, but this must be
-  accounted for in the security model.
+* Third-party dependency: mediapipe is pinned to 0.10.21 (telemetry-free,
+  verified by static symbol/string analysis and runtime observation).
+  0.10.35+ wheels embed Google Clearcut/playlog telemetry; see
+  PHASE_2_6_REPORT.md.
 * No input injection: no Quartz/CGEvent/Accessibility anywhere.
 * Calibration collects only numeric landmark-derived values; camera
   images are never stored.

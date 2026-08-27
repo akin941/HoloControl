@@ -3,12 +3,13 @@
 Camera-based gesture control platform for macOS (Apple Silicon), built with
 privacy as a first-class constraint.
 
-**Status: Phase 2 — Gesture Calibration (Phase 2.6 security review in progress).**
+**Status: Phase 2 — Gesture Calibration (Phase 2.6 security remediation complete).**
 Phase 1 opens the MacBook camera, detects hands in real time with MediaPipe,
 renders the 21 hand landmarks and a debug overlay (handedness, confidence,
 FPS, latency), and nothing more. Phase 2/2.5 added a validated pinch-gesture
-calibration pipeline and a local fingertip-gap contact signal. No mouse
-control yet.
+calibration pipeline and a local fingertip-gap contact signal; Phase 2.6
+removed Google telemetry by pinning `mediapipe==0.10.21` (verified clean). No
+mouse control yet.
 
 ## Goal & Architecture
 
@@ -116,17 +117,19 @@ Accessibility, Screen Recording, Input Monitoring, or Microphone.
   client, no WebSocket, no telemetry, analytics, or crash reporting. The
   single exception in our code is the one-time, hash-pinned model download
   described above.
-- **Third-party binary telemetry (revealed in Phase 2.6).** The pinned
-  `mediapipe==0.10.35` PyPI wheel bundles Google Clearcut/playlog telemetry
-  (`portable_clearcut_uploader.cc`, endpoint `https://play.googleapis.com/log`).
-  It records usage events and attempts background uploads; the attempt is
-  observable as `E0000 ... Failed to send to clearcut` at shutdown or on
-  reconnect. Google provides **no runtime opt-out API** for the prebuilt
-  wheel; the documented mitigations are building the SDK from source
-  (telemetry not compiled in) or blocking the host in the network layer.
-  Camera frames are not among the data it sends, but its presence contradicts
-  a strict "no runtime network" claim and must be assumed active until
-  remediated. See `PHASE_2_6_REPORT.md` for the full analysis.
+- **Third-party dependency (verified telemetry-free).** Phase 2.6 found that
+  the then-pinned `mediapipe==0.10.35` wheel **bundled Google Clearcut/playlog
+  telemetry** (`portable_clearcut_uploader.cc`, endpoint
+  `https://play.googleapis.com/log`) with **no runtime opt-out API** (upstream
+  remedy: build from source, or block the host). It was reproduced emitting
+  `E0000 ... Failed to send to clearcut` at shutdown. Remediation: the
+  project now pins **`mediapipe==0.10.21`**, which was verified by static
+  string/symbol analysis of the installed wheel (0 Clearcut hits) and by
+  runtime observation (no telemetry messages, no outbound sockets in a
+  75 s + teardown session). *Policy:* a first-party "no runtime network"
+  claim is only made against a dependency whose binaries and runtime behavior
+  have been verified — re-verify whenever the pin changes. Full analysis:
+  `PHASE_2_6_REPORT.md`.
 - **No input injection.** Phase 1/2 import no Quartz/CGEvent APIs and
   require no Accessibility permission.
 - **Minimal logging.** Technical metrics only (FPS, latency, errors); no
