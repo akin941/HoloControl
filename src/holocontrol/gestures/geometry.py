@@ -1,12 +1,22 @@
 """3D-aware landmark geometry for gesture detection.
 
 Phase 2.4: 2D evidence for POINT/FIST veto.
+Phase 2.7: multi-evidence POINT2D / FIST2D and margin-gated FIST veto.
 
 Key additions:
-- _compute_2d_point_evidence(): image-space evidence that index is extended
-  relative to other fingers, independent of 3D curl angles.
-- _compute_fist_veto(): when 2D strongly contradicts 3D FIST, set veto flag.
-- 2D evidence uses fingertip-to-palm distances normalized by palm scale.
+- _compute_2d_point_evidence(): image-space evidence that index is extended.
+  POINT2D now requires *multiple independent* index signals (A: index own
+  projected extension, B: index leading others, C: others folded to their
+  own MCPs, D: index MCP->PIP->DIP->TIP chain consistency) and a hard
+  A-and-D gate, so a real FIST (whose index is merely the longest curled
+  finger) can never accumulate strong POINT evidence.
+- FIST2D now also rewards uniform tightness (all four tips folded toward
+  their own MCPs) and penalizes index-lead.
+- _compute_fist_veto(): margin-gated.  FIST is suppressed only when POINT2D
+  is strong AND exceeds FIST2D by FIST_VETO_MIN_POINT_ADVANTAGE; the reason
+  and margin are returned for the debug overlay.
+- 2D evidence uses per-finger tip-to-own-MCP projected distances normalized
+  by palm scale, rather than raw tip-to-palm-center offsets.
 """
 
 from __future__ import annotations
@@ -150,6 +160,51 @@ def _palm_center(pts: tuple[Point3D, ...]) -> Point3D:
     return Point3D((w.x + m.x) / 2.0, (w.y + m.y) / 2.0, 0.0)
 
 
+def _cos_similarity_2d(
+    u: tuple[float, float], v: tuple[float, float]
+) -> float:
+    """Cosine of the angle between two 2D vectors, in [-1, 1].
+
+    ~1.0 for collinear/forward, ~0 for perpendicular, negative when the
+    second segment folds back toward the palm.
+    """
+    mag = math.hypot(u[0], u[1]) * math.hypot(v[0], v[1])
+    if mag < 1e-12:
+        return 0.0
+    cos = (u[0] * v[0] + u[1] * v[1]) / mag
+    return max(-1.0, min(1.0, cos))
+
+
+def _seg_2d(a: Point3D, b: Point3D) -> tuple[float, float]:
+    return (b.x - a.x, b.y - a.y)
+
+
+def _chain_extension_2d(
+    image_pts: tuple[Point3D, ...], name: str, scale: float
+) -> float:
+    """Projected chain consistency + length for one finger, in [0, 1].
+
+    Rewards an image-space finger whose MCP->PIP->DIP->TIP segments stay
+    consecutively collinear (forward) and whose tip is far from its MCP.
+    A curled finger whose DIP->TIP segment folds back scores ~0 even if
+    its tip lands far in scale units.
+    """
+    mcp_idx, pip_idx, dip_idx, tip_idx = _FINGERS[name]
+    mcp = image_pts[mcp_idx]
+    pip = image_pts[pip_idx]
+    dip = image_pts[dip_idx]
+    tip = image_pts[tip_idx]
+    v0 = _seg_2d(mcp, pip)
+    v1 = _seg_2d(pip, dip)
+    v2 = _seg_2d(dip, tip)
+    straight = (
+        max(0.0, _cos_similarity_2d(v0, v1))
+        * max(0.0, _cos_similarity_2d(v1, v2))
+    )
+    length = dist(mcp, tip) / scale
+    return straight * min(1.0, length / config.POINT2D_CHAIN_DENOM)
+
+
 def _compute_2d_point_evidence(
     image_pts: tuple[Point3D, ...],
     world_pts: tuple[Point3D, ...] | None,
@@ -158,14 +213,20 @@ def _compute_2d_point_evidence(
 
     Returns (point_2d, fist_2d) in [0, 1].
 
-    point_2d: how much the 2D image suggests index is extended.
-      - index tip far from palm center relative to other tips
-      - index tip above index MCP (lower y in image = higher on screen)
-      - other tips close to palm (curled toward palm)
+    point_2d requires MULTIPLE independent signals before it can be strong:
+      A: index own projected extension (tip far from its own MCP)
+      B: index extension clearly leading middle/ring/pinky
+      C: other fingers folded toward their own MCPs (genuine curl)
+      D: index MCP->PIP->DIP->TIP chain consistent with a straight POINT
 
-    fist_2d: how much the 2D image suggests all fingers are curled.
-      - all tips close to palm center
-      - no finger tip far from its MCP
+    A and D act as a hard gate: without them the composite is damped so a
+    merely long-but-curled index cannot accumulate POINT evidence.
+
+    fist_2d rewards uniform tightness:
+      - all tips close to the palm center
+      - all tip-to-own-MCP distances small (low projected extension)
+      - all finger chains folded/bent (not extended)
+      - index NOT leading others
     """
     scale = hand_scale(image_pts)
     if scale < HAND_SCALE_MIN:
@@ -173,64 +234,68 @@ def _compute_2d_point_evidence(
 
     palm = _palm_center(image_pts)
 
-    # Distances from each fingertip to palm center, normalized by scale.
-    tip_dists = {}
-    for name, tip_idx in _FINGER_TIPS.items():
-        d = dist(image_pts[tip_idx], palm) / scale
-        tip_dists[name] = d
-
     # Distances from each fingertip to its own MCP, normalized by scale.
     tip_mcp_dists = {}
+    tip_palm_dists = {}
     for name in _FINGER_TIPS:
         tip_idx = _FINGER_TIPS[name]
-        mcp_idx = _FINGER_MCPS[name]
-        d = dist(image_pts[tip_idx], image_pts[mcp_idx]) / scale
-        tip_mcp_dists[name] = d
+        tip_mcp_dists[name] = dist(image_pts[tip_idx], image_pts[_FINGER_MCPS[name]]) / scale
+        tip_palm_dists[name] = dist(image_pts[tip_idx], palm) / scale
+
+    others = ("middle", "ring", "pinky")
+    others_palm_avg = (tip_palm_dists["middle"] + tip_palm_dists["ring"] + tip_palm_dists["pinky"]) / 3.0
+    others_ext_avg = (tip_mcp_dists["middle"] + tip_mcp_dists["ring"] + tip_mcp_dists["pinky"]) / 3.0
+    index_lead = tip_mcp_dists["index"] - others_ext_avg
 
     # ---- POINT 2D evidence ----
-    # Index tip should be far from palm, other tips close to palm.
-    index_palm_dist = tip_dists["index"]
-    others_palm_avg = (tip_dists["middle"] + tip_dists["ring"] + tip_dists["pinky"]) / 3.0
-
-    # Relative: index farther than others from palm.
-    if others_palm_avg > 1e-6:
-        relative_ratio = index_palm_dist / others_palm_avg
-    else:
-        relative_ratio = 1.0
-
-    # Absolute: index should be at least somewhat far from palm.
-    absolute_score = min(1.0, index_palm_dist / 0.8)
-
-    # Index should be extended relative to its MCP.
-    index_ext_score = min(1.0, tip_mcp_dists["index"] / 0.6)
-
-    # Others should be close to palm (curled).
-    others_curled = 1.0 - min(1.0, others_palm_avg / 0.6)
+    # A) index own projected extension
+    a_index_ext = min(1.0, tip_mcp_dists["index"] / config.POINT2D_INDEX_EXT_DENOM)
+    # D) index chain straight + long
+    d_index_chain = _chain_extension_2d(image_pts, "index", scale)
+    # B) index clearly more extended than the other three
+    b_index_lead = min(1.0, max(0.0, index_lead / config.POINT2D_INDEX_LEAD_DENOM))
+    # C) others really folded onto their own MCPs
+    c_others_folded = 1.0 - min(1.0, others_ext_avg / config.POINT2D_OTHERS_FOLD_DENOM)
 
     point_2d = (
-        min(1.0, max(0.0, (relative_ratio - 1.0) / 1.0)) * 0.3
-        + absolute_score * 0.2
-        + index_ext_score * 0.2
-        + others_curled * 0.3
+        a_index_ext * 0.30
+        + b_index_lead * 0.25
+        + c_others_folded * 0.20
+        + d_index_chain * 0.25
     )
 
+    # Gate: a genuinely pointing index must satisfy BOTH its own extension
+    # and chain consistency.  A curled-but-longest index (real FIST) fails
+    # the gate and its POINT evidence is damped far below the veto threshold.
+    if (a_index_ext < config.POINT2D_MIN_INDEX_EXT
+            or d_index_chain < config.POINT2D_MIN_CHAIN_EXT):
+        point_2d *= config.POINT2D_GATE_DAMP
+
+    # Projection-reliability gate: when the finger axis is foreshortened
+    # relative to the palm width (hand end-on to the camera), normalized
+    # tip-to-MCP distances inflate and the image cannot judge extension.
+    # Damp POINT2D so an end-on FIST is never vetoed by a degenerate view.
+    palm_width = dist(image_pts[INDEX_FINGER_MCP], image_pts[PINKY_MCP])
+    if palm_width > HAND_SCALE_MIN and scale / palm_width < config.POINT2D_MIN_FINGER_AXIS_RATIO:
+        point_2d *= config.POINT2D_GATE_DAMP
+
     # ---- FIST 2D evidence ----
-    # All tips should be close to palm center.
-    all_dists = [tip_dists[n] for n in ("index", "middle", "ring", "pinky")]
-    avg_palm_dist = sum(all_dists) / 4.0
-    max_palm_dist = max(all_dists)
+    all_names = ("index", "middle", "ring", "pinky")
+    avg_ext = sum(tip_mcp_dists[n] for n in all_names) / 4.0
+    avg_chain = sum(_chain_extension_2d(image_pts, n, scale) for n in all_names) / 4.0
+    avg_palm_dist = sum(tip_palm_dists[n] for n in all_names) / 4.0
 
-    # All tips should be close to palm.
-    close_score = 1.0 - min(1.0, avg_palm_dist / 0.5)
+    close_palm = 1.0 - min(1.0, avg_palm_dist / 0.5)
+    low_ext = 1.0 - min(1.0, avg_ext / 0.4)
+    folded = 1.0 - min(1.0, avg_chain / 0.4)
+    index_not_lead = 1.0 - min(1.0, max(0.0, index_lead / config.POINT2D_INDEX_LEAD_DENOM))
 
-    # No finger should be far from palm.
-    no_far = 1.0 if max_palm_dist < 0.6 else 0.0
-
-    # All tips should be close to their MCPs (curled).
-    avg_mcp_dist = sum(tip_mcp_dists[n] for n in _FINGER_TIPS) / 4.0
-    curled_mcp = 1.0 - min(1.0, avg_mcp_dist / 0.4)
-
-    fist_2d = close_score * 0.4 + no_far * 0.3 + curled_mcp * 0.3
+    fist_2d = (
+        close_palm * 0.2
+        + low_ext * 0.3
+        + folded * 0.3
+        + index_not_lead * 0.2
+    )
 
     return min(1.0, max(0.0, point_2d)), min(1.0, max(0.0, fist_2d))
 
@@ -301,20 +366,28 @@ def _compute_fist_veto(
     fist_2d: float,
     point_3d: float,
     fist_3d: float,
-    fist_score: float,
-) -> bool:
-    """Determine if FIST score should be vetoed due to 2D/3D conflict.
+) -> tuple[bool, str, float]:
+    """Margin-gated FIST suppression decision.
 
-    Veto when:
-      - 2D strongly suggests POINT (point_2d > 0.5)
-      - 3D claims FIST (fist_3d > 0.5 or fist_score > 0.5)
-      - 2D and 3D disagree (fist_2d < 0.3 while fist_3d > 0.5)
+    FIST is suppressed only when the 2D image shows a genuinely pointing
+    index (composite point_2d strong) AND that index evidence clearly
+    exceeds the FIST 2D evidence by at least FIST_VETO_MIN_POINT_ADVANTAGE.
+    A weak or moderate POINT2D reading -- or one that does not dominate
+    FIST2D -- can never veto a real FIST.
+
+    Returns (suppress, reason, margin):
+      - suppress: True only when both gates are satisfied
+      - reason:   "POINT_ADVANTAGE" when suppressed; "POINT2D_STRONG" when
+                  the composite is above threshold but the advantage margin
+                  is insufficient; else "NONE"
+      - margin:   point_2d - fist_2d (for the debug overlay)
     """
-    if point_2d > 0.5 and fist_score > 0.5:
-        return True
-    if fist_2d < 0.3 and fist_3d > 0.5:
-        return True
-    return False
+    margin = point_2d - fist_2d
+    if point_2d < config.FIST_VETO_POINT_2D_THRESHOLD:
+        return False, "NONE", margin
+    if margin >= config.FIST_VETO_MIN_POINT_ADVANTAGE:
+        return True, "POINT_ADVANTAGE", margin
+    return False, "POINT2D_STRONG", margin
 
 
 # ------------------------------------------------------------------ #
@@ -641,10 +714,10 @@ def compute_features(
     s_two = _score_two_finger(exts["index"], exts["middle"], exts["ring"], exts["pinky"], curls["index"], curls["middle"], curls["ring"], curls["pinky"])
     s_palm = _score_open_palm(exts["index"], exts["middle"], exts["ring"], exts["pinky"], curls["index"], curls["middle"], curls["ring"], curls["pinky"])
 
-    # Phase 2.4: 2D/3D evidence and veto.
+    # Phase 2.4/2.7: 2D/3D evidence and margin-gated veto.
     point_2d, fist_2d = _compute_2d_point_evidence(image_pts, world_pts)
     point_3d, fist_3d = _compute_3d_evidence(world_pts)
-    veto = _compute_fist_veto(point_2d, fist_2d, point_3d, fist_3d, s_fist)
+    veto, veto_reason, veto_margin = _compute_fist_veto(point_2d, fist_2d, point_3d, fist_3d)
 
     return HandFeatures(
         index_extended=exts["index"],
@@ -681,6 +754,8 @@ def compute_features(
         fist_2d_evidence=fist_2d,
         fist_3d_evidence=fist_3d,
         fist_veto=veto,
+        fist_veto_reason=veto_reason,
+        fist_veto_margin=veto_margin,
         thumb_index_local_gap=local_tip_gap,
     )
 

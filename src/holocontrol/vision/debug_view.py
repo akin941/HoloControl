@@ -197,8 +197,11 @@ class DebugView:
             lines.append((f"  POINT_3D {primary.point_3d_evidence:.3f}", _COLOR_EVIDENCE))
             lines.append((f"  FIST_2D  {primary.fist_2d_evidence:.3f}", _COLOR_EVIDENCE))
             lines.append((f"  FIST_3D  {primary.fist_3d_evidence:.3f}", _COLOR_EVIDENCE))
+            lines.append((f"  MARGIN   {primary.fist_veto_margin:+.3f}", _COLOR_EVIDENCE))
             if primary.fist_veto:
-                lines.append(("  FIST VETO ACTIVE", _COLOR_VETO))
+                lines.append((f"  FIST VETO ACTIVE ({primary.fist_veto_reason})", _COLOR_VETO))
+            else:
+                lines.append((f"  FIST VETO INACTIVE ({primary.fist_veto_reason})", _COLOR_DIM))
             lines.append(("", _COLOR_DIM))
             lines.append(("--- PINCH ACTION ---", _COLOR_ACTION))
             lines.append((f"  STATE    {primary.pinch_state}", _COLOR_ACTION))

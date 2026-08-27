@@ -95,6 +95,37 @@ CONFLICT_FIST_3D_THRESHOLD: float = 0.6
 CONFLICT_POINT_3D_THRESHOLD: float = 0.3
 CONFLICT_FIST_2D_THRESHOLD: float = 0.3
 
+# ------------------------------------------------------------------ #
+# Phase 2.7: Multi-evidence 2D POINT vs FIST veto correctness
+# ------------------------------------------------------------------ #
+
+# POINT2D sub-evidence denominators (distances in hand-scale units).
+# The index must satisfy BOTH independent "genuinely pointing" gates
+# before any other component can build strong POINT evidence, so a single
+# noisy 2D feature (e.g. the index being the longest curled finger inside
+# a real FIST) can never veto a real FIST.
+POINT2D_INDEX_EXT_DENOM: float = 0.6
+POINT2D_CHAIN_DENOM: float = 0.6
+POINT2D_INDEX_LEAD_DENOM: float = 0.2
+POINT2D_OTHERS_FOLD_DENOM: float = 0.4
+# Minimum independent index-extension (A) and index-chain straightness (D).
+POINT2D_MIN_INDEX_EXT: float = 0.25
+POINT2D_MIN_CHAIN_EXT: float = 0.20
+# When the A/D gates fail, POINT2D is damped so "others curled" alone flatlines.
+POINT2D_GATE_DAMP: float = 0.35
+
+# Projection-reliability gate: when the projected finger axis is short
+# relative to the projected palm width (hand pointing toward/away from the
+# camera), normalized tip-to-MCP distances inflate and 2D extension evidence
+# becomes meaningless.  POINT2D is damped below this ratio so an end-on FIST
+# can never be vetoed by a foreshortened projection.
+POINT2D_MIN_FINGER_AXIS_RATIO: float = 0.6
+
+# FIST suppression margin: FIST is only vetoed when POINT2D is strong AND
+# clearly exceeds FIST2D by at least this margin.  Without the margin gate
+# a single elevated 2D feature could suppress a true FIST.
+FIST_VETO_MIN_POINT_ADVANTAGE: float = 0.30
+
 # Temporal trajectory: closing trend must show ratio decreasing.
 # Number of frames to check for decreasing trajectory.
 PINCH_TRAJECTORY_FRAMES: int = 5

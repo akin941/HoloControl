@@ -112,6 +112,12 @@ class HandFeatures:
     # Phase 2.4: veto flag -- when 2D strongly contradicts 3D FIST.
     fist_veto: bool = False
 
+    # Phase 2.7: margin-gated veto detail for the debug overlay.
+    # reason is "POINT_ADVANTAGE" when suppressed, else "NONE";
+    # margin = point_2d_evidence - fist_2d_evidence.
+    fist_veto_reason: str = ""
+    fist_veto_margin: float = 0.0
+
     # Phase 2.5: local fingertip gap feature (normalized by distal phalanx).
     thumb_index_local_gap: float = 0.0
 
@@ -186,6 +192,10 @@ class GestureReading:
     fist_2d_evidence: float = 0.0
     fist_3d_evidence: float = 0.0
     fist_veto: bool = False
+
+    # Phase 2.7: margin-gated veto detail for the debug overlay.
+    fist_veto_reason: str = ""
+    fist_veto_margin: float = 0.0
 
     # Phase 2.5: local fingertip gap feature for debug overlay.
     thumb_index_local_gap: float = 0.0

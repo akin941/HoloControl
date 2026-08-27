@@ -335,6 +335,8 @@ class HandGestureTracker:
             fist_2d_evidence=features.fist_2d_evidence,
             fist_3d_evidence=features.fist_3d_evidence,
             fist_veto=features.fist_veto,
+            fist_veto_reason=features.fist_veto_reason,
+            fist_veto_margin=features.fist_veto_margin,
             thumb_index_local_gap=features.thumb_index_local_gap,
         )
 

@@ -1,15 +1,17 @@
 """Pose classification rules.
 
 Phase 2.4: 2D evidence veto and conflict resolution.
+Phase 2.7: margin-gated veto (POINT_ADVANTAGE) with config thresholds.
 
   - classify_pose() returns a Pose enum.
-  - When 2D strongly contradicts 3D FIST, veto the FIST score.
+  - When 2D strongly contradicts 3D FIST, veto the FIST score (margin-gated).
   - When 2D and 3D are irreconcilable, prefer UNKNOWN.
   - Winner margin check prevents oscillation.
 
 Classification pipeline:
   1. Compute all pose scores (from HandFeatures).
-  2. Apply 2D veto: if 2D shows strong POINT evidence, penalize FIST.
+  2. Apply 2D veto: if POINT2D is strong AND clearly dominates FIST2D,
+     penalize FIST.
   3. Rank by score, check winner margin.
   4. If 2D/3D irreconcilable -> UNKNOWN.
 """
@@ -41,15 +43,17 @@ def compute_pose_scores(
     # Apply 2D veto to FIST score.
     fist_score = features.fist_score
     if features.fist_veto:
-        # When 2D strongly contradicts 3D FIST, heavily penalize.
-        # The veto means: 2D image clearly shows extended index,
-        # but 3D curl angles are wrong (MediaPipe world landmark error).
+        # Margin-gated suppression: 2D image strongly and unambiguously
+        # shows an extended index (POINT_ADVANTAGE), so 3D-claimed FIST is
+        # not trusted and the FIST score is fully suppressed.
         fist_score = 0.0
 
     # Also check for 2D/3D irreconcilable conflict.
     # If 2D says POINT strongly but 3D says FIST strongly, prefer UNKNOWN.
-    if (features.point_2d_evidence > 0.6 and features.fist_3d_evidence > 0.6
-            and features.point_3d_evidence < 0.3 and features.fist_2d_evidence < 0.3):
+    if (features.point_2d_evidence >= config.CONFLICT_POINT_2D_THRESHOLD
+            and features.fist_3d_evidence >= config.CONFLICT_FIST_3D_THRESHOLD
+            and features.point_3d_evidence < config.CONFLICT_POINT_3D_THRESHOLD
+            and features.fist_2d_evidence < config.CONFLICT_FIST_2D_THRESHOLD):
         return Pose.UNKNOWN, 0.0, 0.0
 
     scores = {
