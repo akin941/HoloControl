@@ -14,7 +14,9 @@ Security design:
 * Downloads stream through a temp file and are hash-checked BEFORE being
   moved into place, so a partial download can never be mistaken for a valid
   cache entry.
-* No other network access exists anywhere in HoloControl Phase 1.
+* This module is HoloControl's ONLY first-party network access. The pinned
+  mediapipe dependency has its own embedded telemetry client (Google
+  Clearcut/playlog); see PHASE_2_6_REPORT.md for the analysis.
 """
 
 from __future__ import annotations

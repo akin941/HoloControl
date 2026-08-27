@@ -3,10 +3,12 @@
 Camera-based gesture control platform for macOS (Apple Silicon), built with
 privacy as a first-class constraint.
 
-**Status: Phase 1 — Vision Debug Prototype.**
+**Status: Phase 2 — Gesture Calibration (Phase 2.6 security review in progress).**
 Phase 1 opens the MacBook camera, detects hands in real time with MediaPipe,
 renders the 21 hand landmarks and a debug overlay (handedness, confidence,
-FPS, latency), and nothing more. No mouse control yet.
+FPS, latency), and nothing more. Phase 2/2.5 added a validated pinch-gesture
+calibration pipeline and a local fingertip-gap contact signal. No mouse
+control yet.
 
 ## Goal & Architecture
 
@@ -109,12 +111,24 @@ Accessibility, Screen Recording, Input Monitoring, or Microphone.
 ## Security Model
 
 - **In-memory processing only.** Camera frames are never written to disk,
-  never encoded into logs, and never sent anywhere.
-- **No network at runtime.** The application contains no HTTP client, no
-  WebSocket, no telemetry, analytics, or crash reporting. The single
-  exception is the one-time, hash-pinned model download described above.
-- **No input injection.** Phase 1 imports no Quartz/CGEvent APIs and
-  requires no Accessibility permission.
+  never encoded into logs, and never sent anywhere by HoloControl code.
+- **No first-party runtime network.** HoloControl's own code contains no HTTP
+  client, no WebSocket, no telemetry, analytics, or crash reporting. The
+  single exception in our code is the one-time, hash-pinned model download
+  described above.
+- **Third-party binary telemetry (revealed in Phase 2.6).** The pinned
+  `mediapipe==0.10.35` PyPI wheel bundles Google Clearcut/playlog telemetry
+  (`portable_clearcut_uploader.cc`, endpoint `https://play.googleapis.com/log`).
+  It records usage events and attempts background uploads; the attempt is
+  observable as `E0000 ... Failed to send to clearcut` at shutdown or on
+  reconnect. Google provides **no runtime opt-out API** for the prebuilt
+  wheel; the documented mitigations are building the SDK from source
+  (telemetry not compiled in) or blocking the host in the network layer.
+  Camera frames are not among the data it sends, but its presence contradicts
+  a strict "no runtime network" claim and must be assumed active until
+  remediated. See `PHASE_2_6_REPORT.md` for the full analysis.
+- **No input injection.** Phase 1/2 import no Quartz/CGEvent APIs and
+  require no Accessibility permission.
 - **Minimal logging.** Technical metrics only (FPS, latency, errors); no
   frame data or personally identifying information.
 - **Pinned supply chain.** Exact dependency versions live in `uv.lock`;
@@ -124,15 +138,17 @@ Accessibility, Screen Recording, Input Monitoring, or Microphone.
 
 ```
 src/holocontrol/
-    main.py              entry point + frame loop
+    main.py              entry point + frame loop + pinch calibration CLI
     config.py            tunables (single fixed profile for Phase 1)
     stats.py             FPS / latency measurement (pure)
+    gestures/            pinch state machine + calibration pipeline (Phase 2/2.5)
     vision/
         camera.py        latest-frame-only threaded capture
         hand_tracker.py  MediaPipe Hand Landmarker wrapper
         landmarks.py     data types + pure coordinate helpers
         debug_view.py    OpenCV overlay rendering
         model_store.py   hash-pinned model cache/download
+    pinch_profile.json   persisted pinch thresholds (ENTER/EXIT/LOCAL_GAP)
 tests/                   pure-logic unit tests (no camera needed)
 reference/               READ-ONLY third-party reference (gitignored)
 ```
