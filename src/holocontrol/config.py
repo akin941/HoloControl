@@ -184,3 +184,180 @@ PINCH_CALIB_MIN_TOUCH_RECALL: float = 0.90
 # false negatives because a false positive becomes a mouse click).
 PINCH_CALIB_FP_COST: float = 10.0
 PINCH_CALIB_FN_COST: float = 1.0
+
+# ------------------------------------------------------------------ #
+# Phase 3: Virtual Cursor (no OS input)
+# ------------------------------------------------------------------ #
+
+# Active camera region (normalized frame coords).  This inner rectangle maps
+# onto the ENTIRE virtual screen; values outside clamp to the edges so all
+# four screen corners stay reachable.
+CURSOR_ACTIVE_X_MIN: float = 0.20
+CURSOR_ACTIVE_X_MAX: float = 0.80
+CURSOR_ACTIVE_Y_MIN: float = 0.15
+CURSOR_ACTIVE_Y_MAX: float = 0.85
+
+# Control-hand selection.
+CURSOR_PREFERRED_HAND: str = "RIGHT"
+# Frames a reappearing preferred hand must be continuously present before it
+# takes ownership back from the fallback hand (anti-flap hysteresis).
+CURSOR_HAND_SWITCH_CONFIRM_FRAMES: int = 5
+
+# FIST -> cursor freeze (parked).  Keeps gesture layer untouched; just a
+# read-only pose feed.  Useful later as a "pause" gesture.
+CURSOR_FREEZE_ON_FIST: bool = True
+
+# One Euro Filter (independent implementation, Casiez et al. 2010).
+# Reference-style starting values: low min cutoff suppresses tremor at rest;
+# small beta gives a modest pass-band widening with velocity.
+CURSOR_MIN_CUTOFF: float = 1.0
+CURSOR_BETA: float = 0.007
+CURSOR_D_CUTOFF: float = 1.0
+
+# Dead zone: ignore filtered cursor steps smaller than this (normalized
+# virtual-screen units).  Derived deterministically from the real-camera
+# Phase 3.2.1 calibration: STILL p98 displacement 0.00030 x 1.25 safety
+# multiplier = 0.000375.  Small enough to pass real PRECISION movement
+# (measured PRECISION displacement p50 = 0.00364) while suppressing tremor.
+CURSOR_DEAD_ZONE: float = 0.000375
+
+# Motion gain / acceleration: LINEAR is 1:1; ACCELERATED uses a smooth,
+# velocity-dependent gain between MIN and MAX (slow hand -> base gain for
+# precision, fast hand -> boosted gain for long traversals).
+CURSOR_MOTION_MODE: str = "ACCELERATED"
+CURSOR_MIN_GAIN: float = 1.0
+CURSOR_MAX_GAIN: float = 1.6
+# Velocity curve anchor points (normalized units/second).
+CURSOR_VELOCITY_LO: float = 0.3
+CURSOR_VELOCITY_HI: float = 2.5
+
+# Tracking-glitch guard: a single-frame raw jump above this (normalized
+# virtual-screen units) resets the signal instead of dragging the cursor.
+CURSOR_MAX_RAW_JUMP: float = 0.6
+
+# Cursor trail length for --cursor-debug (memory-bounded deque).
+CURSOR_TRAIL_LENGTH: int = 20
+
+# ------------------------------------------------------------------ #
+# Phase 3.1: Relative trackpad cursor (no OS input)
+# ------------------------------------------------------------------ #
+
+# Tracking mode: ABSOLUTE (camera->screen 1:1, debug/comparison) vs
+# RELATIVE (trackpad-style delta accumulation, recommended default).
+CURSOR_MODE: str = "RELATIVE"
+
+# Anchor selection: PALM_CENTER (stable, Phase 3 default), INDEX_MCP,
+# INDEX_MCP_HYBRID (recommended Phase 3.1 default: index MCP +
+# middle MCP + small wrist contribution).
+CURSOR_ANCHOR_MODE: str = "INDEX_MCP_HYBRID"
+
+# Relative pointer acceleration (velocity-sensitive).
+# Very slow -> CURSOR_MIN_GAIN (precision), very fast -> CURSOR_MAX_GAIN.
+# Between ACCEL_START and ACCEL_FULL speed a power curve interpolates;
+# CURSOR_BASE_GAIN scales the overall sensitivity (nominal 1:1 multiplier).
+CURSOR_BASE_GAIN: float = 1.4
+CURSOR_MIN_GAIN: float = 0.6
+CURSOR_MAX_GAIN: float = 4.5
+# Accel curve anchor points, derived deterministically from the Phase 3.2.1
+# real-camera calibration (normalized units / second):
+#   ACCEL_START = p90(PRECISION speed) = 0.1726 -> 0.17
+#   ACCEL_FULL  = p90(FAST speed)      = 0.6615 -> 0.66
+# The old defaults (0.35 / 3.0) were outside the measured working range
+# (FAST p50 = 0.179, FAST max = 1.05), so the curve's fast region was never
+# reached and the user could not feel acceleration.
+CURSOR_ACCEL_START_SPEED: float = 0.17  # normalized units / second
+CURSOR_ACCEL_FULL_SPEED: float = 0.66
+CURSOR_ACCEL_EXPONENT: float = 1.8
+
+# Comfort zone is the same rectangle as the former active region.
+# In RELATIVE mode it does NOT clamp the cursor; it only drives a
+# debug warning so the user can clutch (FIST) and recenter.
+CURSOR_COMFORT_ZONE_X_MIN: float = CURSOR_ACTIVE_X_MIN
+CURSOR_COMFORT_ZONE_X_MAX: float = CURSOR_ACTIVE_X_MAX
+CURSOR_COMFORT_ZONE_Y_MIN: float = CURSOR_ACTIVE_Y_MIN
+CURSOR_COMFORT_ZONE_Y_MAX: float = CURSOR_ACTIVE_Y_MAX
+
+# Initial virtual-cursor position for RELATIVE mode (unit screen).
+CURSOR_RELATIVE_INIT_X: float = 0.5
+CURSOR_RELATIVE_INIT_Y: float = 0.5
+
+# ------------------------------------------------------------------ #
+# Phase 3.2: Cursor robustness + motion calibration (no OS input)
+# ------------------------------------------------------------------ #
+
+# Base sensitivity multiplier, separate from velocity acceleration.
+# Finite cursor displacement is modeled as:
+#   cursor_delta = hand_delta * CURSOR_RELATIVE_SCALE * relative_gain(speed)
+# so total travel distance and velocity gain can be tuned independently.
+CURSOR_RELATIVE_SCALE: float = 1.0
+
+# FIST clutch debounce (cursor layer only; gesture classifier untouched).
+# Clutch arms only after this many CONSECUTIVE FIST frames (~4-6 = 133-200 ms
+# @30 fps) so a single-frame transient FIST never freezes a drag.  It
+# disarms only after CURSOR_FIST_RELEASE_CONFIRM_FRAMES consecutive non-FIST
+# frames; the first frame after disarm is a baseline (no cursor jump).
+CURSOR_FIST_CLUTCH_CONFIRM_FRAMES: int = 4
+CURSOR_FIST_RELEASE_CONFIRM_FRAMES: int = 2
+
+# Outlier protection (tuned to be consistent with the calibration data, see
+# PHASE_3_2_REPORT.md; PINCH_CALIB_MAX_JUMP uses the same 0.25 norm. jump).
+# A single-frame raw anchor displacement above this is physically implausible
+# (>= 0.25 of the normalized frame in one 1/30 s step) -> reject the frame,
+# keep the cursor, rebaseline, resume next frame.  A filtered-hand speed above
+# CURSOR_OUTLIER_MAX_SPEED (12 units/s = crossing ~40% of frame width in one
+# frame) is likewise rejected instead of being blown up by the max gain.
+CURSOR_OUTLIER_MAX_JUMP: float = 0.25
+CURSOR_OUTLIER_MAX_SPEED: float = 12.0
+
+# Direction-flip / zigzag guard: rapid high-amplitude alternation
+# (+large, -large, +large ...) in the filtered hand delta indicates landmark
+# instability.  A frame is rejected once CURSOR_FLIP_MAX_ALTERNATIONS
+# consecutive alternations are observed.  Small precision reversals are below
+# CURSOR_FLIP_AMP_THRESHOLD and never trigger this guard.
+CURSOR_DIRECTION_FLIP_GUARD: bool = True
+CURSOR_FLIP_AMP_THRESHOLD: float = 0.06   # normalized hand delta per frame
+CURSOR_FLIP_MAX_ALTERNATIONS: int = 2
+
+# Control-hand continuity: when the currently controlling hand's handedness
+# label disappears/changes (transient MediaPipe LEFT/RIGHT flip), the control
+# hand is NOT switched away as long as the new candidate's anchor is within
+# this distance of the previous control anchor.  When continuity matches, the
+# hand filters are preserved (no rebaseline, no jump); real ownership changes
+# beyond this distance still rebaseline as before.  A label flip of the same
+# physical hand displaces the anchor by at most one frame's movement
+# (typically <0.05), while two physically distinct hands are usually >0.10
+# apart (palm width ~0.1-0.15 normalized), so 0.08 separates the two cases.
+CURSOR_HAND_CONTINUITY_ENABLED: bool = True
+CURSOR_HAND_CONTINUITY_DIST: float = 0.08
+
+# Rolling hand-speed statistics window for --cursor-debug (speed p50/p90/max).
+CURSOR_SPEED_HISTORY: int = 60
+
+# Cursor motion calibration mode (--cursor-calibrate) sampling.
+CURSOR_CALIB_WARMUP_FRAMES: int = 30    # discard transition frames per stage
+CURSOR_CALIB_SAMPLE_FRAMES: int = 120   # validated numeric samples per stage
+CURSOR_CALIB_MIN_SAMPLES: int = 40      # fewer valid samples -> stage rejected
+# Dead-zone recommendation = this percentile of the STILL hand-delta
+# distribution (suppress natural jitter but keep real precision motion),
+# multiplied by a modest safety factor on top of the raw p98.
+CURSOR_CALIB_STILL_DEADZONE_PCT: float = 0.98
+CURSOR_CALIB_DEADZONE_SAFETY_MULTIPLIER: float = 1.25
+# Acceleration recommendations:
+#   start = PRECISION speed at this percentile (p90 = 0.1726 /s measured)
+#   full  = FAST speed at this percentile over the FULL FAST distribution.
+# The full-distribution percentile is robust to the natural low-speed tail
+# produced by direction reversals during side-to-side flicks (no active-motion
+# cherry-picking). p90 = 0.6615 /s measured.
+CURSOR_CALIB_ACCEL_START_PCT: float = 0.90
+CURSOR_CALIB_ACCEL_FULL_PCT: float = 0.90
+# Dead zone: recommend only when the PRECISION p10 displacement clears the
+# jitter-derived dead zone by at least this fraction (else the two stages are
+# not separable and the dead zone would block real precision movement).
+CURSOR_CALIB_MIN_SEPARATION_RATIO: float = 0.10
+# Acceleration: require the FAST upper working percentile to be at least
+# (1 + ACCEL_MIN_SEPARATION_RATIO) x ACCEL_START so the gain curve has a real
+# working band, and require at least this fraction of FAST frames to actually
+# exceed ACCEL_START (guards a mostly-stationary FAST stage without rejecting
+# the turnaround tail of genuine flicks).
+CURSOR_CALIB_ACCEL_MIN_SEPARATION_RATIO: float = 1.0
+CURSOR_CALIB_ACCEL_MIN_ACTIVE_FRACTION: float = 0.25

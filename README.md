@@ -3,13 +3,17 @@
 Camera-based gesture control platform for macOS (Apple Silicon), built with
 privacy as a first-class constraint.
 
-**Status: Phase 2 — Gesture Calibration (Phase 2.6 security remediation complete).**
+**Status: Phase 2 — Gesture Calibration (Phase 2.6 security remediation complete); Phase 3 — Virtual Cursor (in-window, no OS input).**
 Phase 1 opens the MacBook camera, detects hands in real time with MediaPipe,
 renders the 21 hand landmarks and a debug overlay (handedness, confidence,
 FPS, latency), and nothing more. Phase 2/2.5 added a validated pinch-gesture
 calibration pipeline and a local fingertip-gap contact signal; Phase 2.6
-removed Google telemetry by pinning `mediapipe==0.10.21` (verified clean). No
-mouse control yet.
+removed Google telemetry by pinning `mediapipe==0.10.21` (verified clean).
+Phase 3 adds a **fully local virtual cursor**: palm-center anchor -> active
+camera region -> One Euro filter -> velocity shaping -> an on-screen cursor
+with pinch visual state, click-target precision panel, and a virtual drag
+demo — all rendered *inside* the HoloControl window. **It still never touches
+the real macOS mouse cursor.** No mouse control yet (Phase 4).
 
 ## Goal & Architecture
 
@@ -78,6 +82,36 @@ uv run holocontrol --device 1 # pick another camera index
 
 Quit with `q` in the debug window or Ctrl-C.
 
+### Phase 3: virtual cursor debug
+
+The virtual cursor runs by default. Enable the richer diagnostics with
+`--cursor-debug` (metrics panel, raw `+` marker, cursor trail):
+
+```bash
+uv run holocontrol --cursor-debug --pinch-profile pinch_profile_mp01021.json
+```
+
+What you see:
+
+- **Active-camera region** rectangle (default 20–80% horizontal, 15–85%
+  vertical). The small inner region maps onto the entire window, so all four
+  corners stay reachable with moderate hand motion.
+- **Filtered cursor** (cyan dot) driven by the palm-center anchor
+  (wrist + 4 MCPs centroid); with `--cursor-debug` the pre-filter **raw**
+  marker is drawn as a grey `+` so you can judge smoothing/jitter.
+- **Pinch visual state** — marker grows orange when PINCH_START/HOLD,
+  returns to normal on PINCH_RELEASE. *Visual only; no OS click is sent.*
+- **Click-target panel** — five squares (CENTER + four corners); a
+  PINCH over one highlights it (still no OS event).
+- **Virtual drag demo** — the green TARGET rectangle can be grabbed with a
+  pinch, dragged while held, and dropped on release.  Entirely local.
+- **FIST freeze** — making a FIST parks the cursor (a future "pause"); the
+  pose layer itself is untouched.
+
+Phase 3 performs **no real mouse control**: no Accessibility, Quartz,
+CGEvent, `pyautogui`, and no real click/drag/scroll. Real cursor control,
+clicking, dragging, and scrolling are a separate future phase.
+
 ### First run: model download
 
 On first launch the app needs the MediaPipe hand-landmarker weights
@@ -130,8 +164,9 @@ Accessibility, Screen Recording, Input Monitoring, or Microphone.
   claim is only made against a dependency whose binaries and runtime behavior
   have been verified — re-verify whenever the pin changes. Full analysis:
   `PHASE_2_6_REPORT.md`.
-- **No input injection.** Phase 1/2 import no Quartz/CGEvent APIs and
-  require no Accessibility permission.
+- **No input injection.** No phase (1/2/3) imports Quartz/CGEvent APIs or
+  `pyautogui`; no Accessibility permission is requested. The Phase 3 virtual
+  cursor lives entirely inside the HoloControl debug window.
 - **Minimal logging.** Technical metrics only (FPS, latency, errors); no
   frame data or personally identifying information.
 - **Pinned supply chain.** Exact dependency versions live in `uv.lock`;
@@ -145,11 +180,18 @@ src/holocontrol/
     config.py            tunables (single fixed profile for Phase 1)
     stats.py             FPS / latency measurement (pure)
     gestures/            pinch state machine + calibration pipeline (Phase 2/2.5)
+    cursor/              virtual cursor pipeline, pure & platform-independent (Phase 3)
+        anchor.py        palm-center anchor (wrist + 4 MCP centroid)
+        mapping.py       active camera region -> virtual screen mapping
+        filters.py       One Euro Filter + dead zone
+        motion.py        linear / accelerated velocity gain shaping
+        controller.py    hand selection, ownership, freeze, pipeline orchestration
+        types.py         value types + click-target panel + virtual drag demo
     vision/
         camera.py        latest-frame-only threaded capture
         hand_tracker.py  MediaPipe Hand Landmarker wrapper
         landmarks.py     data types + pure coordinate helpers
-        debug_view.py    OpenCV overlay rendering
+        debug_view.py    OpenCV overlay rendering (+ virtual cursor visuals)
         model_store.py   hash-pinned model cache/download
     pinch_profile.json   persisted pinch thresholds (ENTER/EXIT/LOCAL_GAP)
 tests/                   pure-logic unit tests (no camera needed)

@@ -29,6 +29,14 @@ import time
 import numpy as np
 
 from holocontrol import config
+from holocontrol.cursor import (
+    CURSOR_CALIB_STAGES,
+    CursorController,
+    MotionStageCollector,
+    TargetPanel,
+    VirtualDragDemo,
+    calibrate_cursor_motion,
+)
 from holocontrol.gestures.calibration import (
     StageCollector,
     calibrate,
@@ -66,6 +74,7 @@ def run_loop(
     mirror_preview: bool,
     gesture_debug: bool,
     profile=None,
+    cursor_debug: bool = False,
 ) -> int:
     """Blocking main loop. Returns a process exit code."""
     try:
@@ -92,9 +101,14 @@ def run_loop(
     fps_tracker = RateTracker(window_seconds=1.0)
     latency_meter = LatencyMeter(alpha=0.1)
     gesture_latency_meter = LatencyMeter(alpha=0.2)
+    cursor_latency_meter = LatencyMeter(alpha=0.2)
     gesture_engine = GestureEngine(profile=profile)
     debug_view = DebugView(profile=profile)
+    cursor_controller = CursorController()
+    cursor_targets = TargetPanel()
+    cursor_drag = VirtualDragDemo()
     last_sequence = -1
+    prev_frame_t: float | None = None
 
     logger.info("vision + gesture debug loop started")
     exit_code = 0
@@ -125,9 +139,35 @@ def run_loop(
                 np.ascontiguousarray(frame[:, ::-1, :]) if mirror_preview else frame
             )
 
+            if prev_frame_t is not None:
+                dt = min(max(t - prev_frame_t, 0.0), 0.25)
+            else:
+                dt = 1.0 / 30.0
+            prev_frame_t = t
+
+            cursor_start = time.perf_counter()
+            cursor_snapshot = cursor_controller.update(display_hands, readings, dt)
+            cursor_duration_ms = (time.perf_counter() - cursor_start) * 1000.0
+            # The drag/target actions follow the CONTROL hand (Phase 3.2),
+            # not a hard-coded RIGHT, and hand loss fails the drag open.
+            control = cursor_snapshot.control_hand or "RIGHT"
+            primary = readings.get(control) or next(iter(readings.values()), None)
+            cursor_action = (
+                primary.action if primary is not None else None
+            )
+            if not cursor_snapshot.active:
+                cursor_drag.force_release()
+            cursor_targets.update(
+                cursor_snapshot.position,
+                cursor_action if cursor_snapshot.active else None,
+            )
+            if cursor_snapshot.active:
+                cursor_drag.update(cursor_snapshot.position, cursor_action)
+
             fps_tracker.update(t)
             latency_meter.update(duration_ms)
             gesture_latency_meter.update(gesture_duration_ms)
+            cursor_latency_meter.update(cursor_duration_ms)
 
             annotated = debug_view.draw(
                 display_frame,
@@ -137,10 +177,25 @@ def run_loop(
                 latency_meter.avg_ms,
                 gesture_latency_meter.avg_ms,
                 gesture_debug=gesture_debug,
+                cursor=cursor_snapshot,
+                cursor_debug=cursor_debug,
+                cursor_latency_ms=cursor_latency_meter.avg_ms,
+                cursor_targets=cursor_targets,
+                cursor_drag=cursor_drag,
             )
             cv2.imshow(config.WINDOW_NAME, annotated)
-            if cv2.waitKey(1) & 0xFF == ord("q"):
+            key = cv2.waitKey(1) & 0xFF
+            if key == ord("q"):
                 break
+            if key == ord("1"):
+                cursor_controller.set_anchor_mode("PALM_CENTER")
+                logger.info("anchor mode -> PALM_CENTER")
+            elif key == ord("2"):
+                cursor_controller.set_anchor_mode("INDEX_MCP")
+                logger.info("anchor mode -> INDEX_MCP")
+            elif key == ord("3"):
+                cursor_controller.set_anchor_mode("INDEX_MCP_HYBRID")
+                logger.info("anchor mode -> HYBRID")
     except KeyboardInterrupt:
         logger.info("interrupted by user")
     except Exception:
@@ -152,10 +207,12 @@ def run_loop(
         cv2.destroyAllWindows()
 
     logger.info(
-        "session summary fps=%.1f avg_latency_ms=%.1f avg_gesture_latency_ms=%.3f",
+        "session summary fps=%.1f avg_latency_ms=%.1f avg_gesture_latency_ms=%.3f "
+        "avg_cursor_latency_ms=%.4f",
         fps_tracker.fps,
         latency_meter.avg_ms,
         gesture_latency_meter.avg_ms,
+        cursor_latency_meter.avg_ms,
     )
     return exit_code
 
@@ -374,6 +431,241 @@ def run_pinch_calibrate(camera_device: int, save_profile: str | None = None) -> 
     return 0
 
 
+def run_cursor_calibrate(camera_device: int) -> int:
+    """Cursor motion calibration mode (Phase 3.2).
+
+    Three numeric stages are collected on the One Euro filtered hand signal
+    that the RELATIVE cursor actually consumes:
+
+      STILL     -- hand held perfectly still  -> jitter  -> dead zone (p98)
+      PRECISION -- slow, deliberate small moves -> slow speeds -> ACCEL_START
+      FAST      -- quick side-to-side flicks    -> fast speeds -> ACCEL_FULL
+
+    The flow mirrors the pinch calibrator: get ready, SPACE/ENTER to start,
+    warm-up frames discarded, validated samples recorded.  Only numeric
+    landmark-derived deltas are used; no camera images are stored.
+    """
+    try:
+        import cv2
+    except ImportError as exc:
+        print("opencv-python is not installed. Run: uv sync", file=sys.stderr)
+        return 1
+
+    try:
+        camera = Camera(device=camera_device)
+    except CameraError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 1
+
+    tracker: HandTracker | None = None
+    try:
+        tracker = HandTracker()
+    except Exception as exc:
+        camera.close()
+        print(f"error: hand tracker initialization failed: {exc}", file=sys.stderr)
+        return 1
+
+    warmup = config.CURSOR_CALIB_WARMUP_FRAMES
+    sample_frames = config.CURSOR_CALIB_SAMPLE_FRAMES
+    min_samples = config.CURSOR_CALIB_MIN_SAMPLES
+
+    stages = [
+        ("STILL", "Keep your hand PERFECTLY STILL (no movement)"),
+        ("PRECISION", "Move SLOWLY in tiny, precise steps (as if aiming)"),
+        ("FAST", "Make QUICK sweeping flicks side to side"),
+    ]
+
+    # Calibration controller: dead zone off so the snapshot exposes the raw
+    # filtered hand deltas the pipeline would otherwise zero out.
+    cal_controller = CursorController(
+        tracking_mode="RELATIVE",
+        anchor_mode="PALM_CENTER",
+        dead_zone=0.0,
+    )
+    collectors: dict[str, MotionStageCollector] = {}
+
+    def show_message(frame, message, sub=None):
+        display = np.ascontiguousarray(frame[:, ::-1, :])
+        cv2.putText(display, message, (20, 30), cv2.FONT_HERSHEY_SIMPLEX, 0.7,
+                    (0, 255, 255), 2)
+        if sub:
+            cv2.putText(display, sub, (20, 60), cv2.FONT_HERSHEY_SIMPLEX, 0.6,
+                        (255, 255, 255), 1)
+        cv2.imshow(config.WINDOW_NAME, display)
+        return display
+
+    def quit_now():
+        camera.close()
+        tracker.close()
+        cv2.destroyAllWindows()
+        return 1
+
+    print("\n=== CURSOR MOTION CALIBRATION MODE ===")
+    print("No frames are saved to disk. Only numeric landmark deltas are used.")
+    print("Press SPACE/ENTER when you are in position for each stage.\n")
+
+    last_sequence = -1
+    prev_frame_t: float | None = None
+
+    try:
+        for stage_name, instruction in stages:
+            print(f"--- {stage_name} ---")
+            print(f"  {instruction}")
+            print("  Position your hand, then press SPACE/ENTER to start sampling.")
+            cal_controller.reset()
+
+            # -- Stage readiness gate: wait for the user to get ready. --
+            ready = False
+            while not ready:
+                frame, _t, sequence = _wait_for_new_frame(camera, last_sequence)
+                if frame is None:
+                    return quit_now()
+                last_sequence = sequence
+                show_message(frame, f"GET READY: {stage_name}",
+                             "Press SPACE/ENTER to begin sampling")
+                key = cv2.waitKey(1) & 0xFF
+                if key in (ord(" "), 13):  # SPACE or ENTER
+                    ready = True
+
+            # -- Collect validated samples (warm-up + sampling window). --
+            print(f"  Sampling {sample_frames} validated frames "
+                  f"(after {warmup} warm-up frames)...")
+
+            collector = MotionStageCollector(stage_name, sample_frames, warmup)
+            prev_frame_t: float | None = None
+
+            while not collector.is_done:
+                frame, t, sequence = _wait_for_new_frame(camera, last_sequence)
+                if frame is None:
+                    show_message(frame, "QUIT", "")
+                    return quit_now()
+                last_sequence = sequence
+
+                dt = (
+                    min(max(t - prev_frame_t, 0.0), 0.25)
+                    if prev_frame_t is not None
+                    else 1.0 / 30.0
+                )
+                prev_frame_t = t
+
+                hands = tracker.detect(frame, t_ms=int(t * 1000))
+                # No gesture arbitration during motion calibration: the
+                # controller runs in pure tracking so hand_dx/hand_dy are the
+                # unfiltered-by-dead-zone filtered deltas we measure.
+                snap = cal_controller.update(
+                    [Hand(mirror_x(h.points), h.handedness, h.score, h.world_landmarks)
+                     for h in hands],
+                    {},
+                    dt,
+                )
+
+                ok, reason = True, "ok"
+                if not snap.active:
+                    ok, reason = False, "no_hand"
+                elif snap.outlier_rejected or snap.movement_state == "OUTLIER_REJECTED":
+                    ok, reason = False, "outlier"
+                elif snap.movement_state in ("FIST_CLUTCH", "HAND_SWITCH", "ANCHOR_UNAVAILABLE"):
+                    ok, reason = False, "clutch_or_switch"
+                elif not (np.isfinite(snap.hand_dx) and np.isfinite(snap.hand_dy)):
+                    ok, reason = False, "nonfinite"
+
+                collector.observe_frame(
+                    ok, reason, snap.hand_dx, snap.hand_dy, dt
+                )
+                if ok and dt > 0:
+                    live_speed = np.hypot(snap.hand_dx, snap.hand_dy) / dt
+                else:
+                    live_speed = 0.0
+
+                status = ("warming up"
+                          if collector.in_warmup
+                          else f"{len(collector.displacements)}/{sample_frames}")
+                show_message(frame, f"SAMPLING: {stage_name}",
+                             f"SPEED={live_speed:2.3f}/s DISP={np.hypot(snap.hand_dx, snap.hand_dy):.4f} "
+                             f"({status}, rejected={sum(collector.rejected.values())})")
+                cv2.waitKey(1)
+
+            collectors[stage_name] = collector
+            print(f"  accepted={len(collector.displacements)}\t"
+                  f"rejected={dict(collector.rejected)}")
+            if len(collector.displacements) < min_samples:
+                print(f"  WARNING: stage produced only "
+                      f"{len(collector.displacements)}/{min_samples} required samples.")
+
+        # -- Run the motion-calibration pipeline (pure Python). --
+        result = calibrate_cursor_motion(collectors)
+
+        print("\n=== CURSOR MOTION CALIBRATION RESULT ===\n")
+        if not result.has_data():
+            print("  No valid samples collected for any stage.")
+        else:
+            for stage in CURSOR_CALIB_STAGES:
+                s = result.stages.get(stage)
+                if s is None or not s.has_data():
+                    print(f"  {stage}: no valid data")
+                    continue
+                print(f"  {stage} (accepted={s.n_accepted}, "
+                      f"rejected={dict(s.rejected) or '{}'}):")
+                print(f"    displacement  p50={s.displacement_p50:.5f} "
+                      f"p90={s.displacement_p90:.5f} p98={s.displacement_p98:.5f}")
+                print(f"    speed         p10={s.speed_p10:.4f} "
+                      f"p50={s.speed_p50:.4f} p90={s.speed_p90:.4f} "
+                      f"max={s.speed_max:.4f} /s")
+                if stage == "FAST" and s.active_fraction == s.active_fraction:
+                    print(f"    active speed  {s.active_fraction:.0%} of frames above "
+                          f"ACCEL_START; p50={s.active_p50:.4f} "
+                          f"p75={s.active_p75:.4f} p90={s.active_p90:.4f} /s "
+                          f"(turnaround low-tail excluded)")
+                print()
+
+            print("  Selection notes:")
+            print("    - Side-to-side FAST flicks inherently contain direction-reversal")
+            print("      frames (decelerate -> ~zero -> accelerate the other way); that")
+            print("      low-speed tail never rejects the calibration.")
+            print(f"    - ACCEL_START stays at the top of the PRECISION band; ACCEL_FULL "
+                  f"= p{config.CURSOR_CALIB_ACCEL_FULL_PCT * 100:.0f} of the FULL FAST "
+                  f"distribution (robust, no cherry-picking).")
+            print()
+
+            if result.dead_zone is not None:
+                print(f"  DEAD ZONE       = {result.dead_zone:.5f} "
+                      f"[config CURSOR_DEAD_ZONE]")
+                if result.dead_zone_source:
+                    print(f"    derivation: {result.dead_zone_source}")
+            else:
+                print(f"  DEAD ZONE: not recommended")
+            if result.dead_zone_warning:
+                print(f"    warning: {result.dead_zone_warning}")
+
+            if result.accel_start is not None:
+                print(f"  ACCEL_START     = {result.accel_start:.4f} /s "
+                      f"[config CURSOR_ACCEL_START_SPEED]")
+                if result.accel_start_source:
+                    print(f"    derivation: {result.accel_start_source}")
+                print(f"  ACCEL_FULL      = {result.accel_full:.4f} /s "
+                      f"[config CURSOR_ACCEL_FULL_SPEED]")
+                if result.accel_full_source:
+                    print(f"    derivation: {result.accel_full_source}")
+                if not result.accel_valid:
+                    print(f"  ACCELERATION NOT RECOMMENDED: {result.accel_reason}")
+            else:
+                print(f"  ACCELERATION: not recommended")
+
+            print(f"\n  Verdict: {result.reason}")
+
+        print("\nCalibration complete. Press any key to exit.")
+        cv2.waitKey(0)
+
+    except KeyboardInterrupt:
+        print("\nCursor calibration interrupted.")
+    finally:
+        camera.close()
+        tracker.close()
+        cv2.destroyAllWindows()
+
+    return 0
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description="HoloControl vision debug prototype")
     parser.add_argument("--device", type=int, default=config.CAMERA_DEVICE, help="camera index")
@@ -388,9 +680,19 @@ def main() -> None:
         help="show detailed gesture scores, curl values, and contact distances",
     )
     parser.add_argument(
+        "--cursor-debug",
+        action="store_true",
+        help="show virtual-cursor metrics, raw marker, active-region info, and trail",
+    )
+    parser.add_argument(
         "--pinch-calibrate",
         action="store_true",
         help="run pinch threshold calibration mode",
+    )
+    parser.add_argument(
+        "--cursor-calibrate",
+        action="store_true",
+        help="run cursor motion calibration mode (dead zone / acceleration)",
     )
     parser.add_argument(
         "--save-profile",
@@ -416,6 +718,9 @@ def main() -> None:
     if args.pinch_calibrate:
         sys.exit(run_pinch_calibrate(args.device, save_profile=args.save_profile))
 
+    if args.cursor_calibrate:
+        sys.exit(run_cursor_calibrate(args.device))
+
     profile = None
     if args.pinch_profile:
         try:
@@ -437,6 +742,7 @@ def main() -> None:
             mirror_preview=not args.no_mirror,
             gesture_debug=args.gesture_debug,
             profile=profile,
+            cursor_debug=args.cursor_debug,
         )
     )
 

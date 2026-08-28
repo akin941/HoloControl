@@ -11,11 +11,21 @@ temporal trajectory info.
 from __future__ import annotations
 
 import time
+from collections import deque
 
 import cv2
 import numpy as np
 
 from holocontrol import config
+from holocontrol.cursor.anchor import all_anchors
+from holocontrol.cursor.types import (
+    CursorSnapshot,
+    DragTarget,
+    TargetPanel,
+    VirtualDragDemo,
+    VirtualScreenPoint,
+    pinch_marker_state,
+)
 from holocontrol.gestures.geometry import nearest_finger_name
 from holocontrol.gestures.types import Action, Gesture, GestureReading, Pose
 from holocontrol.vision.landmarks import HAND_CONNECTIONS, Hand
@@ -31,6 +41,20 @@ _COLOR_SCORE = (100, 220, 180)
 _COLOR_ACTION = (255, 180, 60)
 _COLOR_VETO = (80, 80, 255)
 _COLOR_EVIDENCE = (180, 220, 100)
+
+# Phase 3 virtual cursor.
+_COLOR_CURSOR = (90, 210, 255)       # filtered cursor marker (cyan)
+_COLOR_CURSOR_RAW = (200, 200, 200)  # raw cursor marker '+'
+_COLOR_CURSOR_PRESS = (20, 120, 255)  # pressed pinch state ball (orange)
+_COLOR_ACTIVE_REGION = (40, 60, 90)   # comfort zone rect
+_COLOR_ACTIVE_WARNING = (40, 40, 220)  # comfort-zone warning (red)
+_COLOR_TARGET = (60, 110, 220)       # click precision targets
+_COLOR_TARGET_SEL = (20, 200, 255)
+_COLOR_DRAG_TARGET = (120, 190, 120)
+_COLOR_DRAG_GRABBED = (40, 220, 150)
+_COLOR_ANCHOR_PALM = (180, 100, 255)
+_COLOR_ANCHOR_INDEX = (100, 255, 180)
+_COLOR_ANCHOR_HYBRID = (255, 200, 100)
 
 _LANDMARK_RADIUS = 3
 _CONNECTION_THICKNESS = 1
@@ -48,6 +72,9 @@ class DebugView:
                        if profile is not None else config.PINCH_CONTACT_ENTER_2D)
         self._exit = (profile.contact_exit_2d
                       if profile is not None else config.PINCH_CONTACT_EXIT_2D)
+        self._cursor_trail: deque[tuple[int, int]] = deque(
+            maxlen=config.CURSOR_TRAIL_LENGTH
+        )
 
     def draw(
         self,
@@ -58,9 +85,18 @@ class DebugView:
         latency_ms: float,
         gesture_latency_ms: float,
         gesture_debug: bool = False,
+        cursor: CursorSnapshot | None = None,
+        cursor_debug: bool = False,
+        cursor_latency_ms: float = 0.0,
+        cursor_targets: TargetPanel | None = None,
+        cursor_drag: VirtualDragDemo | None = None,
     ) -> np.ndarray:
         annotated = self._draw_hands(frame, hands, readings)
         self._note_gesture_change(readings)
+        annotated = self._draw_cursor(
+            annotated, hands, cursor, readings, cursor_debug, cursor_latency_ms,
+            cursor_targets, cursor_drag,
+        )
         return self._draw_overlay(
             annotated, readings, hands, fps, latency_ms, gesture_latency_ms,
             gesture_debug=gesture_debug,
@@ -238,6 +274,192 @@ class DebugView:
             y = padding + line_height * (i + 1) - 6
             cv2.putText(frame, text, (padding, y), _FONT, 0.5, color, 1, cv2.LINE_AA)
         return frame
+
+    # ------------------------------------------------------------------ #
+    # Phase 3: virtual cursor rendering (pure visualization)
+    # ------------------------------------------------------------------ #
+
+    def _draw_cursor(
+        self,
+        frame: np.ndarray,
+        hands: list[Hand],
+        cursor: CursorSnapshot | None,
+        readings: dict[str, GestureReading],
+        cursor_debug: bool,
+        cursor_latency_ms: float,
+        cursor_targets: TargetPanel | None,
+        cursor_drag: VirtualDragDemo | None,
+    ) -> np.ndarray:
+        height, width = frame.shape[:2]
+
+        if cursor is None:
+            self._cursor_trail.clear()
+            return frame
+
+        def px(v):
+            if v is None:
+                return None
+            return (int(v.x * width), int(v.y * height))
+
+        region = cursor.region
+        is_relative = getattr(cursor, "tracking_mode", "ABSOLUTE") == "RELATIVE"
+
+        # Comfort zone (former active region). In RELATIVE it only warns, not clamps.
+        rx0, rx1 = int(region[0] * width), int(region[1] * width)
+        ry0, ry1 = int(region[2] * height), int(region[3] * height)
+        comfort_color = _COLOR_ACTIVE_WARNING if getattr(cursor, "comfort_warning", False) else _COLOR_ACTIVE_REGION
+        cv2.rectangle(frame, (rx0, ry0), (rx1, ry1), comfort_color, 1)
+        if getattr(cursor, "comfort_warning", False):
+            cv2.putText(frame, "REPOSITION HAND", (rx0 + 4, ry0 - 6), _FONT, 0.4, _COLOR_ACTIVE_WARNING, 1)
+
+        # Anchor visualization (cursor-debug): show PALM / INDEX / HYBRID
+        if cursor_debug and cursor.active and cursor.control_hand is not None:
+            ctrl_hand = next((h for h in hands if h.handedness == cursor.control_hand), None)
+            if ctrl_hand is not None:
+                anchors = all_anchors(ctrl_hand.points)
+                palm_px = px(anchors.get("PALM_CENTER"))
+                idx_px = px(anchors.get("INDEX_MCP"))
+                hyb_px = px(anchors.get("HYBRID"))
+                if palm_px is not None:
+                    cv2.circle(frame, palm_px, 4, _COLOR_ANCHOR_PALM, 1)
+                    cv2.putText(frame, "P", (palm_px[0] + 5, palm_px[1] - 5), _FONT, 0.35, _COLOR_ANCHOR_PALM, 1)
+                if idx_px is not None:
+                    cv2.circle(frame, idx_px, 4, _COLOR_ANCHOR_INDEX, 1)
+                    cv2.putText(frame, "I", (idx_px[0] + 5, idx_px[1] - 5), _FONT, 0.35, _COLOR_ANCHOR_INDEX, 1)
+                if hyb_px is not None:
+                    # Active anchor gets filled marker
+                    anchor_mode = getattr(cursor, "anchor_mode", "")
+                    color = _COLOR_ANCHOR_HYBRID
+                    is_active = anchor_mode == "INDEX_MCP_HYBRID"
+                    thickness = -1 if is_active else 1
+                    cv2.circle(frame, hyb_px, 5, color, thickness)
+                    cv2.putText(frame, "H", (hyb_px[0] + 5, hyb_px[1] - 5), _FONT, 0.35, color, 1)
+
+        # Click precision targets.
+        if cursor_targets is not None:
+            for t in cursor_targets.targets:
+                c = _COLOR_TARGET_SEL if t.selected else _COLOR_TARGET
+                cx, cy = int(t.cx * width), int(t.cy * height)
+                half = int(t.size * min(width, height) / 2)
+                cv2.rectangle(frame, (cx - half, cy - half), (cx + half, cy + half), c, -1)
+                cv2.putText(frame, t.name, (cx + half + 4, cy), _FONT, 0.35, _COLOR_DIM, 1)
+
+        # Virtual drag demo object.
+        if cursor_drag is not None and cursor_drag.target is not None:
+            tg = cursor_drag.target
+            color = _COLOR_DRAG_GRABBED if tg.grabbed else _COLOR_DRAG_TARGET
+            x0, y0 = int(tg.x * width), int(tg.y * height)
+            x1, y1 = int((tg.x + tg.w) * width), int((tg.y + tg.h) * height)
+            cv2.rectangle(frame, (x0, y0), (x1, y1), color, 2)
+            cv2.putText(frame, "TARGET", (x0 + 6, y0 + 16), _FONT, 0.4, color, 1)
+
+        pos_px = px(cursor.position)
+        raw_px = px(cursor.raw)
+
+        # Trail of filtered positions (cursor-debug only, memory bounded).
+        if cursor_debug:
+            if cursor.active:
+                if pos_px is not None:
+                    self._cursor_trail.append(pos_px)
+            else:
+                self._cursor_trail.clear()
+            if len(self._cursor_trail) >= 2:
+                pts = list(self._cursor_trail)
+                cv2.polylines(frame, [np.array(pts, dtype=np.int32)], False, _COLOR_DIM, 1)
+
+        if cursor.active and pos_px is not None:
+            # Marker appearance follows the pinch action (visual only).
+            action = Action.NONE
+            if cursor.control_hand in readings:
+                action = readings[cursor.control_hand].action
+            state = pinch_marker_state(action)
+            if state == "PRESSED":
+                cv2.circle(frame, pos_px, 9, _COLOR_CURSOR_PRESS, -1)
+                cv2.circle(frame, pos_px, 13, _COLOR_CURSOR_PRESS, 2)
+            else:
+                cv2.circle(frame, pos_px, 6, _COLOR_CURSOR, -1)
+                cv2.circle(frame, pos_px, 6, _COLOR_CURSOR, 2)
+            if cursor_debug and raw_px is not None:
+                cx, cy = raw_px
+                cv2.line(frame, (cx - 6, cy), (cx + 6, cy), _COLOR_CURSOR_RAW, 1)
+                cv2.line(frame, (cx, cy - 6), (cx, cy + 6), _COLOR_CURSOR_RAW, 1)
+
+        if cursor_debug:
+            self._draw_cursor_metrics(
+                frame, cursor, cursor_latency_ms, raw_px, pos_px,
+            )
+        return frame
+
+    def _draw_cursor_metrics(
+        self,
+        frame: np.ndarray,
+        cursor: CursorSnapshot,
+        cursor_latency_ms: float,
+        raw_px: tuple[int, int] | None,
+        pos_px: tuple[int, int] | None,
+    ) -> None:
+        height, width = frame.shape[:2]
+        fmt_ok = "ACTIVE" if cursor.active else "IDLE"
+        freeze = "FROZEN (FIST)" if cursor.frozen else "-"
+        x_min, x_max, y_min, y_max = cursor.region
+        mode = getattr(cursor, "tracking_mode", "ABSOLUTE")
+        anchor = getattr(cursor, "anchor_mode", "-")
+        hand_dx = getattr(cursor, "hand_dx", 0.0)
+        hand_dy = getattr(cursor, "hand_dy", 0.0)
+        gain = getattr(cursor, "gain", 1.0)
+        cdx = getattr(cursor, "cursor_dx", 0.0)
+        cdy = getattr(cursor, "cursor_dy", 0.0)
+        mstate = getattr(cursor, "movement_state", "STATIC")
+        reason = getattr(cursor, "suppress_reason", "")
+        base_scale = getattr(cursor, "base_scale", 1.0)
+        dz = getattr(cursor, "dead_zone_active", False)
+        clutch = getattr(cursor, "clutch_state", "RELEASED")
+        ocount = getattr(cursor, "outlier_count", 0)
+        fcount = getattr(cursor, "flip_guard_count", 0)
+        hcount = getattr(cursor, "hand_switch_count", 0)
+        last_switch = getattr(cursor, "last_switch_reason", "")
+        p50 = getattr(cursor, "speed_p50", 0.0)
+        p90 = getattr(cursor, "speed_p90", 0.0)
+        smax = getattr(cursor, "speed_max", 0.0)
+        reason_s = f"{reason}" if reason else "-"
+        dz_s = "ON" if dz else "off"
+        lines = [
+            "--- CURSOR DEBUG ---",
+            f"MODE        {mode}  ANCHOR {anchor}",
+            f"STATE       {fmt_ok}   CONTROL {cursor.control_hand or '-'}",
+            f"MOVEMENT    {mstate}",
+            f"SUPPRESS    {reason_s}",
+            f"CLUTCH      {clutch}   DEADZONE {dz_s}",
+            f"FROZEN      {freeze}",
+            f"BASE SCALE  {base_scale:.2f}   GAIN {gain:.2f}",
+            f"HAND DX/DY  {hand_dx:+.4f}/{hand_dy:+.4f}",
+            f"HAND SPEED  {cursor.velocity:.3f}/s  p50 {p50:.3f} p90 {p90:.3f} max {smax:.3f}",
+            f"CURSOR DX/DY {cdx:+.4f}/{cdy:+.4f}",
+            f"CURSOR POS  {fmt3(cursor.position)}",
+            f"RAW         {fmt3(cursor.raw)}",
+            f"DELTA       {cursor.delta:.4f}",
+            f"OUTLIER {ocount}  FLIP {fcount}  SWITCH {hcount} ({last_switch})",
+            f"COMFORT     ({x_min:.2f}-{x_max:.2f}, {y_min:.2f}-{y_max:.2f})",
+            f"C.LATENCY   {cursor_latency_ms:.3f} ms",
+            "Keys: 1=PALM 2=INDEX 3=HYBRID",
+        ]
+        line_height = config.OVERLAY_LINE_SPACING
+        padding = 8
+        panel_w = 330
+        panel_h = line_height * len(lines) + padding * 2
+        panel = frame.copy()
+        cv2.rectangle(panel, (width - panel_w, height - panel_h), (width, height), _COLOR_PANEL, -1)
+        cv2.addWeighted(panel, 0.6, frame, 0.4, 0, dst=frame)
+        for i, text in enumerate(lines):
+            color = _COLOR_TEXT if not text.startswith("---") else _COLOR_HIGHLIGHT
+            y = height - panel_h + padding + line_height * (i + 1) - 6
+            cv2.putText(frame, text, (width - panel_w + padding, y), _FONT, 0.5, color, 1, cv2.LINE_AA)
+
+
+def fmt3(v) -> str:
+    if v is None:
+        return "-"
+    return f"{v.x:.3f},{v.y:.3f}"
 
 
 def render(
