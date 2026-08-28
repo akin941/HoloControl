@@ -46,6 +46,12 @@ from holocontrol.gestures.calibration import (
 )
 from holocontrol.gestures.geometry import compute_features, hand_scale
 from holocontrol.gestures.state_machine import GestureEngine
+from holocontrol.platform import (
+    OutputFailure,
+    OutputState,
+    RealCursorDriver,
+    ScreenMapper,
+)
 from holocontrol.stats import LatencyMeter, RateTracker
 from holocontrol.vision.camera import Camera, CameraError
 from holocontrol.vision.debug_view import DebugView
@@ -69,12 +75,50 @@ def _wait_for_new_frame(camera, last_sequence):
         return frame, t, sequence
 
 
+class _DryRunOutput:
+    """In-memory cursor backend for --real-cursor-dry-run.
+
+    Never touches the OS: it just advances an internal position by the posted
+    deltas (and clamps to geometry), so the mapping/arming path is exercised
+    identically without a single CGEvent.  Used by tests as Opt.(fake).
+    """
+
+    def __init__(self, geometry) -> None:
+        from holocontrol.platform.base import ScreenGeometry
+
+        self.geometry: ScreenGeometry = geometry
+        self._pos = (
+            geometry.origin_x + geometry.width / 2.0,
+            geometry.origin_y + geometry.height / 2.0,
+        )
+        self.moves: list[tuple[float, float]] = []
+
+    def current_position_points(self):
+        return self._pos
+
+    def move_by(self, dx_points, dy_points):
+        import math
+
+        if not (math.isfinite(dx_points) and math.isfinite(dy_points)):
+            return
+        x, y = self._pos
+        nx = min(self.geometry.max_x, max(self.geometry.min_x, x + dx_points))
+        ny = min(self.geometry.max_y, max(self.geometry.min_y, y + dy_points))
+        self._pos = (nx, ny)
+        self.moves.append((dx_points, dy_points))
+
+    def close(self):
+        pass
+
+
 def run_loop(
     camera_device: int,
     mirror_preview: bool,
     gesture_debug: bool,
     profile=None,
     cursor_debug: bool = False,
+    real_cursor: bool = False,
+    real_cursor_dry_run: bool = False,
 ) -> int:
     """Blocking main loop. Returns a process exit code."""
     try:
@@ -102,6 +146,7 @@ def run_loop(
     latency_meter = LatencyMeter(alpha=0.1)
     gesture_latency_meter = LatencyMeter(alpha=0.2)
     cursor_latency_meter = LatencyMeter(alpha=0.2)
+    output_latency_meter = LatencyMeter(alpha=0.2)
     gesture_engine = GestureEngine(profile=profile)
     debug_view = DebugView(profile=profile)
     cursor_controller = CursorController()
@@ -110,6 +155,46 @@ def run_loop(
     last_sequence = -1
     prev_frame_t: float | None = None
 
+    # -- Phase 4.0 real cursor output (movement only) ----------------------
+    real_driver = None
+    real_backend = None
+    real_mode_active = real_cursor or real_cursor_dry_run
+    if real_mode_active:
+        try:
+            from holocontrol.platform.macos_cursor import create_output
+
+            if real_cursor_dry_run:
+                # Dry run: never constructs the real backend; only the mapping
+                # + arming decision run, so no CGEvent is ever posted.  The
+                # screen geometry is still read (read-only, no cursor motion)
+                # so diagnostics reflect the real desktop bounds.
+                from holocontrol.platform.macos_cursor import read_screen_geometry
+
+                backend = None
+                geometry = read_screen_geometry()
+            else:
+                backend = create_output()
+                geometry = backend.geometry
+            mapper = ScreenMapper(
+                geometry, config.CURSOR_REAL_POINTS_PER_UNIT
+            )
+            real_driver = RealCursorDriver(
+                mapper,
+                backend if backend is not None else _DryRunOutput(geometry),
+                stable_frames=config.CURSOR_REAL_ARM_STABLE_FRAMES,
+                max_delta_points=config.CURSOR_REAL_MAX_DELTA_POINTS,
+            )
+            real_backend = backend
+            mode_label = "DRY RUN" if real_cursor_dry_run else "REAL"
+            print(f"REAL CURSOR MODE [{mode_label}]: "
+                  f"screen {geometry.width:.0f}x{geometry.height:.0f} logical pts")
+        except Exception as exc:
+            print(f"real cursor unavailable, continuing VIRTUAL-only: {exc}",
+                  file=sys.stderr)
+            logger.error("real cursor initialization failed: %s", exc)
+            real_driver = None
+            real_backend = None
+
     logger.info("vision + gesture debug loop started")
     exit_code = 0
     try:
@@ -117,7 +202,8 @@ def run_loop(
             frame, t, sequence = camera.latest()
             if frame is None or sequence == last_sequence:
                 time.sleep(0.002)
-                if cv2.waitKey(1) & 0xFF == ord("q"):
+                key = cv2.waitKey(1) & 0xFF
+                if key in (ord("q"), 27):
                     break
                 continue
             last_sequence = sequence
@@ -164,6 +250,39 @@ def run_loop(
             if cursor_snapshot.active:
                 cursor_drag.update(cursor_snapshot.position, cursor_action)
 
+            # -- Phase 4.0: emit real movement (movement only, no click) ----
+            real_frame = None
+            if real_driver is not None:
+                real_frame = real_driver.apply(
+                    cursor_snapshot.movement_state,
+                    cursor_snapshot.cursor_dx,
+                    cursor_snapshot.cursor_dy,
+                )
+                if real_frame.emit and real_backend is not None:
+                    output_start = time.perf_counter()
+                    try:
+                        real_backend.move_by(*real_frame.delta_points)
+                    except Exception as exc:
+                        logger.error("real cursor post failed: %s", exc)
+                        real_driver.disable(OutputFailure.POST_FAILED)
+                    output_latency_meter.update(
+                        (time.perf_counter() - output_start) * 1000.0
+                    )
+                if real_cursor_dry_run and real_frame.emit:
+                    # Compact diagnostics: real current / norm delta /
+                    # point delta / absolute target / bounds (no CGEvent).
+                    print(
+                        f"[dry-run] CURRENT=({real_frame.position_points[0]:.1f},"
+                        f"{real_frame.position_points[1]:.1f}) "
+                        f"NORM=({real_frame.delta_norm[0]:+.4f},"
+                        f"{real_frame.delta_norm[1]:+.4f}) "
+                        f"POINT=({real_frame.delta_points[0]:+.1f},"
+                        f"{real_frame.delta_points[1]:+.1f}) "
+                        f"TARGET=({real_frame.target_points[0]:.1f},"
+                        f"{real_frame.target_points[1]:.1f}) "
+                        f"BOUNDS={real_frame.bounds_points}"
+                    )
+
             fps_tracker.update(t)
             latency_meter.update(duration_ms)
             gesture_latency_meter.update(gesture_duration_ms)
@@ -182,10 +301,14 @@ def run_loop(
                 cursor_latency_ms=cursor_latency_meter.avg_ms,
                 cursor_targets=cursor_targets,
                 cursor_drag=cursor_drag,
+                real_frame=real_frame,
+                real_mode=real_mode_active,
+                real_failure=real_driver.failure if real_driver is not None else None,
+                output_latency_ms=output_latency_meter.avg_ms,
             )
             cv2.imshow(config.WINDOW_NAME, annotated)
             key = cv2.waitKey(1) & 0xFF
-            if key == ord("q"):
+            if key in (ord("q"), 27):
                 break
             if key == ord("1"):
                 cursor_controller.set_anchor_mode("PALM_CENTER")
@@ -202,6 +325,11 @@ def run_loop(
         logger.exception("unexpected error in vision loop")
         exit_code = 1
     finally:
+        if real_backend is not None:
+            try:
+                real_backend.close()
+            except Exception:
+                pass
         camera.close()
         tracker.close()
         cv2.destroyAllWindows()
@@ -685,6 +813,18 @@ def main() -> None:
         help="show virtual-cursor metrics, raw marker, active-region info, and trail",
     )
     parser.add_argument(
+        "--real-cursor",
+        action="store_true",
+        help="REAL macOS cursor MOVEMENT ONLY (requires Accessibility permission). "
+        "Never injects clicks/keys/drag/scroll.",
+    )
+    parser.add_argument(
+        "--real-cursor-dry-run",
+        action="store_true",
+        help="exercise the real-cursor mapping/arming pipeline WITHOUT posting any "
+        "CGEvent (no real cursor movement; for tests and validation).",
+    )
+    parser.add_argument(
         "--pinch-calibrate",
         action="store_true",
         help="run pinch threshold calibration mode",
@@ -743,6 +883,8 @@ def main() -> None:
             gesture_debug=args.gesture_debug,
             profile=profile,
             cursor_debug=args.cursor_debug,
+            real_cursor=args.real_cursor,
+            real_cursor_dry_run=args.real_cursor_dry_run,
         )
     )
 

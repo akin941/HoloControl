@@ -361,3 +361,27 @@ CURSOR_CALIB_MIN_SEPARATION_RATIO: float = 0.10
 # the turnaround tail of genuine flicks).
 CURSOR_CALIB_ACCEL_MIN_SEPARATION_RATIO: float = 1.0
 CURSOR_CALIB_ACCEL_MIN_ACTIVE_FRACTION: float = 0.25
+
+# ------------------------------------------------------------------ #
+# Phase 4.0: Real macOS cursor MOVEMENT ONLY (no click/key/drag/scroll)
+# ------------------------------------------------------------------ #
+
+# Whether real cursor output is even permitted.  Off by default; the only way
+# to turn it on is the explicit --real-cursor CLI flag.  The debug session
+# starts SAFE/VIRTUAL and never moves the real cursor otherwise.
+CURSOR_REAL_ENABLED: bool = False
+
+# Logical points the unit virtual screen maps onto (the explicit normalized
+# -> logical-screen scaling layer).  A full unit (1.0) of accumulated
+# RELATIVE cursor delta maps to this many logical points on the desktop.
+CURSOR_REAL_POINTS_PER_UNIT: float = 1600.0
+
+# Number of consecutive valid MOVING frames required before the real cursor
+# arms (never jumps on the first hand frame).
+CURSOR_REAL_ARM_STABLE_FRAMES: int = 2
+
+# Mapping safety guard: if a single frame's mapped point-delta magnitude
+# exceeds this many logical points (screen-relative, > any plausible flick),
+# the delta is treated as a coordinate/units error and real output is safely
+# disabled instead of warping the cursor wildly (spec §16).
+CURSOR_REAL_MAX_DELTA_POINTS: float = 4000.0

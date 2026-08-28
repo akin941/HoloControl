@@ -7,6 +7,7 @@ dependencies = [
     "mediapipe==0.10.21",
     "opencv-contrib-python==4.10.0.84",
     "numpy==1.26.4",
+    "pyobjc-framework-quartz==11.1",
 ]
 
 [project.optional-dependencies]

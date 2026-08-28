@@ -90,12 +90,17 @@ class DebugView:
         cursor_latency_ms: float = 0.0,
         cursor_targets: TargetPanel | None = None,
         cursor_drag: VirtualDragDemo | None = None,
+        real_frame=None,
+        real_mode: bool = False,
+        real_failure=None,
+        output_latency_ms: float = 0.0,
     ) -> np.ndarray:
         annotated = self._draw_hands(frame, hands, readings)
         self._note_gesture_change(readings)
         annotated = self._draw_cursor(
             annotated, hands, cursor, readings, cursor_debug, cursor_latency_ms,
-            cursor_targets, cursor_drag,
+            cursor_targets, cursor_drag, real_frame, real_mode, real_failure,
+            output_latency_ms,
         )
         return self._draw_overlay(
             annotated, readings, hands, fps, latency_ms, gesture_latency_ms,
@@ -289,6 +294,10 @@ class DebugView:
         cursor_latency_ms: float,
         cursor_targets: TargetPanel | None,
         cursor_drag: VirtualDragDemo | None,
+        real_frame=None,
+        real_mode: bool = False,
+        real_failure=None,
+        output_latency_ms: float = 0.0,
     ) -> np.ndarray:
         height, width = frame.shape[:2]
 
@@ -387,6 +396,8 @@ class DebugView:
         if cursor_debug:
             self._draw_cursor_metrics(
                 frame, cursor, cursor_latency_ms, raw_px, pos_px,
+                real_frame=real_frame, real_mode=real_mode,
+                real_failure=real_failure, output_latency_ms=output_latency_ms,
             )
         return frame
 
@@ -397,6 +408,10 @@ class DebugView:
         cursor_latency_ms: float,
         raw_px: tuple[int, int] | None,
         pos_px: tuple[int, int] | None,
+        real_frame=None,
+        real_mode: bool = False,
+        real_failure=None,
+        output_latency_ms: float = 0.0,
     ) -> None:
         height, width = frame.shape[:2]
         fmt_ok = "ACTIVE" if cursor.active else "IDLE"
@@ -441,8 +456,40 @@ class DebugView:
             f"OUTLIER {ocount}  FLIP {fcount}  SWITCH {hcount} ({last_switch})",
             f"COMFORT     ({x_min:.2f}-{x_max:.2f}, {y_min:.2f}-{y_max:.2f})",
             f"C.LATENCY   {cursor_latency_ms:.3f} ms",
-            "Keys: 1=PALM 2=INDEX 3=HYBRID",
         ]
+        if real_mode:
+            lines.append("--- REAL CURSOR (MOVEMENT ONLY) ---")
+            if real_frame is not None:
+                out_state = getattr(real_frame, "output_state", "?")
+                arm = getattr(real_frame, "arm_state", "?")
+                emit = getattr(real_frame, "emit", False)
+                px_, py_ = getattr(real_frame, "position_points", (0.0, 0.0))
+                tx_, ty_ = getattr(real_frame, "target_points", (0.0, 0.0))
+                ndx, ndy = getattr(real_frame, "delta_norm", (0.0, 0.0))
+                pdx, pdy = getattr(real_frame, "delta_points", (0.0, 0.0))
+                bx = getattr(real_frame, "bounds_points", (0, 0, 0, 0))
+                lines.append(f"OUT STATE  {out_state}")
+                lines.append(f"ARM        {arm}")
+                lines.append(f"REAL CUR   {px_:.1f},{py_:.1f}")
+                lines.append(f"REAL TGT   {tx_:.1f},{ty_:.1f}")
+                lines.append(f"NORM DX/DY {ndx:+.4f}/{ndy:+.4f}")
+                lines.append(f"POINT DX/DY {pdx:+.1f}/{pdy:+.1f}")
+                lines.append(f"BOUNDS     {bx[0]:.0f},{bx[1]:.0f}-{bx[2]:.0f},{bx[3]:.0f}")
+                lines.append(f"OUT LAT    {output_latency_ms:.3f} ms")
+            if real_failure is not None:
+                ff = getattr(real_failure, "value", str(real_failure))
+                lines.append(f"OUTPUT      DISABLED ({ff})")
+            else:
+                lines.append("OUTPUT      ACTIVE")
+            ncl = ""
+            try:
+                control = cursor.control_hand
+                if control in readings:
+                    ncl = readings[control].action.value or "NONE"
+            except Exception:
+                ncl = "-"
+            lines.append(f"PINCH ACT   {ncl}   (NO CLICK)")
+            lines.append("Keys: 1=PALM 2=INDEX 3=HYBRID | q/ESC=QUIT")
         line_height = config.OVERLAY_LINE_SPACING
         padding = 8
         panel_w = 330

@@ -109,8 +109,54 @@ What you see:
   pose layer itself is untouched.
 
 Phase 3 performs **no real mouse control**: no Accessibility, Quartz,
-CGEvent, `pyautogui`, and no real click/drag/scroll. Real cursor control,
-clicking, dragging, and scrolling are a separate future phase.
+CGEvent, `pyautogui`, and no real click/drag/scroll.
+
+### Phase 4.0: real cursor movement (explicit opt-in)
+
+Phase 4.0 connects the verified relative pipeline to the **real macOS cursor
+— movement only.** It deliberately does *not* implement click, right-click,
+mouse-down/up, drag, scroll, or any keyboard input.
+
+```bash
+# SAFE / VIRTUAL (default — never moves the real cursor):
+uv run holocontrol --cursor-debug \
+  --pinch-profile pinch_profile_mp01021.json
+
+# REAL MOVEMENT ONLY (moves the real macOS cursor, nothing else):
+uv run holocontrol --cursor-debug \
+  --real-cursor \
+  --pinch-profile pinch_profile_mp01021.json
+```
+
+`--real-cursor-dry-run` runs the same mapping/arming pipeline but posts **no
+CGEvent** (useful for validating the mapping before enabling the real output).
+
+Accessibility permission is only requested when `--real-cursor` is used:
+
+1. The first `--real-cursor` run prints an explanatory message and exits
+   without moving the cursor (the normal/debug virtual session is unaffected).
+2. Grant **Accessibility** to your terminal/IDE app in
+   **System Settings → Privacy & Security → Accessibility** — the app that
+   needs it is the one launching Python (e.g. iTerm2, Terminal, VS Code), not
+   `python` itself.
+3. Re-run with `--real-cursor`.
+
+Safety properties of real mode:
+
+- Starts **UNARMED**; it never snaps the cursor on launch — the current real
+  cursor position becomes the baseline, and only *after* a few stable hand
+  frames does relative movement begin (no jump).
+- Movement is a single `CGWarpMouseCursorPosition` per valid frame; dead-zone,
+  FIST clutch, outlier, hand-loss and rebaseline frames post **no event**.
+- FIST clutch freezes the real cursor (debounce: arm 4 / release 2); release
+  rebaselines with no jump.
+- PINCH produces **zero click events** — it only participates in cursor
+  arbitration as before.
+- Exit via `q` / `Esc` / Ctrl-C leaves no persistent state; a CGEvent failure
+  safely disables output (no retry storm).
+
+Real output is Opt-in only: launching HoloControl normally never moves the
+real cursor and never requests Accessibility.
 
 ### First run: model download
 
@@ -164,9 +210,13 @@ Accessibility, Screen Recording, Input Monitoring, or Microphone.
   claim is only made against a dependency whose binaries and runtime behavior
   have been verified — re-verify whenever the pin changes. Full analysis:
   `PHASE_2_6_REPORT.md`.
-- **No input injection.** No phase (1/2/3) imports Quartz/CGEvent APIs or
-  `pyautogui`; no Accessibility permission is requested. The Phase 3 virtual
-  cursor lives entirely inside the HoloControl debug window.
+- **No input injection (except opt-in Phase 4.0 movement).** Phases 1–3
+  import no Quartz/CGEvent APIs and request no Accessibility permission; the
+  Phase 3 virtual cursor lives entirely inside the debug window. Phase 4.0
+  adds a single, opt-in, movement-only Quartz path behind `--real-cursor`
+  (via `pyobjc-framework-quartz==11.1`); it imports Quartz lazily, is
+  permission-gated, and contains no click/keyboard/drag/scroll API call.
+  `pyautogui` is not used.
 - **Minimal logging.** Technical metrics only (FPS, latency, errors); no
   frame data or personally identifying information.
 - **Pinned supply chain.** Exact dependency versions live in `uv.lock`;
@@ -187,6 +237,9 @@ src/holocontrol/
         motion.py        linear / accelerated velocity gain shaping
         controller.py    hand selection, ownership, freeze, pipeline orchestration
         types.py         value types + click-target panel + virtual drag demo
+    platform/            OS input layer (Phase 4.0: real cursor movement only)
+        base.py          output interface + screen mapping + arming gate (pure)
+        macos_cursor.py  Quartz/CGEvent backend (lazy import, permission-gated)
     vision/
         camera.py        latest-frame-only threaded capture
         hand_tracker.py  MediaPipe Hand Landmarker wrapper
