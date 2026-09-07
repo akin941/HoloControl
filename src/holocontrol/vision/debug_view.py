@@ -101,6 +101,7 @@ class DebugView:
         button_up_count: int = 0,
         button_emergency_count: int = 0,
         drag_event_count: int = 0,
+        snap_count: int = 0,
         drag_gate_engaged: bool = False,
         drag_suppressed: int = 0,
         click_seq_label: str = "NONE",
@@ -126,6 +127,7 @@ class DebugView:
             drag_event_count=drag_event_count,
             drag_gate_engaged=drag_gate_engaged,
             drag_suppressed=drag_suppressed,
+            snap_count=snap_count,
             click_seq_label=click_seq_label,
             click_state=click_state,
             click_last_clean_age_ms=click_last_clean_age_ms,
@@ -338,6 +340,7 @@ class DebugView:
         button_up_count: int = 0,
         button_emergency_count: int = 0,
         drag_event_count: int = 0,
+        snap_count: int = 0,
         drag_gate_engaged: bool = False,
         drag_suppressed: int = 0,
         click_seq_label: str = "NONE",
@@ -454,6 +457,7 @@ class DebugView:
                 drag_event_count=drag_event_count,
                 drag_gate_engaged=drag_gate_engaged,
                 drag_suppressed=drag_suppressed,
+                snap_count=snap_count,
                 click_seq_label=click_seq_label,
                 click_state=click_state,
                 click_last_clean_age_ms=click_last_clean_age_ms,
@@ -484,6 +488,7 @@ class DebugView:
         button_up_count: int = 0,
         button_emergency_count: int = 0,
         drag_event_count: int = 0,
+        snap_count: int = 0,
         drag_gate_engaged: bool = False,
         drag_suppressed: int = 0,
         click_seq_label: str = "NONE",
@@ -582,6 +587,7 @@ class DebugView:
                 f"(suppressed {drag_suppressed})"
             )
             lines.append(f"EMERG UP    {button_emergency_count}")
+            lines.append(f"SNAPS       {snap_count}")
             lines.append(f"CLICK SEQ   {click_seq_label}")
             lines.append(f"CLICK STATE {click_state}")
             lines.append(f"CLEAN CLICK {click_last_clean_age_ms:.0f} ms ago")

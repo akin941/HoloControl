@@ -407,14 +407,18 @@ CURSOR_DOUBLE_CLICK_WINDOW_SECONDS: float = 0.8
 
 # Maximum spatial distance (logical points) between the first and second click
 # for them to be treated as a double-click.  Beyond this they are two separate
-# single clicks.
-CURSOR_DOUBLE_CLICK_MAX_DISTANCE_POINTS: float = 20.0
+# single clicks.  Phase 4.2.3 widened this to 60 pt because the second click
+# is snapped back onto the first (see CURSOR_DOUBLE_CLICK_SNAP_ENABLED) so a
+# generous radius is safe and lets the user move a little between two pinches.
+CURSOR_DOUBLE_CLICK_MAX_DISTANCE_POINTS: float = 60.0
 
 # A completed interaction only qualifies for future double-click history if the
 # cursor moved less than this many logical points while the button was down
 # (i.e. it was a clean click, not a drag).  Small hand jitter must still count
-# as clean.
-CURSOR_CLICK_CLEAN_MAX_DISTANCE_POINTS: float = 12.0
+# as clean.  Phase 4.2.3 widened this to 25 pt because the pinch lock + drag
+# slop reduce typical click travel well below the old 12 pt and a generous
+# figure covers drag-like tremor.
+CURSOR_CLICK_CLEAN_MAX_DISTANCE_POINTS: float = 25.0
 
 # ------------------------------------------------------------------ #
 # Pinch-onset cursor stabilization
@@ -440,3 +444,12 @@ CURSOR_PINCH_LOCK_MS: float = 150.0
 # frame is sent.  Set from the measured cursor travel during a click (see
 # the T07 double-click report) plus a margin.
 CURSOR_DRAG_SLOP_POINTS: float = 8.0
+
+# ------------------------------------------------------------------ #
+# Phase 4.2.3 / T09: snap the second click onto the first
+# ------------------------------------------------------------------ #
+
+# Snap the promoted second click back to the first click's exact position so
+# macOS sees two clicks at one point.  Without this the two clicks can be up
+# to the promotion radius apart, which some applications reject.
+CURSOR_DOUBLE_CLICK_SNAP_ENABLED: bool = True

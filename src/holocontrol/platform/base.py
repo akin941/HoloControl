@@ -110,6 +110,15 @@ class CursorOutput(Protocol):
         """
         ...
 
+    def warp_to(self, x_points: float, y_points: float) -> None:
+        """Move the cursor to an absolute position in logical points.
+
+        Used only by the double-click snap, which repositions the pointer by
+        at most the promotion radius before posting the second click.
+        Implementations must clamp to the desktop bounds.
+        """
+        ...
+
     def current_position_points(self) -> tuple[float, float]:
         """Return the current cursor position in logical points (y-down)."""
         ...

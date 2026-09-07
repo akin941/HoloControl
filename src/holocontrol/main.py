@@ -101,6 +101,7 @@ class _DryRunOutput:
         )
         self.moves: list[tuple[float, float]] = []
         self.drag_events: list[tuple[float, float]] = []
+        self.warps: list[tuple[float, float]] = []
 
     def current_position_points(self):
         return self._pos
@@ -118,6 +119,14 @@ class _DryRunOutput:
             self.drag_events.append((nx, ny))
         else:
             self.moves.append((dx_points, dy_points))
+
+    def warp_to(self, x_points, y_points):
+        if not (math.isfinite(x_points) and math.isfinite(y_points)):
+            return
+        nx = min(self.geometry.max_x, max(self.geometry.min_x, x_points))
+        ny = min(self.geometry.max_y, max(self.geometry.min_y, y_points))
+        self._pos = (nx, ny)
+        self.warps.append((nx, ny))
 
     def close(self):
         pass
@@ -217,6 +226,7 @@ def run_loop(
     dbl_distance = 0.0
     drag_gate_engaged = False
     drag_suppressed = 0
+    snap_count = 0
 
     # -- Phase 4.0 real cursor output (movement only) ----------------------
     real_driver = None
@@ -490,6 +500,21 @@ def run_loop(
                             dbl_age_ms = 0.0
                             dbl_distance = 0.0
                         current_click_state = cs
+                        # Snap the promoted second click back to the first
+                        # click's exact position so macOS sees two clicks at one
+                        # point. Order matters: the warp happens BEFORE left_down,
+                        # which reads the current position at emission time.
+                        if (
+                            config.CURSOR_DOUBLE_CLICK_SNAP_ENABLED
+                            and cs == 2
+                            and decision.first_position is not None
+                            and real_backend is not None
+                        ):
+                            try:
+                                real_backend.warp_to(*decision.first_position)
+                                snap_count += 1
+                            except Exception as exc:
+                                logger.error("double-click snap failed: %s", exc)
                         if not real_cursor_dry_run:
                             try:
                                 button_backend.left_down(click_state=cs)
@@ -584,6 +609,7 @@ def run_loop(
                                 "emergency_count": button_emergency_count,
                                 "drag_gate_engaged": drag_gate_engaged,
                                 "drag_suppressed": drag_suppressed,
+                                "snap": snap_count,
                                 "dbl_reason": dbl_reason,
                                 "dbl_age_ms": dbl_age_ms,
                                 "dbl_distance": dbl_distance,
@@ -622,6 +648,7 @@ def run_loop(
                 drag_event_count=drag_event_count,
                 drag_gate_engaged=drag_gate_engaged,
                 drag_suppressed=drag_suppressed,
+                snap_count=snap_count,
                 click_seq_label=click_seq_label,
                 click_state=current_click_state,
                 click_last_clean_age_ms=click_last_clean_age_ms,

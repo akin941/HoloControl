@@ -59,10 +59,15 @@ class FakeCursor:
 
     def __init__(self, start: tuple[float, float] = (960.0, 540.0)) -> None:
         self.x, self.y = start
+        self.snaps: list[tuple[float, float]] = []
 
     def move_by(self, dx: float, dy: float) -> None:
         self.x += dx
         self.y += dy
+
+    def warp_to(self, x: float, y: float) -> None:
+        self.x, self.y = x, y
+        self.snaps.append((x, y))
 
     def position(self) -> tuple[float, float]:
         return (self.x, self.y)
@@ -209,6 +214,13 @@ def replay(
             click_state = click_decision.click_state
             result.down_ages_ms.append(click_decision.age_ms)
             result.down_distances.append(click_decision.distance_points)
+            if (
+                config.CURSOR_DOUBLE_CLICK_SNAP_ENABLED
+                and click_state == 2
+                and click_decision.first_position is not None
+            ):
+                cursor.warp_to(*click_decision.first_position)
+                result.count("snap")
             result.events.append(
                 ReplayEvent(
                     seq,

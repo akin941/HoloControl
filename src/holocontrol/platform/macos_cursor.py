@@ -179,6 +179,16 @@ class MacOSCursorOutput:
         else:
             self._Quartz.CGWarpMouseCursorPosition(point)
 
+    def warp_to(self, x_points: float, y_points: float) -> None:
+        """Absolute warp, clamped to the desktop.  No button event is posted."""
+        if self._closed:
+            return
+        if not (math.isfinite(x_points) and math.isfinite(y_points)):
+            return
+        nx = min(self.geometry.max_x, max(self.geometry.min_x, x_points))
+        ny = min(self.geometry.max_y, max(self.geometry.min_y, y_points))
+        self._Quartz.CGWarpMouseCursorPosition(self._Quartz.CGPointMake(nx, ny))
+
     def close(self) -> None:
         self._closed = True
 
