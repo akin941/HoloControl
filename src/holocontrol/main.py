@@ -55,6 +55,7 @@ from holocontrol.platform import (
     ButtonEvent,
     ClickSequenceTracker,
     DoubleClickReason,
+    DragGate,
     OutputFailure,
     RealCursorDriver,
     ScreenMapper,
@@ -214,6 +215,8 @@ def run_loop(
     dbl_reason = "FIRST_CLICK"
     dbl_age_ms = 0.0
     dbl_distance = 0.0
+    drag_gate_engaged = False
+    drag_suppressed = 0
 
     # -- Phase 4.0 real cursor output (movement only) ----------------------
     real_driver = None
@@ -285,6 +288,10 @@ def run_loop(
             logger.error("real button init failed: %s", exc)
             button_controller = None
             button_backend = None
+
+    drag_gate: DragGate | None = None
+    if button_enabled:
+        drag_gate = DragGate(config.CURSOR_DRAG_SLOP_POINTS)
 
     # -- T05: optional numeric session trace (one JSON line per frame) -----
     trace_writer = None
@@ -391,17 +398,24 @@ def run_loop(
                     cursor_snapshot.cursor_dy,
                 )
                 if real_frame.emit and real_backend is not None:
-                    output_start = time.perf_counter()
-                    try:
-                        real_backend.move_by(*real_frame.delta_points, dragged=dragged)
-                        if dragged and real_cursor_dry_run:
-                            drag_event_count += 1
-                    except Exception as exc:
-                        logger.error("real cursor post failed: %s", exc)
-                        real_driver.disable(OutputFailure.POST_FAILED)
-                    output_latency_meter.update(
-                        (time.perf_counter() - output_start) * 1000.0
-                    )
+                    send = True
+                    if dragged and drag_gate is not None:
+                        send = drag_gate.allow(*real_frame.delta_points)
+                        if not send:
+                            drag_suppressed += 1
+                            drag_gate_engaged = drag_gate.engaged
+                    if send:
+                        output_start = time.perf_counter()
+                        try:
+                            real_backend.move_by(*real_frame.delta_points, dragged=dragged)
+                            if dragged and real_cursor_dry_run:
+                                drag_event_count += 1
+                        except Exception as exc:
+                            logger.error("real cursor post failed: %s", exc)
+                            real_driver.disable(OutputFailure.POST_FAILED)
+                        output_latency_meter.update(
+                            (time.perf_counter() - output_start) * 1000.0
+                        )
                 if real_cursor_dry_run and real_frame.emit:
                     # Compact diagnostics: real current / norm delta /
                     # point delta / absolute target / bounds (no CGEvent).
@@ -457,6 +471,8 @@ def run_loop(
                     if button_latch is not None:
                         button_latch.record("EMERGENCY_UP", button_frame.down_age_ms,
                                             button_frame.drag_dist_points, now_mono)
+                    if drag_gate is not None:
+                        drag_gate.on_button_up()
                     event = ButtonEvent.NONE
                 else:
                     clean = button_frame.drag_dist_points <= config.CURSOR_CLICK_CLEAN_MAX_DISTANCE_POINTS
@@ -482,6 +498,9 @@ def run_loop(
                                 button_controller.disable()
                                 button_backend.disable()
                                 event = ButtonEvent.NONE
+                            else:
+                                if drag_gate is not None:
+                                    drag_gate.on_button_down()
                     elif event is ButtonEvent.LEFT_UP:
                         # Complete the interaction: clean click seeds future
                         # double-click; a drag or failed interaction clears it.
@@ -506,6 +525,9 @@ def run_loop(
                                     button_backend.left_up(click_state=current_click_state)
                                 button_controller.disable()
                                 button_backend.disable()
+                            else:
+                                if drag_gate is not None:
+                                    drag_gate.on_button_up()
                     # Record to debug latch (dry-run uses WOULD_*).
                     if button_latch is not None and event is not ButtonEvent.NONE:
                         label = (
@@ -560,6 +582,8 @@ def run_loop(
                                 "down_age_ms": button_down_age_ms,
                                 "drag_dist": button_drag_dist,
                                 "emergency_count": button_emergency_count,
+                                "drag_gate_engaged": drag_gate_engaged,
+                                "drag_suppressed": drag_suppressed,
                                 "dbl_reason": dbl_reason,
                                 "dbl_age_ms": dbl_age_ms,
                                 "dbl_distance": dbl_distance,
@@ -596,6 +620,8 @@ def run_loop(
                 button_up_count=button_up_count,
                 button_emergency_count=button_emergency_count,
                 drag_event_count=drag_event_count,
+                drag_gate_engaged=drag_gate_engaged,
+                drag_suppressed=drag_suppressed,
                 click_seq_label=click_seq_label,
                 click_state=current_click_state,
                 click_last_clean_age_ms=click_last_clean_age_ms,

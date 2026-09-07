@@ -101,6 +101,8 @@ class DebugView:
         button_up_count: int = 0,
         button_emergency_count: int = 0,
         drag_event_count: int = 0,
+        drag_gate_engaged: bool = False,
+        drag_suppressed: int = 0,
         click_seq_label: str = "NONE",
         click_state: int = 1,
         click_last_clean_age_ms: float = 0.0,
@@ -122,6 +124,8 @@ class DebugView:
             button_up_count=button_up_count,
             button_emergency_count=button_emergency_count,
             drag_event_count=drag_event_count,
+            drag_gate_engaged=drag_gate_engaged,
+            drag_suppressed=drag_suppressed,
             click_seq_label=click_seq_label,
             click_state=click_state,
             click_last_clean_age_ms=click_last_clean_age_ms,
@@ -334,6 +338,8 @@ class DebugView:
         button_up_count: int = 0,
         button_emergency_count: int = 0,
         drag_event_count: int = 0,
+        drag_gate_engaged: bool = False,
+        drag_suppressed: int = 0,
         click_seq_label: str = "NONE",
         click_state: int = 1,
         click_last_clean_age_ms: float = 0.0,
@@ -446,6 +452,8 @@ class DebugView:
                 button_up_count=button_up_count,
                 button_emergency_count=button_emergency_count,
                 drag_event_count=drag_event_count,
+                drag_gate_engaged=drag_gate_engaged,
+                drag_suppressed=drag_suppressed,
                 click_seq_label=click_seq_label,
                 click_state=click_state,
                 click_last_clean_age_ms=click_last_clean_age_ms,
@@ -476,6 +484,8 @@ class DebugView:
         button_up_count: int = 0,
         button_emergency_count: int = 0,
         drag_event_count: int = 0,
+        drag_gate_engaged: bool = False,
+        drag_suppressed: int = 0,
         click_seq_label: str = "NONE",
         click_state: int = 1,
         click_last_clean_age_ms: float = 0.0,
@@ -567,6 +577,10 @@ class DebugView:
             lines.append(f"DRAG DIST   {button_drag_dist:.1f} pt")
             lines.append(f"DOWN/UP     {button_down_count} / {button_up_count}")
             lines.append(f"DRAG EVENTS {drag_event_count}")
+            lines.append(
+                f"DRAG GATE   {'OPEN' if drag_gate_engaged else 'closed'} "
+                f"(suppressed {drag_suppressed})"
+            )
             lines.append(f"EMERG UP    {button_emergency_count}")
             lines.append(f"CLICK SEQ   {click_seq_label}")
             lines.append(f"CLICK STATE {click_state}")

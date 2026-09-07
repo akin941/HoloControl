@@ -104,6 +104,8 @@ class CursorController:
         flip_max_alternations: int = config.CURSOR_FLIP_MAX_ALTERNATIONS,
         continuity_enabled: bool = config.CURSOR_HAND_CONTINUITY_ENABLED,
         continuity_dist: float = config.CURSOR_HAND_CONTINUITY_DIST,
+        pinch_lock_enabled: bool = config.CURSOR_PINCH_LOCK_ENABLED,
+        pinch_lock_ms: float = config.CURSOR_PINCH_LOCK_MS,
     ) -> None:
         if preferred_hand not in ("LEFT", "RIGHT"):
             raise ValueError("preferred hand must be LEFT or RIGHT")
@@ -139,6 +141,7 @@ class CursorController:
         self._fx = OneEuroFilter(min_cutoff, beta, d_cutoff)
         self._fy = OneEuroFilter(min_cutoff, beta, d_cutoff)
         self._shaper = shaper or MotionShaper()
+        self._frame_pinching = False
         self._switch_confirm = switch_confirm_frames
         self._max_raw_jump = max_raw_jump
 
@@ -151,6 +154,10 @@ class CursorController:
         self._flip_max_alt = flip_max_alternations
         self._continuity_enabled = continuity_enabled
         self._continuity_dist = continuity_dist
+        self._pinch_lock_enabled = pinch_lock_enabled
+        self._pinch_lock_s = max(0.0, pinch_lock_ms / 1000.0)
+        self._clock = 0.0
+        self._pinch_lock_until = float("-inf")
 
         self._control: str | None = None
         self._pref_seen = 0
@@ -217,6 +224,8 @@ class CursorController:
         self._fist_release_streak = 0
         self._last_ctrl_anchor = None
         self._speed_hist.clear()
+        self._clock = 0.0
+        self._pinch_lock_until = float("-inf")
         self._reset_signal()
 
     def _reset_signal(self) -> None:
@@ -336,6 +345,17 @@ class CursorController:
             self._prev_mapped = None
         return "HAND_SWITCH"
 
+    def _update_pinch_lock(self, pinch_state: str, action: Action) -> bool:
+        if not self._pinch_lock_enabled:
+            return False
+        if pinch_state in ("CLOSING", "RELEASING"):
+            self._pinch_lock_until = self._clock + self._pinch_lock_s
+            return True
+        if action is Action.PINCH_START:
+            self._pinch_lock_until = self._clock + self._pinch_lock_s
+            return True
+        return self._clock < self._pinch_lock_until
+
     def _on_hand_lost(self) -> CursorSnapshot:
         # Hand loss = clutch: keep cursor in RELATIVE, fully reset in ABSOLUTE.
         if self._tracking_mode is TrackingMode.RELATIVE and self._control is not None:
@@ -366,6 +386,7 @@ class CursorController:
         dt: float | None = None,
     ) -> CursorSnapshot:
         dt = _clamp_dt(dt)
+        self._clock += dt
 
         if not hands:
             return self._on_hand_lost()
@@ -381,6 +402,9 @@ class CursorController:
         self._frame_pinching = pinch_active
         pose_fist = self._freeze_on_fist and pose is Pose.FIST
         pinch_override = pinch_active and pose_fist
+
+        pinch_state = reading.pinch_state if reading is not None else ""
+        pinch_locked = self._update_pinch_lock(pinch_state, action)
 
         anchor = get_anchor(hand.points, self._anchor_mode.value)
 
@@ -451,6 +475,7 @@ class CursorController:
                 comfort_warning,
                 override_state=switch_suppress,
                 suppress_reason=switch_suppress or "",
+                pinch_locked=pinch_locked,
             )
         override = "PINCH_OVERRIDE" if pinch_override else switch_suppress
         return self._update_relative(
@@ -459,6 +484,7 @@ class CursorController:
             comfort_warning,
             override_state=override,
             suppress_reason=switch_suppress or "",
+            pinch_locked=pinch_locked,
         )
 
     # -- ABSOLUTE path (Phase 3, kept for comparison) -------------------
@@ -470,7 +496,16 @@ class CursorController:
         comfort_warning: bool,
         override_state: str | None = None,
         suppress_reason: str = "",
+        pinch_locked: bool = False,
     ) -> CursorSnapshot:
+        if pinch_locked:
+            return self._snapshot(
+                active=True,
+                raw=anchor,
+                comfort_warning=comfort_warning,
+                movement_state="PINCH_LOCK",
+                suppress_reason="PINCH_LOCK",
+            )
         raw_mapped = self._mapping.map(anchor)
         velocity = 0.0
         if self._prev_mapped is not None:
@@ -543,11 +578,48 @@ class CursorController:
         comfort_warning: bool,
         override_state: str | None = None,
         suppress_reason: str = "",
+        pinch_locked: bool = False,
     ) -> CursorSnapshot:
         # One Euro filter the hand anchor.
         fx_out = self._fx.update(anchor.x, dt)
         fy_out = self._fy.update(anchor.y, dt)
         filtered = NormalizedPoint(fx_out, fy_out)
+
+        if self._prev_filtered_hand is None:
+            self._prev_filtered_hand = filtered
+            self._prev_filtered_dx = 0.0
+            self._prev_filtered_dy = 0.0
+            self._flip_alt = 0
+            state = "HAND_SWITCH" if suppress_reason == "HAND_SWITCH" else "REBASELINE"
+            return self._snapshot(
+                active=True,
+                raw=anchor,
+                velocity=0.0,
+                delta=0.0,
+                comfort_warning=comfort_warning,
+                hand_dx=0.0,
+                hand_dy=0.0,
+                gain=self._shaper.relative_gain(0.0),
+                cursor_dx=0.0,
+                cursor_dy=0.0,
+                movement_state=state,
+                suppress_reason=suppress_reason or "BASELINE",
+            )
+
+        if pinch_locked:
+            # Keep tracking the hand so the filters stay current, but emit no
+            # cursor movement: when the lock lifts there is no accumulated
+            # jump because the baseline moved with the hand.
+            self._prev_filtered_hand = filtered
+            self._prev_filtered_dx = 0.0
+            self._prev_filtered_dy = 0.0
+            return self._snapshot(
+                active=True,
+                raw=anchor,
+                comfort_warning=comfort_warning,
+                movement_state="PINCH_LOCK",
+                suppress_reason="PINCH_LOCK",
+            )
 
         if self._prev_filtered_hand is None:
             # First frame after clutch/baseline -> no delta, establish baseline.
@@ -667,7 +739,7 @@ class CursorController:
         dead_zone_active: bool = False,
         outlier_rejected: bool = False,
     ) -> CursorSnapshot:
-        pinching = bool(getattr(self, "_frame_pinching", False))
+        pinching = self._frame_pinching
         pos = self._emit if active else None
         if active and pos is None and self._tracking_mode is TrackingMode.RELATIVE:
             pos = self._cursor_pos

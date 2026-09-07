@@ -346,3 +346,49 @@ class ClickSequenceTracker:
         if not self._valid:
             return 0.0
         return (now - self._last_time) * 1000.0
+
+
+class DragGate:
+    """Suppresses OS movement until a held button has travelled far enough.
+
+    A pinch that is meant as a click still moves the cursor a little, because
+    closing the fingers shifts the hand anchor.  Sending those points to
+    the OS turns a click into a tiny drag, which is why files do not open and
+    text gets selected accidentally.  The gate accumulates the movement while
+    the button is down and stays closed until the total passes the slop
+    radius; from then on the interaction is a drag and every frame passes.
+
+    Pure: it holds no clock and touches no OS.
+    """
+
+    def __init__(self, slop_points: float) -> None:
+        self._slop = max(0.0, float(slop_points))
+        self._travelled = 0.0
+        self._engaged = False
+
+    @property
+    def engaged(self) -> bool:
+        """True once the movement passed the slop radius (a real drag)."""
+        return self._engaged
+
+    @property
+    def travelled_points(self) -> float:
+        return self._travelled
+
+    def on_button_down(self) -> None:
+        self._travelled = 0.0
+        self._engaged = False
+
+    def on_button_up(self) -> None:
+        self._travelled = 0.0
+        self._engaged = False
+
+    def allow(self, dx_points: float, dy_points: float) -> bool:
+        """Accumulate a movement and report whether it may be sent."""
+        if self._engaged:
+            return True
+        self._travelled += (dx_points * dx_points + dy_points * dy_points) ** 0.5
+        if self._travelled > self._slop:
+            self._engaged = True
+            return True
+        return False

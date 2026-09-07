@@ -36,6 +36,7 @@ from holocontrol.platform.button import (
     ClickDecision,
     ClickSequenceTracker,
     DoubleClickReason,
+    DragGate,
 )
 
 __all__ = [
@@ -49,6 +50,7 @@ __all__ = [
     "ClickSequenceTracker",
     "CursorOutput",
     "DoubleClickReason",
+    "DragGate",
     "OutputArmState",
     "OutputFailure",
     "OutputState",

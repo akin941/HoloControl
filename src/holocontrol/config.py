@@ -415,3 +415,28 @@ CURSOR_DOUBLE_CLICK_MAX_DISTANCE_POINTS: float = 20.0
 # (i.e. it was a clean click, not a drag).  Small hand jitter must still count
 # as clean.
 CURSOR_CLICK_CLEAN_MAX_DISTANCE_POINTS: float = 12.0
+
+# ------------------------------------------------------------------ #
+# Pinch-onset cursor stabilization
+# ------------------------------------------------------------------ #
+
+# While the pinch state machine is CLOSING or RELEASING the fingers are
+# moving, which drags the palm/index anchor and therefore the cursor.  The
+# cursor is held still through those states and for a short window after
+# PINCH_START, so a click lands where the user aimed and the second pinch of
+# a double-click starts near the first.  The hand filters keep running during
+# the lock, so there is no jump when it lifts.
+CURSOR_PINCH_LOCK_ENABLED: bool = True
+
+# How long the cursor stays locked after PINCH_START, in milliseconds.
+# Long enough to cover the finger-contact transient (measured pinch closure
+# takes roughly 3-5 frames at 30 fps), short enough that a deliberate drag
+# still feels immediate.
+CURSOR_PINCH_LOCK_MS: float = 150.0
+
+# Drag slop: while the button is held, movement is not sent to the OS until
+# the cursor would have travelled this many logical points in total.  Below
+# it the interaction is a click; above it, a drag begins and every subsequent
+# frame is sent.  Set from the measured cursor travel during a click (see
+# the T07 double-click report) plus a margin.
+CURSOR_DRAG_SLOP_POINTS: float = 8.0
