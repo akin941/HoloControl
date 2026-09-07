@@ -163,6 +163,7 @@ def run_loop(
     real_cursor: bool = False,
     real_cursor_dry_run: bool = False,
     real_left_click: bool = False,
+    trace_path: str | None = None,
 ) -> int:
     """Blocking main loop. Returns a process exit code."""
     try:
@@ -280,6 +281,47 @@ def run_loop(
             logger.error("real button init failed: %s", exc)
             button_controller = None
             button_backend = None
+
+    # -- T05: optional numeric session trace (one JSON line per frame) -----
+    trace_writer = None
+    if trace_path:
+        from holocontrol.trace import TraceWriter
+
+        trace_writer = TraceWriter(
+            trace_path,
+            header={
+                "mirror": mirror_preview,
+                "profile": (
+                    {
+                        "contact_enter_2d": profile.contact_enter_2d,
+                        "contact_exit_2d": profile.contact_exit_2d,
+                        "local_gap_enter": profile.local_gap_enter,
+                    }
+                    if profile is not None
+                    else None
+                ),
+                "config": {
+                    name: getattr(config, name)
+                    for name in (
+                        "CURSOR_BASE_GAIN",
+                        "CURSOR_MIN_GAIN",
+                        "CURSOR_MAX_GAIN",
+                        "CURSOR_RELATIVE_SCALE",
+                        "CURSOR_DEAD_ZONE",
+                        "CURSOR_REAL_POINTS_PER_UNIT",
+                        "CURSOR_ANCHOR_MODE",
+                        "PINCH_ACTION_CONFIRM_FRAMES",
+                        "PINCH_HOLD_EXIT_CONFIRM_FRAMES",
+                        "CURSOR_DOUBLE_CLICK_WINDOW_SECONDS",
+                        "CURSOR_DOUBLE_CLICK_MAX_DISTANCE_POINTS",
+                        "CURSOR_CLICK_CLEAN_MAX_DISTANCE_POINTS",
+                    )
+                },
+                "real_cursor": bool(real_cursor),
+                "real_left_button": bool(real_left_click),
+            },
+        )
+        print(f"TRACE RECORDING -> {trace_path} (numbers only, no images)")
 
     logger.info("vision + gesture debug loop started")
     exit_code = 0
@@ -482,6 +524,34 @@ def run_loop(
             gesture_latency_meter.update(gesture_duration_ms)
             cursor_latency_meter.update(cursor_duration_ms)
 
+            if trace_writer is not None:
+                from holocontrol.trace import build_frame_record
+
+                trace_writer.write_frame(
+                    build_frame_record(
+                        seq=sequence,
+                        t=t,
+                        dt=dt,
+                        fps=fps_tracker.fps,
+                        hands=hands,
+                        readings=readings,
+                        cursor=cursor_snapshot,
+                        real_frame=real_frame,
+                        button=(
+                            {
+                                "state": button_state_label,
+                                "event": button_frame.event.value if button_frame else "NONE",
+                                "click_state": current_click_state,
+                                "down_age_ms": button_down_age_ms,
+                                "drag_dist": button_drag_dist,
+                                "emergency_count": button_emergency_count,
+                            }
+                            if button_controller is not None
+                            else None
+                        ),
+                    )
+                )
+
             annotated = debug_view.draw(
                 display_frame,
                 display_hands,
@@ -545,6 +615,16 @@ def run_loop(
         if real_backend is not None:
             with contextlib.suppress(Exception):
                 real_backend.close()
+        if trace_writer is not None:
+            trace_writer.close()
+            print(
+                f"trace: {trace_writer.frames_written} frames -> {trace_path}"
+                + (
+                    f" (stopped: {trace_writer.stopped_reason})"
+                    if trace_writer.stopped_reason
+                    else ""
+                )
+            )
         camera.close()
         tracker.close()
         cv2.destroyAllWindows()
@@ -1063,6 +1143,14 @@ def main() -> None:
         help="run cursor motion calibration mode (dead zone / acceleration)",
     )
     parser.add_argument(
+        "--trace",
+        type=str,
+        default=None,
+        metavar="PATH.jsonl",
+        help="record a numeric session trace (landmarks and pipeline decisions, "
+        "never images) for offline analysis and replay",
+    )
+    parser.add_argument(
         "--save-profile",
         type=str,
         default=None,
@@ -1124,6 +1212,7 @@ def main() -> None:
             real_cursor=args.real_cursor,
             real_cursor_dry_run=args.real_cursor_dry_run,
             real_left_click=args.real_left_click,
+            trace_path=args.trace,
         )
     )
 
