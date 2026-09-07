@@ -455,6 +455,17 @@ CURSOR_DRAG_SLOP_POINTS: float = 8.0
 CURSOR_DOUBLE_CLICK_SNAP_ENABLED: bool = True
 
 # ------------------------------------------------------------------ #
+# Phase 4.2.3 / T11: noise-aware calibration hysteresis
+# ------------------------------------------------------------------ #
+
+# Hysteresis safety: the EXIT threshold must sit at least this multiple of
+# the measured frame-to-frame noise above ENTER.  With a smaller gap the
+# contact signal's own jitter can carry a held pinch across EXIT, which the
+# user sees as a click that lets go by itself.  1.5 leaves headroom above the
+# p90 of the measured jitter.
+PINCH_CALIB_MIN_HYSTERESIS_NOISE_FACTOR: float = 1.5
+
+# ------------------------------------------------------------------ #
 # Phase 4.2.3 / T10: prime the pinch detector briefly after a clean click
 # ------------------------------------------------------------------ #
 

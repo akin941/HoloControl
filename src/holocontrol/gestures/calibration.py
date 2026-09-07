@@ -81,6 +81,11 @@ class CalibrationResult:
     separation: SeparationMetrics = field(default_factory=SeparationMetrics)
     profile: CalibrationProfile | None = None
     reason: str = ""
+    noise_p90: float = 0.0
+    noise_required_gap: float = 0.0
+    exit_widened: bool = False
+    exit_widened_from: float = 0.0
+    degraded: bool = False
 
 
 # ------------------------------------------------------------------ #
@@ -138,6 +143,24 @@ def filter_outliers(
         return values, 0
     kept = [v for v in values if lower <= v <= upper]  # type: ignore[operator]
     return kept, len(values) - len(kept)
+
+
+def frame_to_frame_noise(
+    samples: list[float], percentile_p: float = 90.0
+) -> float:
+    """Typical absolute change between consecutive samples (capture order).
+
+    The contact signal jitters from landmark noise even when the fingers are
+    perfectly still.  A hysteresis gap smaller than this jitter lets a held
+    pinch oscillate between HOLD and RELEASING.  Samples must be in capture
+    order; sorting them would return the wrong number.
+
+    Returns 0.0 for fewer than two samples.
+    """
+    if len(samples) < 2:
+        return 0.0
+    diffs = [abs(samples[i] - samples[i - 1]) for i in range(1, len(samples))]
+    return percentile(diffs, percentile_p)
 
 
 def summarize(values: list[float]) -> StageStats:
@@ -412,6 +435,23 @@ def calibrate(
     if not (exit_threshold > enter):
         exit_threshold = enter + 0.05
 
+    # Noise-aware hysteresis: the EXIT must clear the contact signal's own
+    # frame-to-frame noise, otherwise a held pinch can let go by itself.
+    noise = frame_to_frame_noise(touch)
+    required_gap = noise * config.PINCH_CALIB_MIN_HYSTERESIS_NOISE_FACTOR
+    if exit_threshold - enter < required_gap:
+        original_exit = exit_threshold
+        exit_threshold = enter + required_gap
+        # If widening crosses the NEAR median, the two states are not
+        # separable on this camera/posture -- keep the widened value but
+        # mark the calibration as degraded so the user is told.
+        degraded = bool(near_f) and exit_threshold > percentile(near_f, 50)
+        result.exit_widened = True
+        result.exit_widened_from = original_exit
+        result.noise_p90 = noise
+        result.noise_required_gap = required_gap
+        result.degraded = degraded
+
     local_enter = None
     if local_samples and local_samples.get("TOUCH"):
         local_f, _ = filter_outliers(local_samples["TOUCH"])
@@ -433,6 +473,23 @@ def calibrate(
         "physically separate trigger RELEASE while ENTER < EXIT preserves "
         "hysteresis.",
     ]
+    if result.exit_widened:
+        if result.degraded:
+            details.append(
+                f"EXIT widened from {result.exit_widened_from:.3f} to "
+                f"{exit_threshold:.3f} to clear the measured contact noise "
+                f"({result.noise_p90:.3f}, required gap "
+                f"{result.noise_required_gap:.3f}). Calibration DEGRADED: "
+                "widened EXIT crosses the NEAR distribution, so the two "
+                "states may not separate reliably on this camera/posture."
+            )
+        else:
+            details.append(
+                f"EXIT widened from {result.exit_widened_from:.3f} to "
+                f"{exit_threshold:.3f} to clear the measured contact noise "
+                f"({result.noise_p90:.3f}, required gap "
+                f"{result.noise_required_gap:.3f})."
+            )
     result.reason = " ".join(details)
 
     result.profile = build_profile(enter, exit_threshold, local_enter)

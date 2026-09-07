@@ -906,10 +906,23 @@ def run_pinch_calibrate(camera_device: int, save_profile: str | None = None) -> 
         if result.profile is not None:
             print("\n--- SUGGESTED THRESHOLDS (safe) ---")
             print(f"  ENTER  = {result.profile.contact_enter_2d:.4f}")
-            print(f"  EXIT   = {result.profile.contact_exit_2d:.4f}")
+            exit_label = f"{result.profile.contact_exit_2d:.4f}"
+            if result.exit_widened:
+                exit_label += (
+                    f"   (widened from {result.exit_widened_from:.4f})"
+                )
+            print(f"  EXIT   = {exit_label}")
             print(f"  LOCAL  = {result.profile.local_gap_enter:.4f}")
             print(f"  ENTER estimated NEAR false-positive rate = {sep.enter_fp_rate:.1%}")
             print(f"  ENTER estimated TOUCH recall            = {sep.enter_recall:.1%}")
+            if result.noise_p90 > 0.0:
+                print(f"  TOUCH frame-to-frame noise (p90) = {result.noise_p90:.4f}")
+                print(
+                    f"  required hysteresis gap          = "
+                    f"{result.noise_required_gap:.4f}"
+                )
+            if result.degraded:
+                print("  CALIBRATION DEGRADED: widened EXIT crosses NEAR median.")
             print("\n  Reason:")
             for line in result.reason.split(". "):
                 if line.strip():

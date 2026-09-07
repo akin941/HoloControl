@@ -5,6 +5,12 @@ this project uses semantic versioning from 0.2.0 onward.
 
 ## [Unreleased]
 
+### Added
+- Pinch calibration now measures the contact signal's frame-to-frame noise
+  and widens EXIT so the hysteresis gap always clears it. Existing profiles
+  should be recalibrated:
+  `uv run holocontrol --pinch-calibrate --save-profile pinch_profile.json`
+
 ## [0.2.0] — 2026-09-07
 
 ### Added
