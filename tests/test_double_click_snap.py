@@ -4,7 +4,7 @@ import math
 
 import pytest
 
-from holocontrol.main import _DryRunOutput
+from holocontrol.main import DryRunCursorOutput
 from holocontrol.platform import ClickSequenceTracker
 from holocontrol.platform.base import ScreenGeometry
 from holocontrol.replay import FakeCursor
@@ -30,14 +30,14 @@ def test_snap_target_is_the_first_click_not_the_current_position():
 
 
 def test_dry_run_backend_records_the_warp():
-    out = _DryRunOutput(ScreenGeometry(0.0, 0.0, 1920.0, 1080.0))
+    out = DryRunCursorOutput(ScreenGeometry(0.0, 0.0, 1920.0, 1080.0))
     out.warp_to(100.0, 200.0)
     assert out.current_position_points() == (100.0, 200.0)
     assert out.warps == [(100.0, 200.0)]
 
 
 def test_warp_to_clamps_to_the_desktop_bounds():
-    out = _DryRunOutput(ScreenGeometry(0.0, 0.0, 100.0, 100.0))
+    out = DryRunCursorOutput(ScreenGeometry(0.0, 0.0, 100.0, 100.0))
     out.warp_to(1_000_000.0, 1_000_000.0)
     assert out.current_position_points() == (100.0, 100.0)
     out.warp_to(-1_000_000.0, -1_000_000.0)
@@ -45,7 +45,7 @@ def test_warp_to_clamps_to_the_desktop_bounds():
 
 
 def test_warp_to_ignores_non_finite_values():
-    out = _DryRunOutput(ScreenGeometry(0.0, 0.0, 100.0, 100.0))
+    out = DryRunCursorOutput(ScreenGeometry(0.0, 0.0, 100.0, 100.0))
     out.warp_to(50.0, 50.0)
     out.warp_to(float("nan"), 1.0)
     out.warp_to(1.0, float("inf"))
@@ -66,7 +66,7 @@ def test_macos_warp_to_clamp_behavior():
     # MacOSCursorOutput (it would call CGWarp), but the geometric logic is
     # identical to the dry-run, which the other tests already cover.
     g = ScreenGeometry(0.0, 0.0, 200.0, 100.0)
-    out = _DryRunOutput(g)
+    out = DryRunCursorOutput(g)
     out.warp_to(500.0, 50.0)
     assert out.current_position_points() == (200.0, 50.0)
 

@@ -24,13 +24,17 @@ from __future__ import annotations
 import argparse
 import contextlib
 import logging
-import math
 import sys
 import time
 
 import numpy as np
 
 from holocontrol import config
+from holocontrol.app.outputs import (
+    DryRunButtonOutput,
+    DryRunCursorOutput,
+    RealOutput,
+)
 from holocontrol.cursor import (
     CURSOR_CALIB_STAGES,
     CursorController,
@@ -82,84 +86,6 @@ def _wait_for_new_frame(camera, last_sequence):
             continue
         return frame, t, sequence
 
-
-class _DryRunOutput:
-    """In-memory cursor backend for --real-cursor-dry-run.
-
-    Never touches the OS: it just advances an internal position by the posted
-    deltas (and clamps to geometry), so the mapping/arming path is exercised
-    identically without a single CGEvent.  Used by tests as Opt.(fake).
-    """
-
-    def __init__(self, geometry) -> None:
-        from holocontrol.platform.base import ScreenGeometry
-
-        self.geometry: ScreenGeometry = geometry
-        self._pos = (
-            geometry.origin_x + geometry.width / 2.0,
-            geometry.origin_y + geometry.height / 2.0,
-        )
-        self.moves: list[tuple[float, float]] = []
-        self.drag_events: list[tuple[float, float]] = []
-        self.warps: list[tuple[float, float]] = []
-
-    def current_position_points(self):
-        return self._pos
-
-    def move_by(self, dx_points, dy_points, *, dragged=False):
-        if not (math.isfinite(dx_points) and math.isfinite(dy_points)):
-            return
-        x, y = self._pos
-        nx = min(self.geometry.max_x, max(self.geometry.min_x, x + dx_points))
-        ny = min(self.geometry.max_y, max(self.geometry.min_y, y + dy_points))
-        if nx == x and ny == y:
-            return  # already at the bound; no event (mirrors real backend)
-        self._pos = (nx, ny)
-        if dragged:
-            self.drag_events.append((nx, ny))
-        else:
-            self.moves.append((dx_points, dy_points))
-
-    def warp_to(self, x_points, y_points):
-        if not (math.isfinite(x_points) and math.isfinite(y_points)):
-            return
-        nx = min(self.geometry.max_x, max(self.geometry.min_x, x_points))
-        ny = min(self.geometry.max_y, max(self.geometry.min_y, y_points))
-        self._pos = (nx, ny)
-        self.warps.append((nx, ny))
-
-    def close(self):
-        pass
-
-
-class _DryRunButtonOutput:
-    """In-memory button backend for --real-cursor-dry-run.
-
-    Records left_down()/left_up() calls (so the button pipeline runs
-    identically) but posts NO CGEvent.  Also implements
-    current_position_points() so drag distance can be measured.
-    """
-
-    def __init__(self) -> None:
-        self.events: list[str] = []
-        self._disabled = False
-        self._pos = (500.0, 500.0)
-
-    @property
-    def disabled(self) -> bool:
-        return self._disabled
-
-    def current_position_points(self):
-        return self._pos
-
-    def left_down(self, click_state: int = 1) -> None:
-        self.events.append(f"LEFT_DOWN({click_state})")
-
-    def left_up(self, click_state: int = 1) -> None:
-        self.events.append(f"LEFT_UP({click_state})")
-
-    def disable(self) -> None:
-        self._disabled = True
 
     def close(self) -> None:
         self._disabled = True
@@ -254,7 +180,7 @@ def run_loop(
             )
             real_driver = RealCursorDriver(
                 mapper,
-                backend if backend is not None else _DryRunOutput(geometry),
+                backend if backend is not None else DryRunCursorOutput(geometry),
                 stable_frames=config.CURSOR_REAL_ARM_STABLE_FRAMES,
                 max_delta_points=config.CURSOR_REAL_MAX_DELTA_POINTS,
             )
@@ -272,7 +198,7 @@ def run_loop(
     # -- Phase 4.2 real LEFT MOUSE BUTTON (native click/hold/drag) ----------
     # A separate explicit opt-in; --real-cursor alone stays movement-only.
     button_controller: ButtonController | None = None
-    button_backend: _DryRunButtonOutput | MacOSLeftButtonOutput | None = None
+    button_backend: DryRunButtonOutput | MacOSLeftButtonOutput | None = None
     button_latch: ButtonDebugLatch | None = None
     click_seq: ClickSequenceTracker | None = None
     button_enabled = real_left_click and real_mode_active
@@ -281,7 +207,7 @@ def run_loop(
             from holocontrol.platform.macos_cursor import MacOSLeftButtonOutput
 
             button_backend = (
-                _DryRunButtonOutput() if real_cursor_dry_run else MacOSLeftButtonOutput()
+                DryRunButtonOutput() if real_cursor_dry_run else MacOSLeftButtonOutput()
             )
             button_controller = ButtonController()
             button_latch = ButtonDebugLatch(
@@ -303,6 +229,17 @@ def run_loop(
     drag_gate: DragGate | None = None
     if button_enabled:
         drag_gate = DragGate(config.CURSOR_DRAG_SLOP_POINTS)
+
+    real_output = RealOutput(
+        enabled=real_mode_active,
+        dry_run=real_cursor_dry_run,
+        button_enabled=button_enabled,
+    )
+    real_output.install(
+        real_cursor=real_backend,
+        real_button=button_backend,
+        drag_gate=drag_gate,
+    )
 
     # -- T05: optional numeric session trace (one JSON line per frame) -----
     trace_writer = None
@@ -464,30 +401,25 @@ def run_loop(
 
                 # Emergency-UP precedence: safety must never leave the button
                 # stuck. Hand-loss / genuine ownership switch / mapping or
-                # output disable all release immediately.
-                emergency = button_controller.is_down and (
-                    not cursor_snapshot.active
-                    or (cursor_snapshot.movement_state == "HAND_SWITCH"
-                        and cursor_snapshot.last_switch_reason == "OWNERSHIP_SWITCH")
-                    or cursor_snapshot.movement_state == "MAPPING_GUARD"
-                    or (real_driver is not None and real_driver.disabled)
+                # output disable all release immediately.  The pure decision
+                # lives in RealOutput so it is unit-testable.
+                driver_disabled = real_driver is not None and real_driver.disabled
+                emergency_info = real_output.emergency_reason(
+                    cursor_snapshot, driver_disabled
+                )
+                emergency = (
+                    button_controller.is_down and emergency_info.triggered
                 )
 
                 if emergency:
                     # Best-effort UP exactly once, then force the controller UP.
-                    if not real_cursor_dry_run:
-                        try:
-                            button_backend.left_up(click_state=current_click_state)
-                        except Exception as exc:
-                            logger.error("emergency button-up failed: %s", exc)
+                    real_output.force_release(current_click_state)
                     button_controller.force_up()
                     if click_seq is not None:
                         click_seq.invalidate(DoubleClickReason.CLEARED_ABORT)
                     if button_latch is not None:
                         button_latch.record("EMERGENCY_UP", button_frame.down_age_ms,
                                             button_frame.drag_dist_points, now_mono)
-                    if drag_gate is not None:
-                        drag_gate.on_button_up()
                     event = ButtonEvent.NONE
                 else:
                     clean = button_frame.drag_dist_points <= config.CURSOR_CLICK_CLEAN_MAX_DISTANCE_POINTS
@@ -683,19 +615,10 @@ def run_loop(
         exit_code = 1
     finally:
         # Safety: never leave the OS mouse button held on exit (any reason).
-        if button_controller is not None and button_backend is not None \
-                and button_controller.is_down:
-            with contextlib.suppress(Exception):
-                button_backend.left_up()
+        if button_controller is not None and button_controller.is_down:
+            real_output.force_release(current_click_state)
             button_controller.force_up()
-        try:
-            if button_backend is not None:
-                button_backend.close()
-        except Exception:
-            pass
-        if real_backend is not None:
-            with contextlib.suppress(Exception):
-                real_backend.close()
+        real_output.close()
         if trace_writer is not None:
             trace_writer.close()
             print(
