@@ -94,13 +94,36 @@ class DebugView:
         real_mode: bool = False,
         real_failure=None,
         output_latency_ms: float = 0.0,
+        button_enabled: bool = False,
+        button_state: str = "UP",
+        button_last_event: str = "NONE",
+        button_down_age_ms: float = 0.0,
+        button_drag_dist: float = 0.0,
+        button_down_count: int = 0,
+        button_up_count: int = 0,
+        button_emergency_count: int = 0,
+        drag_event_count: int = 0,
+        click_seq_label: str = "NONE",
+        click_state: int = 1,
+        click_last_clean_age_ms: float = 0.0,
     ) -> np.ndarray:
         annotated = self._draw_hands(frame, hands, readings)
         self._note_gesture_change(readings)
         annotated = self._draw_cursor(
             annotated, hands, cursor, readings, cursor_debug, cursor_latency_ms,
-            cursor_targets, cursor_drag, real_frame, real_mode, real_failure,
-            output_latency_ms,
+            cursor_targets, cursor_drag, real_frame=real_frame, real_mode=real_mode,
+            real_failure=real_failure, output_latency_ms=output_latency_ms,
+            button_enabled=button_enabled, button_state=button_state,
+            button_last_event=button_last_event,
+            button_down_age_ms=button_down_age_ms,
+            button_drag_dist=button_drag_dist,
+            button_down_count=button_down_count,
+            button_up_count=button_up_count,
+            button_emergency_count=button_emergency_count,
+            drag_event_count=drag_event_count,
+            click_seq_label=click_seq_label,
+            click_state=click_state,
+            click_last_clean_age_ms=click_last_clean_age_ms,
         )
         return self._draw_overlay(
             annotated, readings, hands, fps, latency_ms, gesture_latency_ms,
@@ -298,6 +321,18 @@ class DebugView:
         real_mode: bool = False,
         real_failure=None,
         output_latency_ms: float = 0.0,
+        button_enabled: bool = False,
+        button_state: str = "UP",
+        button_last_event: str = "NONE",
+        button_down_age_ms: float = 0.0,
+        button_drag_dist: float = 0.0,
+        button_down_count: int = 0,
+        button_up_count: int = 0,
+        button_emergency_count: int = 0,
+        drag_event_count: int = 0,
+        click_seq_label: str = "NONE",
+        click_state: int = 1,
+        click_last_clean_age_ms: float = 0.0,
     ) -> np.ndarray:
         height, width = frame.shape[:2]
 
@@ -398,6 +433,17 @@ class DebugView:
                 frame, cursor, cursor_latency_ms, raw_px, pos_px,
                 real_frame=real_frame, real_mode=real_mode,
                 real_failure=real_failure, output_latency_ms=output_latency_ms,
+                button_enabled=button_enabled, button_state=button_state,
+                button_down_age_ms=button_down_age_ms,
+                button_drag_dist=button_drag_dist,
+                button_last_event=button_last_event,
+                button_down_count=button_down_count,
+                button_up_count=button_up_count,
+                button_emergency_count=button_emergency_count,
+                drag_event_count=drag_event_count,
+                click_seq_label=click_seq_label,
+                click_state=click_state,
+                click_last_clean_age_ms=click_last_clean_age_ms,
             )
         return frame
 
@@ -412,6 +458,18 @@ class DebugView:
         real_mode: bool = False,
         real_failure=None,
         output_latency_ms: float = 0.0,
+        button_enabled: bool = False,
+        button_state: str = "UP",
+        button_last_event: str = "NONE",
+        button_down_age_ms: float = 0.0,
+        button_drag_dist: float = 0.0,
+        button_down_count: int = 0,
+        button_up_count: int = 0,
+        button_emergency_count: int = 0,
+        drag_event_count: int = 0,
+        click_seq_label: str = "NONE",
+        click_state: int = 1,
+        click_last_clean_age_ms: float = 0.0,
     ) -> None:
         height, width = frame.shape[:2]
         fmt_ok = "ACTIVE" if cursor.active else "IDLE"
@@ -490,6 +548,19 @@ class DebugView:
                 ncl = "-"
             lines.append(f"PINCH ACT   {ncl}   (NO CLICK)")
             lines.append("Keys: 1=PALM 2=INDEX 3=HYBRID | q/ESC=QUIT")
+        if button_enabled:
+            lines.append("--- BUTTON OUTPUT (LEFT) ---")
+            lines.append(f"STATE       {button_state}")
+            lines.append(f"LAST EVENT  {button_last_event}")
+            lines.append(f"DOWN AGE    {button_down_age_ms:.0f} ms")
+            lines.append(f"DRAG DIST   {button_drag_dist:.1f} pt")
+            lines.append(f"DOWN/UP     {button_down_count} / {button_up_count}")
+            lines.append(f"DRAG EVENTS {drag_event_count}")
+            lines.append(f"EMERG UP    {button_emergency_count}")
+            lines.append(f"CLICK SEQ   {click_seq_label}")
+            lines.append(f"CLICK STATE {click_state}")
+            lines.append(f"CLEAN CLICK {click_last_clean_age_ms:.0f} ms ago")
+            lines.append(f"DBL WINDOW  {config.CURSOR_DOUBLE_CLICK_WINDOW_SECONDS:.2f} s")
         line_height = config.OVERLAY_LINE_SPACING
         padding = 8
         panel_w = 330
