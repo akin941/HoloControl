@@ -444,6 +444,7 @@ class DebugView:
                 click_seq_label=click_seq_label,
                 click_state=click_state,
                 click_last_clean_age_ms=click_last_clean_age_ms,
+                readings=readings,
             )
         return frame
 
@@ -470,6 +471,7 @@ class DebugView:
         click_seq_label: str = "NONE",
         click_state: int = 1,
         click_last_clean_age_ms: float = 0.0,
+        readings: dict[str, GestureReading] | None = None,
     ) -> None:
         height, width = frame.shape[:2]
         fmt_ok = "ACTIVE" if cursor.active else "IDLE"
@@ -540,13 +542,13 @@ class DebugView:
             else:
                 lines.append("OUTPUT      ACTIVE")
             ncl = ""
-            try:
-                control = cursor.control_hand
-                if control in readings:
-                    ncl = readings[control].action.value or "NONE"
-            except Exception:
-                ncl = "-"
-            lines.append(f"PINCH ACT   {ncl}   (NO CLICK)")
+            action_label = "-"
+            control = cursor.control_hand
+            if readings and control is not None:
+                reading = readings.get(control)
+                if reading is not None:
+                    action_label = reading.action.value
+            lines.append(f"PINCH ACT   {action_label}")
             lines.append("Keys: 1=PALM 2=INDEX 3=HYBRID | q/ESC=QUIT")
         if button_enabled:
             lines.append("--- BUTTON OUTPUT (LEFT) ---")

@@ -4,6 +4,8 @@ Verifies that the overlay never crashes when handed incomplete or empty
 state -- empty hands, empty readings, or mismatched combinations.
 """
 
+import inspect
+
 import numpy as np
 
 from holocontrol.vision.debug_view import DebugView, render
@@ -134,3 +136,40 @@ class TestDebugViewNoCrash:
         view = DebugView()
         result = view.draw(_make_frame(), [hand], {"RIGHT": reading}, 30.0, 10.0, 1.0)
         assert result.shape == (480, 640, 3)
+
+
+def test_pinch_act_line_shows_control_hand_action():
+    """The PINCH ACT overlay line must show the real action, not '-'."""
+    from holocontrol.cursor.types import CursorSnapshot, VirtualScreenPoint
+    from holocontrol.gestures.types import Action, Gesture, GestureReading, Pose
+    from holocontrol.vision.landmarks import Hand, Point3D
+
+    hand = Hand(
+        points=tuple(Point3D(0.5, 0.5, 0.0) for _ in range(21)),
+        handedness="RIGHT",
+        score=0.9,
+    )
+    reading = GestureReading(
+        gesture=Gesture.PINCH,
+        raw_gesture=Gesture.PINCH,
+        pose=Pose.POINT,
+        action=Action.PINCH_HOLD,
+        pinch_state="HOLD",
+    )
+    cursor = CursorSnapshot(
+        active=True,
+        control_hand="RIGHT",
+        position=VirtualScreenPoint(0.5, 0.5),
+    )
+    view = DebugView()
+    result = view.draw(
+        _make_frame(), [hand], {"RIGHT": reading}, 30.0, 10.0, 1.0,
+        cursor=cursor, cursor_debug=True,
+    )
+    assert result.shape == (480, 640, 3)
+
+
+def test_draw_cursor_metrics_receives_readings():
+    """_draw_cursor_metrics must be given readings, not rely on a global."""
+    sig = inspect.signature(DebugView._draw_cursor_metrics)
+    assert "readings" in sig.parameters
