@@ -46,7 +46,13 @@ from holocontrol.gestures.calibration import (
 )
 from holocontrol.gestures.geometry import compute_features, hand_scale
 from holocontrol.gestures.state_machine import GestureEngine
+from holocontrol.gestures.types import Action
 from holocontrol.platform import (
+    ButtonController,
+    ButtonDebugLatch,
+    ButtonEvent,
+    ButtonState,
+    ClickSequenceTracker,
     OutputFailure,
     OutputState,
     RealCursorDriver,
@@ -92,11 +98,12 @@ class _DryRunOutput:
             geometry.origin_y + geometry.height / 2.0,
         )
         self.moves: list[tuple[float, float]] = []
+        self.drag_events: list[tuple[float, float]] = []
 
     def current_position_points(self):
         return self._pos
 
-    def move_by(self, dx_points, dy_points):
+    def move_by(self, dx_points, dy_points, *, dragged=False):
         import math
 
         if not (math.isfinite(dx_points) and math.isfinite(dy_points)):
@@ -104,11 +111,49 @@ class _DryRunOutput:
         x, y = self._pos
         nx = min(self.geometry.max_x, max(self.geometry.min_x, x + dx_points))
         ny = min(self.geometry.max_y, max(self.geometry.min_y, y + dy_points))
+        if nx == x and ny == y:
+            return  # already at the bound; no event (mirrors real backend)
         self._pos = (nx, ny)
-        self.moves.append((dx_points, dy_points))
+        if dragged:
+            self.drag_events.append((nx, ny))
+        else:
+            self.moves.append((dx_points, dy_points))
 
     def close(self):
         pass
+
+
+class _DryRunButtonOutput:
+    """In-memory button backend for --real-cursor-dry-run.
+
+    Records left_down()/left_up() calls (so the button pipeline runs
+    identically) but posts NO CGEvent.  Also implements
+    current_position_points() so drag distance can be measured.
+    """
+
+    def __init__(self) -> None:
+        self.events: list[str] = []
+        self._disabled = False
+        self._pos = (500.0, 500.0)
+
+    @property
+    def disabled(self) -> bool:
+        return self._disabled
+
+    def current_position_points(self):
+        return self._pos
+
+    def left_down(self, click_state: int = 1) -> None:
+        self.events.append(f"LEFT_DOWN({click_state})")
+
+    def left_up(self, click_state: int = 1) -> None:
+        self.events.append(f"LEFT_UP({click_state})")
+
+    def disable(self) -> None:
+        self._disabled = True
+
+    def close(self) -> None:
+        self._disabled = True
 
 
 def run_loop(
@@ -119,6 +164,7 @@ def run_loop(
     cursor_debug: bool = False,
     real_cursor: bool = False,
     real_cursor_dry_run: bool = False,
+    real_left_click: bool = False,
 ) -> int:
     """Blocking main loop. Returns a process exit code."""
     try:
@@ -154,6 +200,17 @@ def run_loop(
     cursor_drag = VirtualDragDemo()
     last_sequence = -1
     prev_frame_t: float | None = None
+    button_state_label = "UP"
+    button_last_event = "NONE"
+    button_down_age_ms = 0.0
+    button_drag_dist = 0.0
+    button_down_count = 0
+    button_up_count = 0
+    button_emergency_count = 0
+    drag_event_count = 0
+    current_click_state = 1
+    click_seq_label = "NONE"
+    click_last_clean_age_ms = 0.0
 
     # -- Phase 4.0 real cursor output (movement only) ----------------------
     real_driver = None
@@ -194,6 +251,37 @@ def run_loop(
             logger.error("real cursor initialization failed: %s", exc)
             real_driver = None
             real_backend = None
+
+    # -- Phase 4.2 real LEFT MOUSE BUTTON (native click/hold/drag) ----------
+    # A separate explicit opt-in; --real-cursor alone stays movement-only.
+    button_controller = None
+    button_backend = None
+    button_latch = None
+    click_seq = None
+    button_enabled = real_left_click and real_mode_active
+    if button_enabled:
+        try:
+            button_backend = _DryRunButtonOutput() if real_cursor_dry_run else None
+            from holocontrol.platform.macos_cursor import MacOSLeftButtonOutput
+
+            if button_backend is None:
+                button_backend = MacOSLeftButtonOutput()
+            button_controller = ButtonController()
+            button_latch = ButtonDebugLatch(
+                display_seconds=config.CURSOR_BUTTON_LAST_EVENT_DISPLAY_SECONDS
+            )
+            click_seq = ClickSequenceTracker(
+                window_seconds=config.CURSOR_DOUBLE_CLICK_WINDOW_SECONDS,
+                max_distance_points=config.CURSOR_DOUBLE_CLICK_MAX_DISTANCE_POINTS,
+            )
+            print(f"REAL LEFT BUTTON ENABLED"
+                  f"{' [DRY RUN]' if real_cursor_dry_run else ''}")
+        except Exception as exc:
+            print(f"real button unavailable, button output DISABLED: {exc}",
+                  file=sys.stderr)
+            logger.error("real button init failed: %s", exc)
+            button_controller = None
+            button_backend = None
 
     logger.info("vision + gesture debug loop started")
     exit_code = 0
@@ -250,8 +338,10 @@ def run_loop(
             if cursor_snapshot.active:
                 cursor_drag.update(cursor_snapshot.position, cursor_action)
 
-            # -- Phase 4.0: emit real movement (movement only, no click) ----
+            # -- Phase 4.0 / 4.2.1: emit real movement (warp if button UP,
+            # dragged event if button DOWN) ----
             real_frame = None
+            dragged = button_controller is not None and button_controller.is_down
             if real_driver is not None:
                 real_frame = real_driver.apply(
                     cursor_snapshot.movement_state,
@@ -261,7 +351,9 @@ def run_loop(
                 if real_frame.emit and real_backend is not None:
                     output_start = time.perf_counter()
                     try:
-                        real_backend.move_by(*real_frame.delta_points)
+                        real_backend.move_by(*real_frame.delta_points, dragged=dragged)
+                        if dragged and real_cursor_dry_run:
+                            drag_event_count += 1
                     except Exception as exc:
                         logger.error("real cursor post failed: %s", exc)
                         real_driver.disable(OutputFailure.POST_FAILED)
@@ -281,7 +373,119 @@ def run_loop(
                         f"TARGET=({real_frame.target_points[0]:.1f},"
                         f"{real_frame.target_points[1]:.1f}) "
                         f"BOUNDS={real_frame.bounds_points}"
+                        f" DRAG={'YES' if dragged else 'no'}"
                     )
+
+            # -- Phase 4.2: real LEFT MOUSE BUTTON (native click/hold/drag) ----
+            button_frame = None
+            if button_controller is not None and button_backend is not None:
+                try:
+                    button_pos = button_backend.current_position_points()
+                except Exception:
+                    button_pos = None
+                now_mono = time.monotonic()
+                button_frame = button_controller.on_action(
+                    action=cursor_action or Action.NONE,
+                    now=now_mono,
+                    position=button_pos,
+                )
+                event = button_frame.event
+
+                # Emergency-UP precedence: safety must never leave the button
+                # stuck. Hand-loss / genuine ownership switch / mapping or
+                # output disable all release immediately.
+                emergency = False
+                if button_controller.is_down:
+                    if not cursor_snapshot.active:
+                        emergency = True
+                    elif cursor_snapshot.movement_state == "HAND_SWITCH" and \
+                            cursor_snapshot.last_switch_reason == "OWNERSHIP_SWITCH":
+                        emergency = True
+                    elif cursor_snapshot.movement_state in ("MAPPING_GUARD",):
+                        emergency = True
+                    elif real_driver is not None and real_driver.disabled:
+                        emergency = True
+
+                if emergency:
+                    # Best-effort UP exactly once, then force the controller UP.
+                    if not real_cursor_dry_run:
+                        try:
+                            button_backend.left_up(click_state=current_click_state)
+                        except Exception as exc:
+                            logger.error("emergency button-up failed: %s", exc)
+                    button_controller.force_up()
+                    if click_seq is not None:
+                        click_seq.invalidate()
+                    if button_latch is not None:
+                        button_latch.record("EMERGENCY_UP", button_frame.down_age_ms,
+                                            button_frame.drag_dist_points, now_mono)
+                    event = ButtonEvent.NONE
+                else:
+                    clean = button_frame.drag_dist_points <= config.CURSOR_CLICK_CLEAN_MAX_DISTANCE_POINTS
+                    if event is ButtonEvent.LEFT_DOWN:
+                        # Determine clickState for this down/up pair now.
+                        cs = click_seq.begin_down(now_mono, button_pos) if click_seq is not None else 1
+                        current_click_state = cs
+                        if not real_cursor_dry_run:
+                            try:
+                                button_backend.left_down(click_state=cs)
+                            except Exception as exc:
+                                logger.error("left_down failed: %s", exc)
+                                button_controller.disable()
+                                button_backend.disable()
+                                event = ButtonEvent.NONE
+                    elif event is ButtonEvent.LEFT_UP:
+                        # Complete the interaction: clean click seeds future
+                        # double-click; a drag or failed interaction clears it.
+                        if current_click_state == 2:
+                            # A completed double-click: no triple-click; reset.
+                            if click_seq is not None:
+                                click_seq.invalidate()
+                        elif clean:
+                            if click_seq is not None:
+                                click_seq.complete_clean_click(now_mono, button_pos)
+                        else:
+                            if click_seq is not None:
+                                click_seq.invalidate()
+                        if not real_cursor_dry_run:
+                            try:
+                                button_backend.left_up(click_state=current_click_state)
+                            except Exception as exc:
+                                logger.error("left_up failed: %s", exc)
+                                # best-effort retry then disable
+                                try:
+                                    button_backend.left_up(click_state=current_click_state)
+                                except Exception:
+                                    pass
+                                button_controller.disable()
+                                button_backend.disable()
+                    # Record to debug latch (dry-run uses WOULD_*).
+                    if button_latch is not None and event is not ButtonEvent.NONE:
+                        label = (
+                            "WOULD_DOWN" if event is ButtonEvent.LEFT_DOWN and real_cursor_dry_run
+                            else "WOULD_UP" if event is ButtonEvent.LEFT_UP and real_cursor_dry_run
+                            else event.value
+                        )
+                        button_latch.record(label, button_frame.down_age_ms,
+                                            button_frame.drag_dist_points, now_mono)
+
+                # Refresh display state each frame.
+                button_state_label = button_controller.state.value
+                button_down_age_ms = button_frame.down_age_ms
+                button_drag_dist = button_frame.drag_dist_points
+                if click_seq is not None:
+                    click_seq_label = ("SECOND" if current_click_state == 2 else
+                                       ("FIRST" if click_seq.has_pending else "NONE"))
+                    click_last_clean_age_ms = click_seq.age_since_last_ms(now_mono)
+                if button_latch is not None:
+                    view = button_latch.view(now_mono)
+                    if view is not None:
+                        button_last_event = view.event
+                    else:
+                        button_last_event = "NONE"
+                    button_down_count = button_latch.down_count
+                    button_up_count = button_latch.up_count
+                    button_emergency_count = button_latch.emergency_count
 
             fps_tracker.update(t)
             latency_meter.update(duration_ms)
@@ -305,6 +509,18 @@ def run_loop(
                 real_mode=real_mode_active,
                 real_failure=real_driver.failure if real_driver is not None else None,
                 output_latency_ms=output_latency_meter.avg_ms,
+                button_enabled=button_enabled,
+                button_state=button_state_label,
+                button_last_event=button_last_event,
+                button_down_age_ms=button_down_age_ms,
+                button_drag_dist=button_drag_dist,
+                button_down_count=button_down_count,
+                button_up_count=button_up_count,
+                button_emergency_count=button_emergency_count,
+                drag_event_count=drag_event_count,
+                click_seq_label=click_seq_label,
+                click_state=current_click_state,
+                click_last_clean_age_ms=click_last_clean_age_ms,
             )
             cv2.imshow(config.WINDOW_NAME, annotated)
             key = cv2.waitKey(1) & 0xFF
@@ -325,6 +541,19 @@ def run_loop(
         logger.exception("unexpected error in vision loop")
         exit_code = 1
     finally:
+        # Safety: never leave the OS mouse button held on exit (any reason).
+        if button_controller is not None and button_backend is not None:
+            if button_controller.is_down:
+                try:
+                    button_backend.left_up()
+                except Exception:
+                    pass
+                button_controller.force_up()
+        try:
+            if button_backend is not None:
+                button_backend.close()
+        except Exception:
+            pass
         if real_backend is not None:
             try:
                 real_backend.close()
@@ -825,6 +1054,19 @@ def main() -> None:
         "CGEvent (no real cursor movement; for tests and validation).",
     )
     parser.add_argument(
+        "--real-left-button",
+        dest="real_left_click",
+        action="store_true",
+        help="REAL macOS LEFT MOUSE BUTTON via PINCH (down/hold/up => click, "
+        "double-click, drag natively). Requires --real-cursor (or dry-run).",
+    )
+    parser.add_argument(
+        "--real-left-click",
+        dest="real_left_click",
+        action="store_true",
+        help="alias for --real-left-button (kept for compatibility).",
+    )
+    parser.add_argument(
         "--pinch-calibrate",
         action="store_true",
         help="run pinch threshold calibration mode",
@@ -861,6 +1103,16 @@ def main() -> None:
     if args.cursor_calibrate:
         sys.exit(run_cursor_calibrate(args.device))
 
+    # --real-left-button (or its alias --real-left-click) requires a real-cursor
+    # (movement) mode to drive it.
+    if args.real_left_click and not (args.real_cursor or args.real_cursor_dry_run):
+        print(
+            "error: --real-left-button requires --real-cursor (or "
+            "--real-cursor-dry-run).",
+            file=sys.stderr,
+        )
+        sys.exit(2)
+
     profile = None
     if args.pinch_profile:
         try:
@@ -885,6 +1137,7 @@ def main() -> None:
             cursor_debug=args.cursor_debug,
             real_cursor=args.real_cursor,
             real_cursor_dry_run=args.real_cursor_dry_run,
+            real_left_click=args.real_left_click,
         )
     )
 

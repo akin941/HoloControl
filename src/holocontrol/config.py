@@ -385,3 +385,33 @@ CURSOR_REAL_ARM_STABLE_FRAMES: int = 2
 # the delta is treated as a coordinate/units error and real output is safely
 # disabled instead of warping the cursor wildly (spec §16).
 CURSOR_REAL_MAX_DELTA_POINTS: float = 4000.0
+
+# ------------------------------------------------------------------ #
+# Phase 4.2: Real LEFT MOUSE BUTTON (native click/hold/drag semantics)
+# ------------------------------------------------------------------ #
+
+# Debug-only: how long the "LAST EVENT" (DOWN/UP/EMERGENCY_UP) stays visible
+# in the panel (the underlying button state machine is unaffected).
+CURSOR_BUTTON_LAST_EVENT_DISPLAY_SECONDS: float = 1.5
+
+# ------------------------------------------------------------------ #
+# Phase 4.2.3: Gesture-aware double-click compensation
+# ------------------------------------------------------------------ #
+
+# HoloControl gesture double-click recognition window: if a second pinch begins
+# within this many seconds of a clean first click, its clickState is set to 2
+# so macOS promotes it to a double-click.  This is a GESTURE window (not the
+# macOS system double-click interval): two natural pinch cycles are slower than
+# physical mouse clicks, so a generous window is applied at the input layer.
+CURSOR_DOUBLE_CLICK_WINDOW_SECONDS: float = 0.8
+
+# Maximum spatial distance (logical points) between the first and second click
+# for them to be treated as a double-click.  Beyond this they are two separate
+# single clicks.
+CURSOR_DOUBLE_CLICK_MAX_DISTANCE_POINTS: float = 20.0
+
+# A completed interaction only qualifies for future double-click history if the
+# cursor moved less than this many logical points while the button was down
+# (i.e. it was a clean click, not a drag).  Small hand jitter must still count
+# as clean.
+CURSOR_CLICK_CLEAN_MAX_DISTANCE_POINTS: float = 12.0

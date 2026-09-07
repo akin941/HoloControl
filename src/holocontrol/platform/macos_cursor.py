@@ -121,7 +121,20 @@ def check_cursor_permission() -> bool:
 
 
 class MacOSCursorOutput:
-    """Warp-based cursor movement backend (move only, no buttons)."""
+    """macOS cursor movement backend.
+
+    * Button UP   -> ``move_by`` warps via ``CGWarpMouseCursorPosition`` (no
+      generated event; sufficient for plain pointer motion, Phase 4.0).
+    * Button DOWN -> ``move_by(dragged=True)`` posts a
+      ``kCGEventLeftMouseDragged`` event at the new position, which is what
+      target applications require to see a native left-button drag
+      (Phase 4.2.1).  ``CGWarpMouseCursorPosition`` moves the pointer WITHOUT
+      generating events and is therefore insufficient for dragging.
+
+    All positions are the same global logical-point (top-left, y-down) space
+    validated in Phase 4.0.1; the delta->target math is shared by both paths
+    (no second coordinate mapping).
+    """
 
     def __init__(self, geometry: ScreenGeometry | None = None) -> None:
         if not is_macos():
@@ -129,6 +142,7 @@ class MacOSCursorOutput:
         self._Quartz = _quartz()
         self.geometry = geometry if geometry is not None else read_screen_geometry()
         self._closed = False
+        self._src = None
 
     # -- CursorOutput ----------------------------------------------------
 
@@ -138,7 +152,8 @@ class MacOSCursorOutput:
         p = self._Quartz.CGEventGetLocation(self._Quartz.CGEventCreate(None))
         return (float(p.x), float(p.y))
 
-    def move_by(self, dx_points: float, dy_points: float) -> None:
+    def move_by(self, dx_points: float, dy_points: float, *, dragged: bool = False) -> None:
+        """Move the cursor by (dx, dy); post a dragged event if ``dragged``."""
         if self._closed:
             return
         if not (math.isfinite(dx_points) and math.isfinite(dy_points)):
@@ -148,7 +163,21 @@ class MacOSCursorOutput:
         ny = min(self.geometry.max_y, max(self.geometry.min_y, y + dy_points))
         if nx == x and ny == y:
             return  # already at the bound; no event
-        self._Quartz.CGWarpMouseCursorPosition(self._Quartz.CGPointMake(nx, ny))
+        point = self._Quartz.CGPointMake(nx, ny)
+        if dragged:
+            if self._src is None:
+                self._src = self._Quartz.CGEventSourceCreate(
+                    self._Quartz.kCGEventSourceStateHIDSystemState
+                )
+            event = self._Quartz.CGEventCreateMouseEvent(
+                self._src, self._Quartz.kCGEventLeftMouseDragged, point,
+                self._Quartz.kCGMouseButtonLeft,
+            )
+            if event is None:
+                return
+            self._Quartz.CGEventPost(self._Quartz.kCGHIDEventTap, event)
+        else:
+            self._Quartz.CGWarpMouseCursorPosition(point)
 
     def close(self) -> None:
         self._closed = True
@@ -164,3 +193,90 @@ def create_output(geometry: ScreenGeometry | None = None) -> MacOSCursorOutput:
     if not is_macos():
         raise MacOSUnsupportedError("macOS cursor output is only available on macOS")
     return MacOSCursorOutput(geometry=geometry)
+
+
+class MacOSLeftButtonOutput:
+    """macOS LEFT MOUSE BUTTON backend (Phase 4.2) -- real button semantics.
+
+    Exposes explicit ``left_down()`` and ``left_up()``, each posting a single
+    ``CGEventCreateMouseEvent`` at the CURRENT cursor location (read at
+    emission time).  The caller's ``ButtonController`` guarantees no duplicate
+    DOWN/UP; this backend is a thin, button-only transport.
+
+    Safety (stuck-button prevention is the caller's job in coordination with
+    ``force_up``): ``left_up()`` is best-effort and idempotent from the OS
+    perspective; the caller also drives a single emergency UP on any
+    hand-loss / shutdown / mapping-error / disable path.
+
+    clickState (Phase 4.2.3): ``left_down``/``left_up`` accept a
+    ``click_state`` argument (default 1) that sets ``kCGMouseEventClickState``
+    on the event (1 = single, 2 = double).  The caller's
+    ``ClickSequenceTracker`` supplies 2 only for a gesture-qualified second
+    pinch, so macOS natively promotes it to a double-click without any special
+    gesture.
+    """
+
+    def __init__(self) -> None:
+        if not is_macos():
+            raise MacOSUnsupportedError("macOS button output is only available on macOS")
+        self._Quartz = _quartz()
+        self._src = self._Quartz.CGEventSourceCreate(
+            self._Quartz.kCGEventSourceStateHIDSystemState
+        )
+        self._disabled = False
+
+    @property
+    def disabled(self) -> bool:
+        return self._disabled
+
+    def current_position_points(self) -> tuple[float, float]:
+        p = self._Quartz.CGEventGetLocation(self._Quartz.CGEventCreate(None))
+        return (float(p.x), float(p.y))
+
+    def left_down(self, click_state: int = 1) -> None:
+        if self._disabled:
+            return
+        x, y = self.current_position_points()
+        point = self._Quartz.CGPointMake(x, y)
+        event = self._Quartz.CGEventCreateMouseEvent(
+            self._src, self._Quartz.kCGEventLeftMouseDown, point,
+            self._Quartz.kCGMouseButtonLeft,
+        )
+        if event is None:
+            self._disabled = True
+            return
+        self._Quartz.CGEventSetIntegerValueField(
+            event, self._Quartz.kCGMouseEventClickState, int(click_state)
+        )
+        try:
+            self._Quartz.CGEventPost(self._Quartz.kCGHIDEventTap, event)
+        except Exception:
+            self._disabled = True
+            raise
+
+    def left_up(self, click_state: int = 1) -> None:
+        if self._disabled:
+            return
+        x, y = self.current_position_points()
+        point = self._Quartz.CGPointMake(x, y)
+        event = self._Quartz.CGEventCreateMouseEvent(
+            self._src, self._Quartz.kCGEventLeftMouseUp, point,
+            self._Quartz.kCGMouseButtonLeft,
+        )
+        if event is None:
+            self._disabled = True
+            return
+        self._Quartz.CGEventSetIntegerValueField(
+            event, self._Quartz.kCGMouseEventClickState, int(click_state)
+        )
+        try:
+            self._Quartz.CGEventPost(self._Quartz.kCGHIDEventTap, event)
+        except Exception:
+            self._disabled = True
+            raise
+
+    def disable(self) -> None:
+        self._disabled = True
+
+    def close(self) -> None:
+        self._disabled = True

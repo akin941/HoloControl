@@ -1,0 +1,286 @@
+"""Platform-independent LEFT MOUSE BUTTON controller (Phase 4.2).
+
+Phase 4.2 replaces the click-on-release model with real mouse-button
+semantics::
+
+    PINCH_START   -> LEFT_DOWN  (button held)
+    PINCH_HOLD    -> nothing    (button stays down; cursor keeps moving)
+    PINCH_RELEASE -> LEFT_UP    (button released)
+
+Consequences are entirely native macOS behavior, driven by the OS:
+
+* a short pinch = DOWN then UP = a normal click;
+* two quick short pinches = DOWN UP DOWN UP = a native double-click (no
+  special gesture/action);
+* pinch + move while holding = a native drag; release = drop.
+
+This module is PURE and never touches the OS.  It only decides, per frame,
+whether a LEFT_DOWN / LEFT_UP / (nothing) should be emitted, and tracks the
+button state so duplicates are impossible:
+
+* repeated PINCH_START while DOWN -> no duplicate DOWN
+* repeated PINCH_HOLD -> no events
+* repeated PINCH_RELEASE while UP -> no duplicate UP
+
+The safety-critical guarantee (never a stuck button) is coordinated with the
+caller: ``force_up()`` records that an emergency UP has been emitted so the
+controller returns to UP without sending a second UP.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from enum import Enum
+
+from holocontrol.gestures.types import Action
+
+
+class ButtonState(str, Enum):
+    UP = "UP"
+    DOWN = "DOWN"
+    DISABLED = "DISABLED"
+
+
+class ButtonEvent(str, Enum):
+    NONE = "NONE"
+    LEFT_DOWN = "LEFT_DOWN"
+    LEFT_UP = "LEFT_UP"
+    WOULD_DOWN = "WOULD_DOWN"
+    WOULD_UP = "WOULD_UP"
+
+
+@dataclass
+class ButtonDecision:
+    """Per-frame button decision (pure, no OS side effects)."""
+
+    state: ButtonState
+    event: ButtonEvent
+    down_age_ms: float = 0.0
+    drag_dist_points: float = 0.0
+
+
+class ButtonController:
+    """Up/Down state machine over the pinch action stream (Phase 4.2)."""
+
+    def __init__(self) -> None:
+        self._state = ButtonState.UP
+        self._disabled = False
+        self._down_at: float = float("nan")
+        self._down_pos: tuple[float, float] | None = None
+        self._down_age_ms = 0.0
+        self._drag_dist = 0.0
+
+    # -- public API ------------------------------------------------------
+
+    @property
+    def state(self) -> ButtonState:
+        return self._state
+
+    @property
+    def disabled(self) -> bool:
+        return self._disabled
+
+    @property
+    def is_down(self) -> bool:
+        return self._state is ButtonState.DOWN
+
+    def disable(self) -> None:
+        self._disabled = True
+
+    def reset(self) -> None:
+        self._state = ButtonState.UP
+        self._disabled = False
+        self._down_at = float("nan")
+        self._down_pos = None
+        self._down_age_ms = 0.0
+        self._drag_dist = 0.0
+
+    def force_up(self) -> None:
+        """Record that an emergency UP was already emitted (no duplicate UP)."""
+        self._state = ButtonState.UP
+        self._down_pos = None
+
+    # -- per-frame decision ---------------------------------------------
+
+    def on_action(
+        self,
+        action: Action,
+        now: float,
+        position: tuple[float, float] | None = None,
+    ) -> ButtonDecision:
+        if self._disabled:
+            return ButtonDecision(ButtonState.DISABLED, ButtonEvent.NONE)
+
+        if action is Action.PINCH_START:
+            return self._on_start(now, position)
+
+        if action is Action.PINCH_RELEASE:
+            return self._on_release(now)
+
+        if action is Action.PINCH_HOLD:
+            if self._state is ButtonState.DOWN:
+                self._update_drag(position)
+                self._down_age_ms = (now - self._down_at) * 1000.0
+                return ButtonDecision(
+                    ButtonState.DOWN, ButtonEvent.NONE,
+                    down_age_ms=self._down_age_ms, drag_dist_points=self._drag_dist,
+                )
+            return ButtonDecision(self._state, ButtonEvent.NONE)
+
+        # Action.NONE (or unknown): if down, keep down (no event); drag may
+        # still be live via HOLD later, but a vanished action stream is the
+        # caller's job to escalate to emergency-up.
+        if self._state is ButtonState.DOWN:
+            self._update_drag(position)
+            self._down_age_ms = (now - self._down_at) * 1000.0
+            return ButtonDecision(
+                ButtonState.DOWN, ButtonEvent.NONE,
+                down_age_ms=self._down_age_ms, drag_dist_points=self._drag_dist,
+            )
+        return ButtonDecision(self._state, ButtonEvent.NONE)
+
+    # -- internals -------------------------------------------------------
+
+    def _on_start(self, now: float, position: tuple[float, float] | None) -> ButtonDecision:
+        if self._state is ButtonState.DOWN:
+            # Already down: ignore duplicate START.
+            return ButtonDecision(ButtonState.DOWN, ButtonEvent.NONE,
+                                  down_age_ms=self._down_age_ms,
+                                  drag_dist_points=self._drag_dist)
+        self._state = ButtonState.DOWN
+        self._down_at = now
+        self._down_pos = position
+        self._down_age_ms = 0.0
+        self._drag_dist = 0.0
+        return ButtonDecision(ButtonState.DOWN, ButtonEvent.LEFT_DOWN)
+
+    def _on_release(self, now: float) -> ButtonDecision:
+        if self._state is not ButtonState.DOWN:
+            return ButtonDecision(self._state, ButtonEvent.NONE)
+        self._state = ButtonState.UP
+        age = (now - self._down_at) * 1000.0
+        self._down_pos = None
+        return ButtonDecision(ButtonState.UP, ButtonEvent.LEFT_UP, down_age_ms=age,
+                              drag_dist_points=self._drag_dist)
+
+    def _update_drag(self, position: tuple[float, float] | None) -> None:
+        if position is not None and self._down_pos is not None:
+            dx = position[0] - self._down_pos[0]
+            dy = position[1] - self._down_pos[1]
+            self._drag_dist = (dx * dx + dy * dy) ** 0.5
+
+
+@dataclass
+class ButtonLastEventView:
+    event: str
+    down_age_ms: float
+    drag_dist_points: float
+
+
+class ButtonDebugLatch:
+    """Debug-only last-event latch (does not affect the button state machine)."""
+
+    def __init__(self, display_seconds: float = 1.5) -> None:
+        self._display = float(display_seconds)
+        self._event = ""
+        self._down_age_ms = 0.0
+        self._drag_dist = 0.0
+        self._at = float("-inf")
+        self.down_count = 0
+        self.up_count = 0
+        self.emergency_count = 0
+        self.resolved_count = 0
+
+    def record(self, event: str, down_age_ms: float, drag_dist_points: float, now: float) -> None:
+        self._event = event
+        self._down_age_ms = down_age_ms
+        self._drag_dist = drag_dist_points
+        self._at = now
+        self.resolved_count += 1
+        if event in ("LEFT_DOWN", "WOULD_DOWN"):
+            self.down_count += 1
+        elif event in ("LEFT_UP", "WOULD_UP"):
+            self.up_count += 1
+        elif event == "EMERGENCY_UP":
+            self.emergency_count += 1
+
+    def view(self, now: float) -> ButtonLastEventView | None:
+        if not self._event or (now - self._at) > self._display:
+            return None
+        return ButtonLastEventView(self._event, self._down_age_ms, self._drag_dist)
+
+
+class ClickSequenceTracker:
+    """Gesture-aware double-click bookkeeping (Phase 4.2.3).
+
+    Decides the ``kCGMouseEventClickState`` (1 vs 2) for each down/up pair so
+    that two natural pinch cycles become a single native double-click even
+    though gesture timing is slower than physical mouse clicks.
+
+    * The FIRST click is always sent immediately, clickState=1 (no wait).
+    * When the next DOWN begins within ``window_seconds`` of a clean first
+      click AND within ``max_distance_points`` of it, that DOWN/UP pair gets
+      clickState=2 (the OS then sees a native double-click).
+    * Only CLEAN clicks (small movement) qualify as the "first" click; a drag
+      or emergency release never seeds a future double-click.
+    * After a completed clickState=2 pair, the history resets, so a third
+      click is clickState=1 (no triple-click support).
+
+    Pure; uses monotonic time supplied by the caller.
+    """
+
+    def __init__(
+        self,
+        window_seconds: float = 0.8,
+        max_distance_points: float = 20.0,
+    ) -> None:
+        self._window = float(window_seconds)
+        self._max_dist = float(max_distance_points)
+        self._last_time = float("-inf")
+        self._last_pos: tuple[float, float] | None = None
+        self._valid = False
+
+    @property
+    def has_pending(self) -> bool:
+        return self._valid
+
+    def begin_down(self, now: float, position: tuple[float, float] | None) -> int:
+        """Return clickState (1 or 2) for the DOWN that is about to begin.
+
+        Consumes the pending first-click history (whether qualified or not) so
+        a single first click is never counted twice.
+        """
+        if self._valid and self._qualifies(now, position):
+            result = 2
+        else:
+            result = 1
+        self._valid = False
+        self._last_pos = None
+        return result
+
+    def complete_clean_click(self, now: float, position: tuple[float, float] | None) -> None:
+        """Record a clean, small-movement click as a potential future double."""
+        self._last_time = now
+        self._last_pos = position
+        self._valid = True
+
+    def invalidate(self) -> None:
+        self._valid = False
+        self._last_pos = None
+
+    # -- internals -------------------------------------------------------
+
+    def _qualifies(self, now: float, position: tuple[float, float] | None) -> bool:
+        if now - self._last_time > self._window:
+            return False
+        if position is None or self._last_pos is None:
+            return False
+        dx = position[0] - self._last_pos[0]
+        dy = position[1] - self._last_pos[1]
+        dist = (dx * dx + dy * dy) ** 0.5
+        return dist <= self._max_dist
+
+    def age_since_last_ms(self, now: float) -> float:
+        if not self._valid:
+            return 0.0
+        return (now - self._last_time) * 1000.0

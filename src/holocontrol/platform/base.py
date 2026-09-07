@@ -92,11 +92,19 @@ class ScreenGeometry:
 
 
 class CursorOutput(Protocol):
-    """Backend that moves the real OS cursor.  Movement only (Phase 4.0)."""
+    """Backend that moves the real OS cursor (movement only; Phase 4.0)."""
 
-    def move_by(self, dx_points: float, dy_points: float) -> None:
+    def move_by(
+        self,
+        dx_points: float,
+        dy_points: float,
+        *,
+        dragged: bool = False,
+    ) -> None:
         """Move the cursor by (dx, dy) logical points, in CG y-down space.
 
+        When ``dragged`` is True the backend posts a left-button-dragged event
+        (button is DOWN); otherwise it warps normally (button UP).
         Implementations must clamp to the desktop bounds and never inject
         clicks or key events.
         """
