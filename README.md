@@ -111,35 +111,44 @@ What you see:
 Phase 3 performs **no real mouse control**: no Accessibility, Quartz,
 CGEvent, `pyautogui`, and no real click/drag/scroll.
 
-### Phase 4.0: real cursor movement (explicit opt-in)
+### Phase 4: real cursor movement + left mouse button (explicit opt-in)
 
-Phase 4.0 connects the verified relative pipeline to the **real macOS cursor
-— movement only.** It deliberately does *not* implement click, right-click,
-mouse-down/up, drag, scroll, or any keyboard input.
+Real macOS output is **opt-in only**.  Launching HoloControl normally never
+moves the real cursor and never presses the button.  Three distinct modes:
 
 ```bash
-# SAFE / VIRTUAL (default — never moves the real cursor):
+# 1) SAFE VIRTUAL (default — zero OS input):
 uv run holocontrol --cursor-debug \
   --pinch-profile pinch_profile_mp01021.json
 
-# REAL MOVEMENT ONLY (moves the real macOS cursor, nothing else):
+# 2) REAL MOVEMENT ONLY (moves the real macOS cursor, nothing else):
 uv run holocontrol --cursor-debug \
   --real-cursor \
   --pinch-profile pinch_profile_mp01021.json
+
+# 3) REAL MOVEMENT + LEFT BUTTON (native click / hold / drag):
+uv run holocontrol --cursor-debug \
+  --real-cursor \
+  --real-left-button \
+  --pinch-profile pinch_profile_mp01021.json
+# (--real-left-click is kept as an alias for --real-left-button)
 ```
 
-`--real-cursor-dry-run` runs the same mapping/arming pipeline but posts **no
-CGEvent** (useful for validating the mapping before enabling the real output).
+`--real-cursor-dry-run` runs the mapping/arming and button pipeline but posts
+**no CGEvent** (movement or button).
 
-Accessibility permission is only requested when `--real-cursor` is used:
+The left button uses **real mouse semantics** — the OS interprets everything
+natively:
 
-1. The first `--real-cursor` run prints an explanatory message and exits
-   without moving the cursor (the normal/debug virtual session is unaffected).
-2. Grant **Accessibility** to your terminal/IDE app in
-   **System Settings → Privacy & Security → Accessibility** — the app that
-   needs it is the one launching Python (e.g. iTerm2, Terminal, VS Code), not
-   `python` itself.
-3. Re-run with `--real-cursor`.
+- **short pinch** → `PINCH_START`/`RELEASE` = `DOWN` then `UP` = a normal click
+- **two quick short pinches** → `DOWN UP DOWN UP` = a native macOS double-click
+  (no special gesture or timing; macOS's own double-click rules apply)
+- **pinch and move while held** → `DOWN` + cursor movement = a native drag;
+  release = drop
+
+No click-vs-drag classification or artificial release delay is imposed by
+HoloControl.  `--real-left-button` requires `--real-cursor` (or its dry-run);
+it is rejected otherwise.
 
 Safety properties of real mode:
 
@@ -147,16 +156,22 @@ Safety properties of real mode:
   cursor position becomes the baseline, and only *after* a few stable hand
   frames does relative movement begin (no jump).
 - Movement is a single `CGWarpMouseCursorPosition` per valid frame; dead-zone,
-  FIST clutch, outlier, hand-loss and rebaseline frames post **no event**.
-- FIST clutch freezes the real cursor (debounce: arm 4 / release 2); release
-  rebaselines with no jump.
-- PINCH produces **zero click events** — it only participates in cursor
-  arbitration as before.
-- Exit via `q` / `Esc` / Ctrl-C leaves no persistent state; a CGEvent failure
-  safely disables output (no retry storm).
+  FIST clutch, outlier, hand-loss and rebaseline frames post **no movement**.
+- FIST clutch freezes the real cursor (arm 4 / release 2); release rebaselines
+  with no jump.  A transient FIST during `PINCH_HOLD` does NOT drop the button
+  (active pinch > FIST clutch).
+- The button is explicitly managed: `LEFT_DOWN` on `PINCH_START`, `LEFT_UP` on
+  `PINCH_RELEASE`, with no duplicate events.  Hand-loss / genuine ownership
+  switch / mapping error / output disable / shutdown all force an immediate
+  best-effort `LEFT_UP` (never a stuck button).
+- Exit via `q` / `Esc` / Ctrl-C releases any held button first and leaves no
+  persistent state; a CGEvent failure safely disables output (no retry storm).
 
-Real output is Opt-in only: launching HoloControl normally never moves the
-real cursor and never requests Accessibility.
+Accessibility / TCC: cursor *movement* (`CGWarpMouseCursorPosition`) works
+without Accessibility.  Button *posting* may require it.  If a button event
+cannot be posted, movement continues and button output is disabled with a
+clear message.  Grant **Accessibility** to your terminal/IDE app in
+**System Settings → Privacy & Security → Accessibility** if clicks do not land.
 
 ### First run: model download
 
@@ -210,12 +225,14 @@ Accessibility, Screen Recording, Input Monitoring, or Microphone.
   claim is only made against a dependency whose binaries and runtime behavior
   have been verified — re-verify whenever the pin changes. Full analysis:
   `PHASE_2_6_REPORT.md`.
-- **No input injection (except opt-in Phase 4.0 movement).** Phases 1–3
+- **No input injection (except explicit opt-in Phase 4).** Phases 1–3
   import no Quartz/CGEvent APIs and request no Accessibility permission; the
-  Phase 3 virtual cursor lives entirely inside the debug window. Phase 4.0
-  adds a single, opt-in, movement-only Quartz path behind `--real-cursor`
-  (via `pyobjc-framework-quartz==11.1`); it imports Quartz lazily, is
-  permission-gated, and contains no click/keyboard/drag/scroll API call.
+  Phase 3 virtual cursor lives entirely inside the debug window. Phase 4 adds
+  an opt-in Quartz path behind `--real-cursor` / `--real-left-button` (via
+  `pyobjc-framework-quartz==11.1`); it imports Quartz lazily and only ever
+  calls cursor-move (`CGWarpMouseCursorPosition`) and the left button
+  (`kCGEventLeftMouseDown`/`Up`).  No right-click, scroll, keyboard, or global
+  hooks.  The button is explicitly DOWN/UP-managed so it is never stuck.
   `pyautogui` is not used.
 - **Minimal logging.** Technical metrics only (FPS, latency, errors); no
   frame data or personally identifying information.
@@ -237,9 +254,10 @@ src/holocontrol/
         motion.py        linear / accelerated velocity gain shaping
         controller.py    hand selection, ownership, freeze, pipeline orchestration
         types.py         value types + click-target panel + virtual drag demo
-    platform/            OS input layer (Phase 4.0: real cursor movement only)
+    platform/            OS input layer (Phase 4: real cursor movement + left button)
         base.py          output interface + screen mapping + arming gate (pure)
-        macos_cursor.py  Quartz/CGEvent backend (lazy import, permission-gated)
+        button.py        left-button Up/Down state machine, click/hold/drag (pure)
+        macos_cursor.py  Quartz/CGEvent backend (move + left button, lazy import)
     vision/
         camera.py        latest-frame-only threaded capture
         hand_tracker.py  MediaPipe Hand Landmarker wrapper
