@@ -54,6 +54,7 @@ from holocontrol.platform import (
     ButtonDebugLatch,
     ButtonEvent,
     ClickSequenceTracker,
+    DoubleClickReason,
     OutputFailure,
     RealCursorDriver,
     ScreenMapper,
@@ -210,6 +211,9 @@ def run_loop(
     current_click_state = 1
     click_seq_label = "NONE"
     click_last_clean_age_ms = 0.0
+    dbl_reason = "FIRST_CLICK"
+    dbl_age_ms = 0.0
+    dbl_distance = 0.0
 
     # -- Phase 4.0 real cursor output (movement only) ----------------------
     real_driver = None
@@ -449,7 +453,7 @@ def run_loop(
                             logger.error("emergency button-up failed: %s", exc)
                     button_controller.force_up()
                     if click_seq is not None:
-                        click_seq.invalidate()
+                        click_seq.invalidate(DoubleClickReason.CLEARED_ABORT)
                     if button_latch is not None:
                         button_latch.record("EMERGENCY_UP", button_frame.down_age_ms,
                                             button_frame.drag_dist_points, now_mono)
@@ -458,7 +462,17 @@ def run_loop(
                     clean = button_frame.drag_dist_points <= config.CURSOR_CLICK_CLEAN_MAX_DISTANCE_POINTS
                     if event is ButtonEvent.LEFT_DOWN:
                         # Determine clickState for this down/up pair now.
-                        cs = click_seq.begin_down(now_mono, button_pos) if click_seq is not None else 1
+                        if click_seq is not None:
+                            decision = click_seq.begin_down(now_mono, button_pos)
+                            cs = decision.click_state
+                            dbl_reason = decision.reason.value
+                            dbl_age_ms = decision.age_ms
+                            dbl_distance = decision.distance_points
+                        else:
+                            cs = 1
+                            dbl_reason = "FIRST_CLICK"
+                            dbl_age_ms = 0.0
+                            dbl_distance = 0.0
                         current_click_state = cs
                         if not real_cursor_dry_run:
                             try:
@@ -472,15 +486,16 @@ def run_loop(
                         # Complete the interaction: clean click seeds future
                         # double-click; a drag or failed interaction clears it.
                         if current_click_state == 2:
-                            # A completed double-click: no triple-click; reset.
                             if click_seq is not None:
-                                click_seq.invalidate()
+                                click_seq.invalidate(
+                                    DoubleClickReason.CLEARED_AFTER_DOUBLE
+                                )
                         elif clean:
                             if click_seq is not None:
                                 click_seq.complete_clean_click(now_mono, button_pos)
                         else:
                             if click_seq is not None:
-                                click_seq.invalidate()
+                                click_seq.invalidate(DoubleClickReason.CLEARED_DRAG)
                         if not real_cursor_dry_run:
                             try:
                                 button_backend.left_up(click_state=current_click_state)
@@ -545,6 +560,9 @@ def run_loop(
                                 "down_age_ms": button_down_age_ms,
                                 "drag_dist": button_drag_dist,
                                 "emergency_count": button_emergency_count,
+                                "dbl_reason": dbl_reason,
+                                "dbl_age_ms": dbl_age_ms,
+                                "dbl_distance": dbl_distance,
                             }
                             if button_controller is not None
                             else None
@@ -581,6 +599,9 @@ def run_loop(
                 click_seq_label=click_seq_label,
                 click_state=current_click_state,
                 click_last_clean_age_ms=click_last_clean_age_ms,
+                dbl_reason=dbl_reason,
+                dbl_age_ms=dbl_age_ms,
+                dbl_distance=dbl_distance,
             )
             cv2.imshow(config.WINDOW_NAME, annotated)
             key = cv2.waitKey(1) & 0xFF

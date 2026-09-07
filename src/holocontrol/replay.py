@@ -44,6 +44,11 @@ class ReplayResult:
     events: list[ReplayEvent] = field(default_factory=list)
     counters: dict[str, int] = field(default_factory=dict)
     mismatches: list[str] = field(default_factory=list)
+    # Per-DOWN decision samples (from ClickSequenceTracker.begin_down) and per-UP
+    # drag distance; the double-click report aggregates these.
+    down_ages_ms: list[float] = field(default_factory=list)
+    down_distances: list[float] = field(default_factory=list)
+    up_drag_pts: list[float] = field(default_factory=list)
 
     def count(self, key: str) -> None:
         self.counters[key] = self.counters.get(key, 0) + 1
@@ -200,14 +205,24 @@ def replay(
             continue
 
         if decision.event is ButtonEvent.LEFT_DOWN:
-            click_state = clicks.begin_down(t, position)
+            click_decision = clicks.begin_down(t, position)
+            click_state = click_decision.click_state
+            result.down_ages_ms.append(click_decision.age_ms)
+            result.down_distances.append(click_decision.distance_points)
             result.events.append(
-                ReplayEvent(seq, t, "LEFT_DOWN", f"clickState={click_state}")
+                ReplayEvent(
+                    seq,
+                    t,
+                    "LEFT_DOWN",
+                    f"clickState={click_state} reason={click_decision.reason.value} "
+                    f"gap={click_decision.age_ms:.0f}ms/"
+                    f"{click_decision.distance_points:.0f}pt",
+                )
             )
             result.count("left_down")
-            if click_state == 2:
-                result.count("double_click")
+            result.count(f"reason_{click_decision.reason.value}")
         elif decision.event is ButtonEvent.LEFT_UP:
+            result.up_drag_pts.append(decision.drag_dist_points)
             clean = (
                 decision.drag_dist_points
                 <= config.CURSOR_CLICK_CLEAN_MAX_DISTANCE_POINTS
@@ -245,6 +260,11 @@ def main(argv: list[str] | None = None) -> int:
         action="store_true",
         help="print only the event timeline, not the summary",
     )
+    parser.add_argument(
+        "--double-click-report",
+        action="store_true",
+        help="print a summary of why DOWN events were or were not promoted to double-click",
+    )
     args = parser.parse_args(argv)
 
     try:
@@ -254,6 +274,10 @@ def main(argv: list[str] | None = None) -> int:
         return 1
 
     result = replay(header, frames, verify=args.verify)
+
+    if args.double_click_report:
+        _print_double_click_report(result)
+        return 0
 
     for event in result.events:
         detail = f"  {event.detail}" if event.detail else ""
@@ -274,6 +298,54 @@ def main(argv: list[str] | None = None) -> int:
             return 2
         print("\ndeterminism: recomputed pose/action match the recording")
     return 0
+
+
+def _print_double_click_report(result: ReplayResult) -> None:
+    from holocontrol.cursor.types import percentile
+
+    total_downs = len(result.down_ages_ms)
+    promoted = sum(
+        1 for kind in result.counters if kind == "reason_PROMOTED"
+    )
+    rejected_time = result.counters.get("reason_REJECTED_TIME", 0)
+    rejected_distance = result.counters.get("reason_REJECTED_DISTANCE", 0)
+    cleared_drag = result.counters.get("cleared_drag", 0)
+    cleared_abort = result.counters.get("cleared_abort", 0)
+    first_click = result.counters.get("reason_FIRST_CLICK", 0)
+
+    # Gap and distance samples are the ones used to decide double-click promotion.
+    gap_samples = [
+        a
+        for a, d in zip(result.down_ages_ms, result.down_distances, strict=True)
+        if a > 0.0
+    ]
+    dist_samples = [
+        d
+        for a, d in zip(result.down_ages_ms, result.down_distances, strict=True)
+        if d > 0.0
+    ]
+
+    def _p(values: list[float], pct: float) -> float:
+        return percentile(values, pct) if values else 0.0
+
+    def _max(values: list[float]) -> float:
+        return max(values) if values else 0.0
+
+    print("DOUBLE-CLICK REPORT")
+    print(f"  clicks               {total_downs}")
+    print(f"  promoted to double   {promoted}")
+    print(f"  rejected: time       {rejected_time}   median gap {_p(gap_samples, 0.5):.0f}ms")
+    print(f"  rejected: distance   {rejected_distance}   median distance {_p(dist_samples, 0.5):.0f}pt")
+    print(f"  cleared: drag        {cleared_drag}")
+    print(f"  cleared: abort       {cleared_abort}")
+    print(f"  first click          {first_click}")
+    print()
+    print("  pinch cycle timing (LEFT_UP -> next LEFT_DOWN), ms:")
+    print(f"    p50 {_p(gap_samples, 0.5):.0f}   p90 {_p(gap_samples, 0.9):.0f}   max {_max(gap_samples):.0f}")
+    print("  cursor travel while button down, points:")
+    print(f"    p50 {_p(result.up_drag_pts, 0.5):.1f}   "
+          f"p90 {_p(result.up_drag_pts, 0.9):.1f}   "
+          f"max {_max(result.up_drag_pts):.1f}")
 
 
 if __name__ == "__main__":

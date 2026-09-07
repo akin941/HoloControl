@@ -33,7 +33,9 @@ from holocontrol.platform.button import (
     ButtonEvent,
     ButtonLastEventView,
     ButtonState,
+    ClickDecision,
     ClickSequenceTracker,
+    DoubleClickReason,
 )
 
 __all__ = [
@@ -43,8 +45,10 @@ __all__ = [
     "ButtonEvent",
     "ButtonLastEventView",
     "ButtonState",
+    "ClickDecision",
     "ClickSequenceTracker",
     "CursorOutput",
+    "DoubleClickReason",
     "OutputArmState",
     "OutputFailure",
     "OutputState",

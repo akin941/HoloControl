@@ -104,6 +104,9 @@ class DebugView:
         click_seq_label: str = "NONE",
         click_state: int = 1,
         click_last_clean_age_ms: float = 0.0,
+        dbl_reason: str = "FIRST_CLICK",
+        dbl_age_ms: float = 0.0,
+        dbl_distance: float = 0.0,
     ) -> np.ndarray:
         annotated = self._draw_hands(frame, hands, readings)
         self._note_gesture_change(readings)
@@ -122,6 +125,9 @@ class DebugView:
             click_seq_label=click_seq_label,
             click_state=click_state,
             click_last_clean_age_ms=click_last_clean_age_ms,
+            dbl_reason=dbl_reason,
+            dbl_age_ms=dbl_age_ms,
+            dbl_distance=dbl_distance,
         )
         return self._draw_overlay(
             annotated, readings, hands, fps, latency_ms, gesture_latency_ms,
@@ -331,6 +337,9 @@ class DebugView:
         click_seq_label: str = "NONE",
         click_state: int = 1,
         click_last_clean_age_ms: float = 0.0,
+        dbl_reason: str = "FIRST_CLICK",
+        dbl_age_ms: float = 0.0,
+        dbl_distance: float = 0.0,
     ) -> np.ndarray:
         height, width = frame.shape[:2]
 
@@ -440,6 +449,9 @@ class DebugView:
                 click_seq_label=click_seq_label,
                 click_state=click_state,
                 click_last_clean_age_ms=click_last_clean_age_ms,
+                dbl_reason=dbl_reason,
+                dbl_age_ms=dbl_age_ms,
+                dbl_distance=dbl_distance,
                 readings=readings,
             )
         return frame
@@ -467,6 +479,9 @@ class DebugView:
         click_seq_label: str = "NONE",
         click_state: int = 1,
         click_last_clean_age_ms: float = 0.0,
+        dbl_reason: str = "FIRST_CLICK",
+        dbl_age_ms: float = 0.0,
+        dbl_distance: float = 0.0,
         readings: dict[str, GestureReading] | None = None,
     ) -> None:
         height, width = frame.shape[:2]
@@ -556,6 +571,8 @@ class DebugView:
             lines.append(f"CLICK SEQ   {click_seq_label}")
             lines.append(f"CLICK STATE {click_state}")
             lines.append(f"CLEAN CLICK {click_last_clean_age_ms:.0f} ms ago")
+            lines.append(f"DBL REASON  {dbl_reason}")
+            lines.append(f"DBL GAP     {dbl_age_ms:.0f} ms / {dbl_distance:.0f} pt")
             lines.append(f"DBL WINDOW  {config.CURSOR_DOUBLE_CLICK_WINDOW_SECONDS:.2f} s")
         line_height = config.OVERLAY_LINE_SPACING
         padding = 8

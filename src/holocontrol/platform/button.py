@@ -49,6 +49,41 @@ class ButtonEvent(str, Enum):
     WOULD_UP = "WOULD_UP"
 
 
+class DoubleClickReason(str, Enum):
+    """Why a DOWN was or was not promoted to the second click of a double."""
+
+    PROMOTED = "PROMOTED"
+    """Sent with clickState=2; macOS should see a double-click."""
+    FIRST_CLICK = "FIRST_CLICK"
+    """No previous click to pair with."""
+    REJECTED_TIME = "REJECTED_TIME"
+    """A clean first click existed but the gap exceeded the window."""
+    REJECTED_DISTANCE = "REJECTED_DISTANCE"
+    """Inside the window but too far from the first click."""
+    REJECTED_NO_POSITION = "REJECTED_NO_POSITION"
+    """Cursor position was unavailable, so distance could not be checked."""
+    CLEARED_DRAG = "CLEARED_DRAG"
+    """The previous interaction moved too far to count as a clean click."""
+    CLEARED_ABORT = "CLEARED_ABORT"
+    """The previous interaction ended in an emergency release or hand switch."""
+    CLEARED_AFTER_DOUBLE = "CLEARED_AFTER_DOUBLE"
+    """The previous pair was already a double-click; no triple-click."""
+
+
+@dataclass(frozen=True)
+class ClickDecision:
+    """Result of asking the tracker what clickState the next DOWN should use."""
+
+    click_state: int
+    reason: DoubleClickReason
+    age_ms: float = 0.0
+    """Time since the previous clean click's release, in milliseconds."""
+    distance_points: float = 0.0
+    """Distance from the previous clean click, in logical points."""
+    first_position: tuple[float, float] | None = None
+    """Where the previous clean click happened (used by the snap in T09)."""
+
+
 @dataclass
 class ButtonDecision:
     """Per-frame button decision (pure, no OS side effects)."""
@@ -239,46 +274,73 @@ class ClickSequenceTracker:
         self._last_time = float("-inf")
         self._last_pos: tuple[float, float] | None = None
         self._valid = False
+        self._cleared_reason = DoubleClickReason.FIRST_CLICK
 
     @property
     def has_pending(self) -> bool:
         return self._valid
 
-    def begin_down(self, now: float, position: tuple[float, float] | None) -> int:
-        """Return clickState (1 or 2) for the DOWN that is about to begin.
+    def begin_down(
+        self, now: float, position: tuple[float, float] | None
+    ) -> ClickDecision:
+        """Decide the clickState for the DOWN that is about to be posted.
 
-        Consumes the pending first-click history (whether qualified or not) so
-        a single first click is never counted twice.
+        The pending first-click history is consumed on every DOWN, qualified
+        or not, so one click can never seed two promotions.
         """
-        if self._valid and self._qualifies(now, position):
-            result = 2
-        else:
-            result = 1
+        if not self._valid:
+            return ClickDecision(1, self._cleared_reason)
+
+        age_ms = (now - self._last_time) * 1000.0
+        first_pos = self._last_pos
         self._valid = False
         self._last_pos = None
-        return result
+
+        if now - self._last_time > self._window:
+            self._cleared_reason = DoubleClickReason.FIRST_CLICK
+            return ClickDecision(1, DoubleClickReason.REJECTED_TIME, age_ms=age_ms)
+        if position is None or first_pos is None:
+            self._cleared_reason = DoubleClickReason.FIRST_CLICK
+            return ClickDecision(
+                1, DoubleClickReason.REJECTED_NO_POSITION, age_ms=age_ms
+            )
+
+        dx = position[0] - first_pos[0]
+        dy = position[1] - first_pos[1]
+        distance = (dx * dx + dy * dy) ** 0.5
+        if distance > self._max_dist:
+            self._cleared_reason = DoubleClickReason.FIRST_CLICK
+            return ClickDecision(
+                1,
+                DoubleClickReason.REJECTED_DISTANCE,
+                age_ms=age_ms,
+                distance_points=distance,
+                first_position=first_pos,
+            )
+
+        self._cleared_reason = DoubleClickReason.CLEARED_AFTER_DOUBLE
+        return ClickDecision(
+            2,
+            DoubleClickReason.PROMOTED,
+            age_ms=age_ms,
+            distance_points=distance,
+            first_position=first_pos,
+        )
 
     def complete_clean_click(self, now: float, position: tuple[float, float] | None) -> None:
         """Record a clean, small-movement click as a potential future double."""
         self._last_time = now
         self._last_pos = position
         self._valid = True
+        self._cleared_reason = DoubleClickReason.FIRST_CLICK
 
-    def invalidate(self) -> None:
+    def invalidate(
+        self, reason: DoubleClickReason = DoubleClickReason.CLEARED_ABORT
+    ) -> None:
+        """Drop the pending first click and remember why."""
         self._valid = False
         self._last_pos = None
-
-    # -- internals -------------------------------------------------------
-
-    def _qualifies(self, now: float, position: tuple[float, float] | None) -> bool:
-        if now - self._last_time > self._window:
-            return False
-        if position is None or self._last_pos is None:
-            return False
-        dx = position[0] - self._last_pos[0]
-        dy = position[1] - self._last_pos[1]
-        dist = (dx * dx + dy * dy) ** 0.5
-        return dist <= self._max_dist
+        self._cleared_reason = reason
 
     def age_since_last_ms(self, now: float) -> float:
         if not self._valid:
