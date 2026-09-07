@@ -10,7 +10,6 @@ Covers:
 - GestureReading: pose, action, pinch_state fields
 """
 
-import pytest
 
 from holocontrol import config
 from holocontrol.gestures.detector import classify_pose, compute_pose_scores
@@ -19,11 +18,10 @@ from holocontrol.gestures.geometry import (
     compute_features,
 )
 from holocontrol.gestures.state_machine import (
-    GestureEngine,
     HandGestureTracker,
     _PinchStateMachine,
 )
-from holocontrol.gestures.types import Action, Gesture, GestureReading, Pose
+from holocontrol.gestures.types import Action, Gesture, Pose
 from tests.hand_factory import FingerStates, make_hand, make_points
 
 CONFIRM = config.GESTURE_CONFIRM_FRAMES
@@ -71,7 +69,7 @@ class TestPoseClassification:
 
     def test_pose_scores_returns_margin(self):
         f = compute_features(make_points(FingerStates(True, False, False, False)))
-        pose, score, margin = compute_pose_scores(f)
+        _pose, _score, margin = compute_pose_scores(f)
         assert isinstance(margin, float)
         assert margin >= 0.0
 
@@ -83,7 +81,7 @@ class TestPoseClassification:
 class TestWinnerMargin:
     def test_clear_winner_has_positive_margin(self):
         f = compute_features(make_points(FingerStates(True, False, False, False)))
-        pose, score, margin = compute_pose_scores(f)
+        pose, _score, margin = compute_pose_scores(f)
         # POINT should be clearly ahead of others
         if pose == Pose.POINT:
             assert margin > 0.0
@@ -193,7 +191,6 @@ class TestHybridFusion2D:
     def test_3d_corroboration_bonus(self):
         """3D support adds a bonus when 3D also shows contact."""
         from holocontrol.vision.landmarks import Point3D
-        from holocontrol.gestures.geometry import dist3, hand_scale, HAND_SCALE_MIN
 
         # Construct image points with tight pinch (low contact_2d)
         pts = make_points(FingerStates(True, False, False, False),

@@ -49,7 +49,7 @@ class TestMirrorX:
     def test_involution(self):
         points = tuple(Point3D(x=i / 21, y=0.25, z=0.75) for i in range(NUM_LANDMARKS))
         twice = mirror_x(mirror_x(points))
-        for a, b in zip(twice, points):
+        for a, b in zip(twice, points, strict=True):
             assert a.x == pytest.approx(b.x)
             assert (a.y, a.z) == (b.y, b.z)
 

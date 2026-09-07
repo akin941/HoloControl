@@ -6,7 +6,6 @@ real macOS cursor is never moved and never clicked during the test suite.
 """
 
 import math
-import sys
 
 import pytest
 
@@ -255,7 +254,8 @@ def test_macos_button_backend_has_down_up():
 
 def test_macos_backend_source_has_no_right_or_scroll():
     import holocontrol.platform.macos_cursor as mc
-    src = open(mc.__file__).read()
+    with open(mc.__file__) as f:
+        src = f.read()
     assert "kCGEventRightMouseDown" not in src
     assert "kCGEventScrollWheel" not in src
     assert "KeyboardEvent" not in src

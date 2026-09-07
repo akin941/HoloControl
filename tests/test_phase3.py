@@ -26,9 +26,7 @@ from holocontrol.cursor.types import (
 )
 from holocontrol.gestures.types import Action, Gesture, GestureReading, Pose
 from holocontrol.vision.landmarks import Hand, Point3D
-
 from tests.hand_factory import make_points
-
 
 # ------------------------------------------------------------------ #
 # helpers
@@ -383,7 +381,7 @@ def test_fist_freeze_parks_cursor():
 def test_single_fist_frame_does_not_freeze():
     """One transient FIST frame (classifier error) must not freeze the cursor."""
     ctrl = CursorController()
-    s1 = ctrl.update(
+    ctrl.update(
         [make_shifted_hand()], {"RIGHT": make_reading(Pose.OPEN_PALM)}, DT
     )
     snap = ctrl.update(
@@ -397,7 +395,7 @@ def test_single_fist_frame_does_not_freeze():
 
 def test_unfreeze_resumes_and_snaps():
     ctrl = CursorController(tracking_mode="ABSOLUTE", anchor_mode="PALM_CENTER")
-    s1 = ctrl.update(
+    ctrl.update(
         [make_shifted_hand()], {"RIGHT": make_reading(Pose.OPEN_PALM)}, DT
     )
     # Arm the clutch (4 consecutive FIST frames).

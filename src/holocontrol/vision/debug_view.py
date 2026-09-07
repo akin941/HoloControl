@@ -20,14 +20,12 @@ from holocontrol import config
 from holocontrol.cursor.anchor import all_anchors
 from holocontrol.cursor.types import (
     CursorSnapshot,
-    DragTarget,
     TargetPanel,
     VirtualDragDemo,
-    VirtualScreenPoint,
     pinch_marker_state,
 )
 from holocontrol.gestures.geometry import nearest_finger_name
-from holocontrol.gestures.types import Action, Gesture, GestureReading, Pose
+from holocontrol.gestures.types import Action, Gesture, GestureReading
 from holocontrol.vision.landmarks import HAND_CONNECTIONS, Hand
 
 _COLOR_TEXT = (255, 255, 255)
@@ -346,8 +344,6 @@ class DebugView:
             return (int(v.x * width), int(v.y * height))
 
         region = cursor.region
-        is_relative = getattr(cursor, "tracking_mode", "ABSOLUTE") == "RELATIVE"
-
         # Comfort zone (former active region). In RELATIVE it only warns, not clamps.
         rx0, rx1 = int(region[0] * width), int(region[1] * width)
         ry0, ry1 = int(region[2] * height), int(region[3] * height)
@@ -522,7 +518,6 @@ class DebugView:
             if real_frame is not None:
                 out_state = getattr(real_frame, "output_state", "?")
                 arm = getattr(real_frame, "arm_state", "?")
-                emit = getattr(real_frame, "emit", False)
                 px_, py_ = getattr(real_frame, "position_points", (0.0, 0.0))
                 tx_, ty_ = getattr(real_frame, "target_points", (0.0, 0.0))
                 ndx, ndy = getattr(real_frame, "delta_norm", (0.0, 0.0))
@@ -541,7 +536,6 @@ class DebugView:
                 lines.append(f"OUTPUT      DISABLED ({ff})")
             else:
                 lines.append("OUTPUT      ACTIVE")
-            ncl = ""
             action_label = "-"
             control = cursor.control_hand
             if readings and control is not None:

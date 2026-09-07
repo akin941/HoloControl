@@ -85,7 +85,7 @@ def read_screen_geometry() -> ScreenGeometry:
             max_x = cx1 if max_x is None else max(max_x, cx1)
             min_y = cy_top if min_y is None else min(min_y, cy_top)
             max_y = cy_bottom if max_y is None else max(max_y, cy_bottom)
-        if min_x is None:
+        if min_x is None or min_y is None or max_x is None or max_y is None:
             raise RuntimeError("no screens reported")
         return ScreenGeometry(
             origin_x=min_x,

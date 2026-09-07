@@ -24,6 +24,7 @@ from __future__ import annotations
 import math
 
 from holocontrol import config
+from holocontrol.gestures.types import HandFeatures
 from holocontrol.vision.landmarks import (
     INDEX_FINGER_DIP,
     INDEX_FINGER_MCP,
@@ -41,15 +42,11 @@ from holocontrol.vision.landmarks import (
     RING_FINGER_MCP,
     RING_FINGER_PIP,
     RING_FINGER_TIP,
-    THUMB_CMC,
     THUMB_IP,
-    THUMB_MCP,
     THUMB_TIP,
     WRIST,
     Point3D,
 )
-
-from holocontrol.gestures.types import HandFeatures
 
 HAND_SCALE_MIN = 1e-3
 
@@ -242,8 +239,6 @@ def _compute_2d_point_evidence(
         tip_mcp_dists[name] = dist(image_pts[tip_idx], image_pts[_FINGER_MCPS[name]]) / scale
         tip_palm_dists[name] = dist(image_pts[tip_idx], palm) / scale
 
-    others = ("middle", "ring", "pinky")
-    others_palm_avg = (tip_palm_dists["middle"] + tip_palm_dists["ring"] + tip_palm_dists["pinky"]) / 3.0
     others_ext_avg = (tip_mcp_dists["middle"] + tip_mcp_dists["ring"] + tip_mcp_dists["pinky"]) / 3.0
     index_lead = tip_mcp_dists["index"] - others_ext_avg
 
@@ -311,7 +306,7 @@ def _compute_3d_evidence(
     if world_pts is None:
         return 0.0, 0.0
 
-    scale = hand_scale(None, world_pts)
+    scale = hand_scale(None, world_pts)  # type: ignore[arg-type]
     if scale < HAND_SCALE_MIN:
         return 0.0, 0.0
 

@@ -22,7 +22,9 @@ Quit with 'q' or Ctrl-C while the debug window has focus.
 from __future__ import annotations
 
 import argparse
+import contextlib
 import logging
+import math
 import sys
 import time
 
@@ -51,10 +53,8 @@ from holocontrol.platform import (
     ButtonController,
     ButtonDebugLatch,
     ButtonEvent,
-    ButtonState,
     ClickSequenceTracker,
     OutputFailure,
-    OutputState,
     RealCursorDriver,
     ScreenMapper,
 )
@@ -62,7 +62,7 @@ from holocontrol.stats import LatencyMeter, RateTracker
 from holocontrol.vision.camera import Camera, CameraError
 from holocontrol.vision.debug_view import DebugView
 from holocontrol.vision.hand_tracker import HandTracker
-from holocontrol.vision.landmarks import Hand, Point3D, THUMB_TIP, mirror_x
+from holocontrol.vision.landmarks import THUMB_TIP, Hand, Point3D, mirror_x
 
 logger = logging.getLogger(__name__)
 
@@ -104,8 +104,6 @@ class _DryRunOutput:
         return self._pos
 
     def move_by(self, dx_points, dy_points, *, dragged=False):
-        import math
-
         if not (math.isfinite(dx_points) and math.isfinite(dy_points)):
             return
         x, y = self._pos
@@ -254,18 +252,18 @@ def run_loop(
 
     # -- Phase 4.2 real LEFT MOUSE BUTTON (native click/hold/drag) ----------
     # A separate explicit opt-in; --real-cursor alone stays movement-only.
-    button_controller = None
-    button_backend = None
-    button_latch = None
-    click_seq = None
+    button_controller: ButtonController | None = None
+    button_backend: _DryRunButtonOutput | MacOSLeftButtonOutput | None = None
+    button_latch: ButtonDebugLatch | None = None
+    click_seq: ClickSequenceTracker | None = None
     button_enabled = real_left_click and real_mode_active
     if button_enabled:
         try:
-            button_backend = _DryRunButtonOutput() if real_cursor_dry_run else None
             from holocontrol.platform.macos_cursor import MacOSLeftButtonOutput
 
-            if button_backend is None:
-                button_backend = MacOSLeftButtonOutput()
+            button_backend = (
+                _DryRunButtonOutput() if real_cursor_dry_run else MacOSLeftButtonOutput()
+            )
             button_controller = ButtonController()
             button_latch = ButtonDebugLatch(
                 display_seconds=config.CURSOR_BUTTON_LAST_EVENT_DISPLAY_SECONDS
@@ -331,11 +329,9 @@ def run_loop(
             )
             if not cursor_snapshot.active:
                 cursor_drag.force_release()
-            cursor_targets.update(
-                cursor_snapshot.position,
-                cursor_action if cursor_snapshot.active else None,
-            )
-            if cursor_snapshot.active:
+            elif cursor_action is not None:
+                cursor_targets.update(cursor_snapshot.position, cursor_action)
+            if cursor_action is not None and cursor_snapshot.active:
                 cursor_drag.update(cursor_snapshot.position, cursor_action)
 
             # -- Phase 4.0 / 4.2.1: emit real movement (warp if button UP,
@@ -394,17 +390,13 @@ def run_loop(
                 # Emergency-UP precedence: safety must never leave the button
                 # stuck. Hand-loss / genuine ownership switch / mapping or
                 # output disable all release immediately.
-                emergency = False
-                if button_controller.is_down:
-                    if not cursor_snapshot.active:
-                        emergency = True
-                    elif cursor_snapshot.movement_state == "HAND_SWITCH" and \
-                            cursor_snapshot.last_switch_reason == "OWNERSHIP_SWITCH":
-                        emergency = True
-                    elif cursor_snapshot.movement_state in ("MAPPING_GUARD",):
-                        emergency = True
-                    elif real_driver is not None and real_driver.disabled:
-                        emergency = True
+                emergency = button_controller.is_down and (
+                    not cursor_snapshot.active
+                    or (cursor_snapshot.movement_state == "HAND_SWITCH"
+                        and cursor_snapshot.last_switch_reason == "OWNERSHIP_SWITCH")
+                    or cursor_snapshot.movement_state == "MAPPING_GUARD"
+                    or (real_driver is not None and real_driver.disabled)
+                )
 
                 if emergency:
                     # Best-effort UP exactly once, then force the controller UP.
@@ -453,10 +445,8 @@ def run_loop(
                             except Exception as exc:
                                 logger.error("left_up failed: %s", exc)
                                 # best-effort retry then disable
-                                try:
+                                with contextlib.suppress(Exception):
                                     button_backend.left_up(click_state=current_click_state)
-                                except Exception:
-                                    pass
                                 button_controller.disable()
                                 button_backend.disable()
                     # Record to debug latch (dry-run uses WOULD_*).
@@ -542,23 +532,19 @@ def run_loop(
         exit_code = 1
     finally:
         # Safety: never leave the OS mouse button held on exit (any reason).
-        if button_controller is not None and button_backend is not None:
-            if button_controller.is_down:
-                try:
-                    button_backend.left_up()
-                except Exception:
-                    pass
-                button_controller.force_up()
+        if button_controller is not None and button_backend is not None \
+                and button_controller.is_down:
+            with contextlib.suppress(Exception):
+                button_backend.left_up()
+            button_controller.force_up()
         try:
             if button_backend is not None:
                 button_backend.close()
         except Exception:
             pass
         if real_backend is not None:
-            try:
+            with contextlib.suppress(Exception):
                 real_backend.close()
-            except Exception:
-                pass
         camera.close()
         tracker.close()
         cv2.destroyAllWindows()
@@ -579,7 +565,7 @@ def run_pinch_calibrate(camera_device: int, save_profile: str | None = None) -> 
 
     Stage flow per pose:
       1. Prompt the user to get ready.
-      2. Wait for an explicit SPACE/ENTER confirmation ("hazırım").
+      2. Wait for an explicit SPACE/ENTER confirmation ("hazirim").
       3. Discard PINCH_CALIB_WARMUP_FRAMES transition frames.
       4. Collect PINCH_CALIB_SAMPLE_FRAMES validated samples.
 
@@ -588,7 +574,7 @@ def run_pinch_calibrate(camera_device: int, save_profile: str | None = None) -> 
     """
     try:
         import cv2
-    except ImportError as exc:
+    except ImportError:
         print("opencv-python is not installed. Run: uv sync", file=sys.stderr)
         return 1
 
@@ -698,9 +684,9 @@ def run_pinch_calibrate(camera_device: int, save_profile: str | None = None) -> 
                     has_hand=True,
                     tracking_confidence=hand.score,
                     hand_scale_value=scale,
-                    ratio_finite=features.pinch_contact_2d is not None
-                    and float(np.isfinite(features.pinch_contact_2d)),
-                    local_finite=float(np.isfinite(features.thumb_index_local_gap)),
+                    ratio_finite=(features.pinch_contact_2d is not None
+                                and bool(np.isfinite(features.pinch_contact_2d))),
+                    local_finite=bool(np.isfinite(features.thumb_index_local_gap)),
                     point_jump=jump,
                 )
                 collector.observe_frame(
@@ -728,7 +714,7 @@ def run_pinch_calibrate(camera_device: int, save_profile: str | None = None) -> 
         print("\n=== CALIBRATION RESULT ===\n")
         for stage in ("FAR", "NEAR", "TOUCH"):
             g = result.global_gap.get(stage)
-            l = result.local_gap.get(stage)
+            local = result.local_gap.get(stage)
             if g is None or not g.has_data():
                 print(f"  {stage}: no valid data")
                 continue
@@ -742,9 +728,9 @@ def run_pinch_calibrate(camera_device: int, save_profile: str | None = None) -> 
                       f"[{g.n_outliers_removed} outliers removed]")
             else:
                 print(f"    global (no outliers) = {g.filtered_median:.4f}")
-            if l is not None and l.has_data():
-                print(f"    local  median   = {l.filtered_median:.4f} "
-                      f"(p10={l.filtered_p10:.4f} p90={l.filtered_p90:.4f})")
+            if local is not None and local.has_data():
+                print(f"    local  median   = {local.filtered_median:.4f} "
+                      f"(p10={local.filtered_p10:.4f} p90={local.filtered_p90:.4f})")
             print()
 
         print("--- SEPARABILITY ---")
@@ -804,7 +790,7 @@ def run_cursor_calibrate(camera_device: int) -> int:
     """
     try:
         import cv2
-    except ImportError as exc:
+    except ImportError:
         print("opencv-python is not installed. Run: uv sync", file=sys.stderr)
         return 1
 
@@ -889,7 +875,7 @@ def run_cursor_calibrate(camera_device: int) -> int:
                   f"(after {warmup} warm-up frames)...")
 
             collector = MotionStageCollector(stage_name, sample_frames, warmup)
-            prev_frame_t: float | None = None
+            prev_frame_t = None
 
             while not collector.is_done:
                 frame, t, sequence = _wait_for_new_frame(camera, last_sequence)
@@ -990,7 +976,7 @@ def run_cursor_calibrate(camera_device: int) -> int:
                 if result.dead_zone_source:
                     print(f"    derivation: {result.dead_zone_source}")
             else:
-                print(f"  DEAD ZONE: not recommended")
+                print("  DEAD ZONE: not recommended")
             if result.dead_zone_warning:
                 print(f"    warning: {result.dead_zone_warning}")
 
@@ -1006,7 +992,7 @@ def run_cursor_calibrate(camera_device: int) -> int:
                 if not result.accel_valid:
                     print(f"  ACCELERATION NOT RECOMMENDED: {result.accel_reason}")
             else:
-                print(f"  ACCELERATION: not recommended")
+                print("  ACCELERATION: not recommended")
 
             print(f"\n  Verdict: {result.reason}")
 

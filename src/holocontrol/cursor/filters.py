@@ -75,7 +75,7 @@ class OneEuroFilter:
             return self._filtered
 
         alpha_d = _alpha(self._d_cutoff, dt)
-        dx = (x - self._prev_x) / dt
+        dx = (x - (self._prev_x or 0.0)) / dt  # first sample has no previous
         dx_hat = alpha_d * dx + (1.0 - alpha_d) * (self._prev_dx or 0.0)
 
         cutoff = self._min_cutoff + self._beta * abs(dx_hat)

@@ -17,7 +17,6 @@ import pytest
 from holocontrol.platform import (
     OutputArmState,
     OutputFailure,
-    OutputState,
     RealCursorDriver,
     ScreenGeometry,
     ScreenMapper,
@@ -263,7 +262,7 @@ def test_positive_delta_moves_right_not_to_near_zero():
     f = driver.apply("MOVING", 0.01, 0.0)
     assert f.emit
     backend.move_by(*f.delta_points)
-    tx, ty = backend.warps[-1]
+    tx, _ty = backend.warps[-1]
     assert tx > 800.0
     assert tx == pytest.approx(810.0)  # 800 + 0.01*1000
     assert not (abs(tx) < 1.0)  # NOT the normalized value as an absolute coord
@@ -275,7 +274,7 @@ def test_negative_delta_is_not_clamped_to_zero():
     assert f.emit
     assert f.delta_points[0] < 0.0  # sign preserved through mapping
     backend.move_by(*f.delta_points)
-    tx, ty = backend.warps[-1]
+    tx, _ty = backend.warps[-1]
     assert tx < 800.0
     assert tx == pytest.approx(790.0)
 
@@ -376,8 +375,6 @@ def test_output_state_labels():
 def test_macos_backend_module_imports():
     from holocontrol.platform.macos_cursor import (
         MacOSCursorOutput,
-        MacOSPermissionError,
-        MacOSUnsupportedError,
         is_macos,
     )
     assert hasattr(MacOSCursorOutput, "move_by")

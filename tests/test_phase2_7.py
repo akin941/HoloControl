@@ -29,16 +29,13 @@ from holocontrol import config
 from holocontrol.gestures.detector import classify_pose, compute_gesture_scores
 from holocontrol.gestures.geometry import _compute_fist_veto, compute_features
 from holocontrol.gestures.state_machine import HandGestureTracker
-from holocontrol.gestures.types import Gesture, HandFeatures, Pose
+from holocontrol.gestures.types import Gesture, Pose
 from holocontrol.vision.landmarks import (
-    Hand,
-    INDEX_FINGER_MCP,
     INDEX_FINGER_TIP,
-    MIDDLE_FINGER_MCP,
     MIDDLE_FINGER_TIP,
-    PINKY_MCP,
-    Point3D,
     THUMB_TIP,
+    Hand,
+    Point3D,
 )
 from tests.hand_factory import FingerStates, make_points, make_world_landmarks
 
@@ -297,12 +294,12 @@ class TestVetoBoundary:
         assert margin < config.FIST_VETO_MIN_POINT_ADVANTAGE
 
     def test_below_threshold_no_veto_no_strong_label(self):
-        suppressed, reason, margin = _compute_fist_veto(0.49, 0.1, 0.1, 0.8)
+        suppressed, reason, _margin = _compute_fist_veto(0.49, 0.1, 0.1, 0.8)
         assert suppressed is False
         assert reason == "NONE"
 
     def test_strong_but_no_advantage_is_not_suppressed(self):
-        suppressed, reason, margin = _compute_fist_veto(0.55, 0.40, 0.1, 0.8)
+        suppressed, reason, _margin = _compute_fist_veto(0.55, 0.40, 0.1, 0.8)
         assert suppressed is False
         assert reason == "POINT2D_STRONG"
 

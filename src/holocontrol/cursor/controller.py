@@ -46,13 +46,12 @@ from holocontrol.cursor.motion import MotionShaper
 from holocontrol.cursor.types import (
     AnchorMode,
     CursorSnapshot,
-    MovementState,
     NormalizedPoint,
     TrackingMode,
     VirtualScreenPoint,
     percentile,
 )
-from holocontrol.gestures.types import Action, Pose
+from holocontrol.gestures.types import Action, GestureReading, Pose
 from holocontrol.vision.landmarks import Hand
 
 _DEFAULT_DT = 1.0 / 30.0
@@ -363,7 +362,7 @@ class CursorController:
     def update(
         self,
         hands: list[Hand],
-        readings: dict[str, object],
+        readings: dict[str, GestureReading],
         dt: float | None = None,
     ) -> CursorSnapshot:
         dt = _clamp_dt(dt)
@@ -376,8 +375,8 @@ class CursorController:
             return self._on_hand_lost()
 
         reading = readings.get(hand.handedness)
-        action = getattr(reading, "action", Action.NONE) if reading is not None else Action.NONE
-        pose = getattr(reading, "pose", Pose.UNKNOWN) if reading is not None else Pose.UNKNOWN
+        action = reading.action if reading is not None else Action.NONE
+        pose = reading.pose if reading is not None else Pose.UNKNOWN
         pinch_active = action in (Action.PINCH_START, Action.PINCH_HOLD)
         self._frame_pinching = pinch_active
         pose_fist = self._freeze_on_fist and pose is Pose.FIST
@@ -614,7 +613,6 @@ class CursorController:
         # Subpixel accumulation + clamp.
         new_x = max(0.0, min(1.0, self._cursor_pos.x + cursor_dx))
         new_y = max(0.0, min(1.0, self._cursor_pos.y + cursor_dy))
-        prev_cursor = self._cursor_pos
         self._cursor_pos = VirtualScreenPoint(new_x, new_y)
         self._emit = self._cursor_pos
         self._prev_filtered_hand = filtered

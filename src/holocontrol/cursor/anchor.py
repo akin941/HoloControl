@@ -72,7 +72,7 @@ def palm_center(points) -> NormalizedPoint | None:
 
 def index_mcp_anchor(points) -> NormalizedPoint | None:
     """Single index MCP landmark."""
-    if INDEX_FINGER_MCP >= len(points):
+    if len(points) <= INDEX_FINGER_MCP:
         return None
     p = points[INDEX_FINGER_MCP]
     if not all(math.isfinite(v) for v in (p.x, p.y)):
@@ -104,14 +104,14 @@ def index_mcp_hybrid_anchor(points) -> NormalizedPoint | None:
     total = sum(ws)
     # Renormalize so missing landmarks don't shift the blend toward 0.
     ws = [w / total for w in ws]
-    x = sum(xi * wi for xi, wi in zip(xs, ws))
-    y = sum(yi * wi for yi, wi in zip(ys, ws))
+    x = sum(xi * wi for xi, wi in zip(xs, ws, strict=True))
+    y = sum(yi * wi for yi, wi in zip(ys, ws, strict=True))
     return NormalizedPoint(clamp01(x), clamp01(y))
 
 
 def index_tip_anchor(points) -> NormalizedPoint | None:
     """Index fingertip (debug/comparison only; NOT default)."""
-    if INDEX_FINGER_TIP >= len(points):
+    if len(points) <= INDEX_FINGER_TIP:
         return None
     p = points[INDEX_FINGER_TIP]
     if not all(math.isfinite(v) for v in (p.x, p.y)):

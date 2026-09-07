@@ -261,8 +261,6 @@ class RealCursorDriver:
         cursor_dx: float,
         cursor_dy: float,
     ) -> RealCursorFrame:
-        bounds = self.bounds_points
-
         if self._disabled:
             return self._frame(OutputState.DISABLED_ERROR, emit=False)
 

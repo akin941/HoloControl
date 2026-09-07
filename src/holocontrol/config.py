@@ -221,13 +221,12 @@ CURSOR_D_CUTOFF: float = 1.0
 # (measured PRECISION displacement p50 = 0.00364) while suppressing tremor.
 CURSOR_DEAD_ZONE: float = 0.000375
 
-# Motion gain / acceleration: LINEAR is 1:1; ACCELERATED uses a smooth,
-# velocity-dependent gain between MIN and MAX (slow hand -> base gain for
-# precision, fast hand -> boosted gain for long traversals).
+# Motion gain / acceleration: the velocity-dependent gain curve lives in
+# src/holocontrol/cursor/motion.py and reads its anchors from the Phase 3.2.1
+# block below.  CURSOR_MOTION_MODE / VELOCITY_LO / VELOCITY_HI are kept here as
+# defaults for the legacy Phase 3 ABSOLUTE catch-up path, which is still
+# reachable via tracking_mode == "ABSOLUTE" (kept for comparison).
 CURSOR_MOTION_MODE: str = "ACCELERATED"
-CURSOR_MIN_GAIN: float = 1.0
-CURSOR_MAX_GAIN: float = 1.6
-# Velocity curve anchor points (normalized units/second).
 CURSOR_VELOCITY_LO: float = 0.3
 CURSOR_VELOCITY_HI: float = 2.5
 

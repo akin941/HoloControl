@@ -28,10 +28,10 @@ import json
 import math
 import statistics
 from dataclasses import dataclass, field
+from itertools import pairwise
 
 from holocontrol import config
 from holocontrol.gestures.types import CalibrationProfile
-
 
 # ------------------------------------------------------------------ #
 # Value types
@@ -96,8 +96,8 @@ def percentile(values: list[float] | tuple[float, ...], p: float) -> float:
     if len(s) == 1:
         return s[0]
     rank = (p / 100.0) * (len(s) - 1)
-    lo = int(math.floor(rank))
-    hi = int(math.ceil(rank))
+    lo = math.floor(rank)
+    hi = math.ceil(rank)
     if lo == hi:
         return s[lo]
     frac = rank - lo
@@ -136,7 +136,7 @@ def filter_outliers(
     lower, upper = iqr_bounds(values, k)
     if lower is None:
         return values, 0
-    kept = [v for v in values if lower <= v <= upper]
+    kept = [v for v in values if lower <= v <= upper]  # type: ignore[operator]
     return kept, len(values) - len(kept)
 
 
@@ -219,13 +219,13 @@ def _candidate_thresholds(
     if not merged:
         return []
     candidates = list(merged)
-    for lo, hi in zip(merged, merged[1:]):
+    for lo, hi in pairwise(merged):
         candidates.append((lo + hi) / 2.0)
     candidates = sorted(set(candidates))
     if len(candidates) <= max_candidates:
         return candidates
     step = (len(candidates) - 1) / (max_candidates - 1)
-    return [candidates[int(round(i * step))] for i in range(max_candidates)]
+    return [candidates[round(i * step)] for i in range(max_candidates)]
 
 
 def optimize_enter(
@@ -277,9 +277,7 @@ def optimize_enter(
                         best_mid_dist = mid_dist
                     elif abs(mid_dist - best_mid_dist) <= 1e-9:
                         safe = fp <= max_fp
-                        if safe and not best[3]:
-                            best = (c, fp, recall, safe)
-                        elif best[3] and (safe == best[3]) and recall > best[2]:
+                        if (safe and not best[3]) or (best[3] and (safe == best[3]) and recall > best[2]):
                             best = (c, fp, recall, safe)
             continue
         best = (c, fp, recall, fp <= max_fp)
@@ -393,27 +391,20 @@ def calibrate(
         if not is_safe:
             result.reason = (
                 "CALIBRATION NOT SEPARABLE: TOUCH and NEAR distributions "
-                "overlap. At the best ENTER={enter:.3f} the NEAR "
-                "false-positive rate would be {fp:.1%} (target <= "
-                "{target:.0%}). No safe threshold is recommended; re-run "
+                f"overlap. At the best ENTER={enter:.3f} the NEAR "
+                f"false-positive rate would be {fp:.1%} (target <= "
+                f"{config.PINCH_CALIB_MAX_NEAR_FP_RATE:.0%}). No safe threshold is recommended; re-run "
                 "with cleaner poses because accepting these thresholds "
                 "would turn non-touching hands into mouse clicks."
-            ).format(
-                enter=enter, fp=fp, target=config.PINCH_CALIB_MAX_NEAR_FP_RATE
             )
         else:
             result.reason = (
                 "CALIBRATION NOT SEPARABLE: TOUCH recall at the safest "
-                "ENTER={enter:.3f} is {recall:.1%}, below the required "
-                "{min_recall:.0%}. The optimizer had to sacrifice real "
+                f"ENTER={enter:.3f} is {recall:.1%}, below the required "
+                f"{min_recall:.0%}. The optimizer had to sacrifice real "
                 "touches to keep NEAR false positives at or below "
-                "{target:.0%}; pinch unusably far inside, or re-run with "
+                f"{config.PINCH_CALIB_MAX_NEAR_FP_RATE:.0%}; pinch unusably far inside, or re-run with "
                 "cleaner TOUCH samples."
-            ).format(
-                enter=enter,
-                recall=recall,
-                min_recall=min_recall,
-                target=config.PINCH_CALIB_MAX_NEAR_FP_RATE,
             )
         return result
 
@@ -499,7 +490,7 @@ def make_count_report(
     lines = []
     for key, count in accepted.items():
         lines.append(f"      accepted[{key}] = {count}")
-    for reason, count in sorted(rejected.items()):
+    for reason, count in sorted(rejected.items()):  # type: ignore[assignment]
         lines.append(f"      rejected[{reason}] = {count}")
     return "\n".join(lines) if lines else "      (no samples)"
 
@@ -571,8 +562,8 @@ class StageCollector:
         if not ok:
             self.rejected[reason] = self.rejected.get(reason, 0) + 1
             return False
-        self.samples.append(float(value))
-        self.local_samples.append(float(local))
+        self.samples.append(float(value))  # type: ignore[arg-type]
+        self.local_samples.append(float(local))  # type: ignore[arg-type]
         return True
 
 

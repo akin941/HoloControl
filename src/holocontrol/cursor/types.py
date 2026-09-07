@@ -45,10 +45,10 @@ class VirtualScreenPoint:
     x: float
     y: float
 
-    def __sub__(self, other: "VirtualScreenPoint") -> "VirtualScreenPoint":
+    def __sub__(self, other: VirtualScreenPoint) -> VirtualScreenPoint:
         return VirtualScreenPoint(self.x - other.x, self.y - other.y)
 
-    def dist(self, other: "VirtualScreenPoint") -> float:
+    def dist(self, other: VirtualScreenPoint) -> float:
         return hypot(self.x - other.x, self.y - other.y)
 
 

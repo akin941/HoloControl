@@ -93,7 +93,7 @@ class TestCollector:
         # 25 valid frames: frames 1..20 are warm-up, 21..25 accepted.
         for _ in range(20):
             assert col.observe_frame(True, "ok", 0.40, 1.0) is False
-        for i in range(5):
+        for _ in range(5):
             assert col.observe_frame(True, "ok", 0.40, 1.0) is True
         assert len(col.samples) == 5
         assert col.rejected["warmup"] == 20
@@ -155,7 +155,7 @@ class TestStats:
         assert s.filtered_median == pytest.approx(0.105)
 
     def test_iqr_bounds_degenerate(self):
-        lower, upper = filter_outliers([0.1, 0.1, 0.1])
+        lower, _upper = filter_outliers([0.1, 0.1, 0.1])
         # Fewer than 4 samples => no filtering.
         assert len(lower) == 3
 
@@ -183,12 +183,14 @@ class TestSeparability:
 # ==================================================================== #
 
 class TestOptimize:
-    TOUCH = [0.10, 0.11, 0.12, 0.28, 0.29, 0.30, 0.31, 0.32, 0.33, 0.34]
-    NEAR = [0.20, 0.21, 0.22, 0.23, 0.24]
+    # Test fixtures: tuples are immutable, so a buggy test cannot mutate
+    # shared state across instances.  Callers convert to list at use site.
+    TOUCH: tuple[float, ...] = (0.10, 0.11, 0.12, 0.28, 0.29, 0.30, 0.31, 0.32, 0.33, 0.34)
+    NEAR: tuple[float, ...] = (0.20, 0.21, 0.22, 0.23, 0.24)
 
     def test_prefers_safe_low_fp_candidate_over_recall(self):
         """A threshold with 0 FP beats one with 100% recall but large FP."""
-        enter, fp, recall, safe = optimize_enter(self.TOUCH, self.NEAR)
+        _enter, fp, recall, safe = optimize_enter(list(self.TOUCH), list(self.NEAR))
         assert safe is True
         assert fp == 0.0
         # It must have sacrificed recall (missed high TOUCH samples) to
@@ -196,18 +198,18 @@ class TestOptimize:
         assert recall < 1.0
 
     def test_enter_fpr_and_recall_computed(self):
-        fp, recall = _evaluate_enter(self.TOUCH, self.NEAR, 0.15)
+        fp, recall = _evaluate_enter(list(self.TOUCH), list(self.NEAR), 0.15)
         assert fp == 0.0
         # 3 of 10 TOUCH samples are below 0.15.
         assert recall == pytest.approx(0.3)
-        fp, recall = _evaluate_enter(self.TOUCH, self.NEAR, 0.30)
+        fp, recall = _evaluate_enter(list(self.TOUCH), list(self.NEAR), 0.30)
         # All 5 NEAR samples are below 0.30.
         assert fp == pytest.approx(1.0)
 
     def test_places_enter_in_clean_gap(self):
-        touch = [0.11, 0.12, 0.13, 0.14, 0.15]
-        near = [0.35, 0.36, 0.37, 0.38]
-        enter, fp, recall, safe = optimize_enter(touch, near)
+        touch = (0.11, 0.12, 0.13, 0.14, 0.15)
+        near = (0.35, 0.36, 0.37, 0.38)
+        enter, fp, recall, safe = optimize_enter(list(touch), list(near))
         assert safe is True
         assert fp == 0.0
         assert recall == pytest.approx(1.0)
@@ -218,7 +220,7 @@ class TestOptimize:
         candidate, the hard FPR cap still marks it unsafe."""
         touch = [0.05] * 10 + [0.40] * 90
         near = [0.30] * 5 + [0.45] * 95
-        enter, fp, recall, safe = optimize_enter(
+        _enter, fp, _recall, safe = optimize_enter(
             touch, near, fp_cost=1.0, fn_cost=1.0
         )
         # With balanced costs the optimizer may pick the higher-FP spot,
@@ -296,7 +298,6 @@ class TestCalibrate:
         assert r.profile.local_gap_enter > max(local["TOUCH"])
 
     def test_profile_json_roundtrip(self):
-        from holocontrol.gestures.calibration import profile_to_json, profile_from_json
         p = CalibrationProfile(0.12, 0.34, 0.55)
         p2 = profile_from_json(profile_to_json(p))
         assert p2 == p

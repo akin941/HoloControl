@@ -49,7 +49,7 @@ class TestHandScale:
         assert hand_scale(open_pts) == hand_scale(fist_pts)
 
     def test_factory_expected_scale_matches(self):
-        assert EXPECTED_SCALE == hand_scale(make_points())
+        assert hand_scale(make_points()) == EXPECTED_SCALE
 
 
 class TestFingerExtension:

@@ -9,8 +9,6 @@ suppression, reset, and multi-hand independence.
 
 from __future__ import annotations
 
-import pytest
-
 from holocontrol import config
 from holocontrol.gestures.detector import resolve_gesture
 from holocontrol.gestures.state_machine import GestureEngine, HandGestureTracker, _PinchStateMachine
@@ -231,7 +229,7 @@ class TestPinchStateMachine:
         sm.update(0.10, 0.0, Pose.POINT)  # -> HOLD
         # Exactly at exit threshold -> should not transition to RELEASING
         # (needs PINCH_HOLD_EXIT_CONFIRM_FRAMES consecutive frames above EXIT)
-        action = sm.update(config.PINCH_CONTACT_EXIT_2D, 0.0, Pose.POINT)
+        sm.update(config.PINCH_CONTACT_EXIT_2D, 0.0, Pose.POINT)
         assert sm.state == _PinchStateMachine.HOLD
         # One more frame at EXIT is still not enough (need exit_confirm frames).
         sm.update(config.PINCH_CONTACT_EXIT_2D + 0.01, 0.0, Pose.POINT)

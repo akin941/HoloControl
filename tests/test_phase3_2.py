@@ -6,7 +6,6 @@ interpretation of Pose/Action conflicts, the robustness guards, the hand
 continuity model, the calibration recommendations, and VirtualDragDemo safety.
 """
 
-import math
 import pytest
 
 from holocontrol import config
@@ -191,7 +190,7 @@ def test_clutch_release_needs_debounce_frames():
 def test_movement_state_reports_clutch():
     ctrl = rel_ctrl()
     _baseline(ctrl)
-    for i in range(4):
+    for _ in range(4):
         snap = ctrl.update(
             [make_shifted_hand()],
             {"RIGHT": make_reading(Pose.FIST)},
@@ -480,7 +479,7 @@ def test_drag_release_only_by_pinch_release_or_force():
 
 def test_stage_collector_discards_warmup_and_validates():
     col = MotionStageCollector("STILL", sample_frames=4, warmup_frames=3)
-    for i in range(3):
+    for _ in range(3):
         assert not col.observe_frame(True, "ok", 0.0005, 0.0, DT)
     assert col.in_warmup and len(col.displacements) == 0
     assert col.rejected.get("warmup") == 3
@@ -514,17 +513,17 @@ def test_dead_zone_rejects_overlapping_stages():
 def test_accel_recommended_from_precision_and_fast_speeds():
     precision_speeds = [0.10, 0.12, 0.15, 0.18, 0.20] * 10
     fast_speeds = [3.5, 4.0, 4.5, 5.0, 6.0] * 10
-    start, full, valid, reason = recommend_accel(precision_speeds, fast_speeds)
+    _start, _full, valid, reason = recommend_accel(precision_speeds, fast_speeds)
     assert valid
-    assert start is not None and full is not None
-    assert 0 < start < full
+    assert _start is not None and _full is not None
+    assert 0 < _start < _full
     assert reason == ""
 
 
 def test_accel_rejected_when_not_separable():
     precision_speeds = list(range(0, 30))
     fast_speeds = list(range(1, 40))  # heavy overlap
-    start, full, valid, reason = recommend_accel(precision_speeds, fast_speeds)
+    _start, _full, valid, reason = recommend_accel(precision_speeds, fast_speeds)
     assert not valid
     assert reason != ""
 
@@ -539,11 +538,11 @@ def test_accel_accepts_fast_with_natural_turnaround_low_tail():
     # 60 turnaround/stationary low-speed frames + 100 genuine flick frames
     # reaching up to 1.05/s (< measured FAST max 1.0548).
     fast_speeds = [0.03, 0.03, 0.05] * 20 + [0.3, 0.5, 0.7, 0.9, 1.05] * 20
-    start, full, valid, reason = recommend_accel(precision_speeds, fast_speeds)
+    _start, _full, valid, reason = recommend_accel(precision_speeds, fast_speeds)
     assert valid, reason
-    assert start == pytest.approx(0.16, abs=1e-4)
+    assert _start == pytest.approx(0.16, abs=1e-4)
     # ACCEL_FULL sits in the measured FAST upper band (~0.66), well clear of start.
-    assert full >= start * 2.0
+    assert _full >= _start * 2.0
 
 
 def test_accel_rejects_stationary_fast_even_with_few_spikes():
@@ -551,7 +550,7 @@ def test_accel_rejects_stationary_fast_even_with_few_spikes():
     # invalid (no cherry-picking): active-fraction gate.
     precision_speeds = [0.10, 0.12, 0.14, 0.16] * 10
     fast_speeds = [0.001, 0.002, 0.001] * 200 + [1.0] * 5
-    start, full, valid, reason = recommend_accel(precision_speeds, fast_speeds)
+    _start, _full, valid, reason = recommend_accel(precision_speeds, fast_speeds)
     assert not valid
     assert "FAST" in reason
 
@@ -559,7 +558,7 @@ def test_accel_rejects_stationary_fast_even_with_few_spikes():
 def test_calibrate_cursor_motion_assembles_result():
     def fill(stage, displacements, speeds):
         col = MotionStageCollector(stage, sample_frames=120, warmup_frames=0)
-        for d, s in zip(displacements, speeds):
+        for d, s in zip(displacements, speeds, strict=True):
             dt = d / s if s > 0 and d > 0 else DT
             col.observe_frame(True, "ok", d, 0.0, dt)
         return col

@@ -9,26 +9,20 @@ Covers:
 - Temporal smoothing: EMA, first-frame debounce
 """
 
-import math
 
-import pytest
 
 from holocontrol import config
 from holocontrol.gestures.detector import classify_pose, compute_gesture_scores, compute_pose_scores
 from holocontrol.gestures.geometry import (
-    _compute_contact_distances,
-    _compute_pinch_ratios,
     _score_fist,
     _score_open_palm,
     _score_point,
     _score_two_finger,
     compute_features,
-    hand_scale,
     nearest_finger_name,
-    pinch_ratio,
 )
-from holocontrol.gestures.state_machine import GestureEngine, HandGestureTracker
-from holocontrol.gestures.types import Action, Gesture, GestureReading, Pose
+from holocontrol.gestures.state_machine import HandGestureTracker
+from holocontrol.gestures.types import Gesture, Pose
 from holocontrol.vision.landmarks import Point3D
 from tests.hand_factory import (
     FingerStates,
@@ -166,7 +160,7 @@ class TestGestureScoring:
 
     def test_minimum_gesture_score_threshold(self):
         f = compute_features(make_points(FingerStates(True, False, True, False)))
-        pose, score, margin = compute_pose_scores(f)
+        pose, score, _margin = compute_pose_scores(f)
         if score < config.MIN_GESTURE_SCORE:
             assert pose == Pose.UNKNOWN
 

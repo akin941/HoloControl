@@ -1,17 +1,18 @@
 """Phase 3.1 - Relative trackpad cursor tests."""
 
 import math
+
 import pytest
 
 from holocontrol.cursor.anchor import (
+    get_anchor,
     index_mcp_anchor,
     index_mcp_hybrid_anchor,
     palm_center,
-    get_anchor,
 )
 from holocontrol.cursor.controller import CursorController
 from holocontrol.cursor.motion import MotionShaper
-from holocontrol.cursor.types import VirtualScreenPoint, NormalizedPoint
+from holocontrol.cursor.types import VirtualScreenPoint
 from holocontrol.gestures.types import Action, Gesture, GestureReading, Pose
 from holocontrol.vision.landmarks import Hand, Point3D
 from tests.hand_factory import make_points

@@ -37,6 +37,13 @@ from holocontrol.platform.button import (
 )
 
 __all__ = [
+    "ButtonController",
+    "ButtonDebugLatch",
+    "ButtonDecision",
+    "ButtonEvent",
+    "ButtonLastEventView",
+    "ButtonState",
+    "ClickSequenceTracker",
     "CursorOutput",
     "OutputArmState",
     "OutputFailure",
@@ -45,11 +52,4 @@ __all__ = [
     "RealCursorFrame",
     "ScreenGeometry",
     "ScreenMapper",
-    "ButtonController",
-    "ButtonDebugLatch",
-    "ButtonDecision",
-    "ButtonEvent",
-    "ButtonLastEventView",
-    "ButtonState",
-    "ClickSequenceTracker",
 ]

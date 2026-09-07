@@ -26,6 +26,8 @@ uv run holocontrol --cursor-debug --real-cursor --real-left-button --pinch-profi
 uv run holocontrol --real-cursor-dry-run --real-left-button ...   # full pipeline, no CGEvent
 uv run holocontrol --pinch-calibrate --save-profile pinch_profile.json
 uv run holocontrol --cursor-calibrate
+uv run ruff check src tests     # lint
+uv run mypy                     # type check
 ```
 
 Never run the camera modes from an autonomous session unless the user asked;

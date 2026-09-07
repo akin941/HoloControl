@@ -11,11 +11,11 @@ path does not crash on first-frame values and formats floats correctly.
 
 import numpy as np
 
+from holocontrol.cursor.types import CursorSnapshot
 from holocontrol.gestures.types import Action
 from holocontrol.platform import ButtonController, ButtonState
 from holocontrol.platform.button import ButtonDecision
 from holocontrol.vision.debug_view import DebugView
-from holocontrol.cursor.types import CursorSnapshot
 
 
 def test_button_decision_drag_dist_is_float():

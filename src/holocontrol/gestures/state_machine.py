@@ -24,9 +24,7 @@ from __future__ import annotations
 
 from holocontrol import config
 from holocontrol.gestures.detector import (
-    classify_pose,
     compute_gesture_scores,
-    compute_pose_scores,
 )
 from holocontrol.gestures.geometry import compute_features
 from holocontrol.gestures.types import (
@@ -145,10 +143,8 @@ class _PinchStateMachine:
 
         def contact_frame() -> bool:
             """Both global ratio AND local gap agree on genuine contact."""
-            if contact_2d < effective_enter and local_gap < profile.local_gap_enter:
-                return True
             # Global contact with a large local gap is NEAR, not a pinch.
-            return False
+            return contact_2d < effective_enter and local_gap < profile.local_gap_enter
 
         confirm = config.PINCH_ACTION_CONFIRM_FRAMES
         exit_confirm = config.PINCH_HOLD_EXIT_CONFIRM_FRAMES

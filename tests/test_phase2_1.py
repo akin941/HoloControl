@@ -5,30 +5,26 @@ rotation invariance for all gestures, camera-facing POINT, FIST gating,
 PINCH disambiguation, degenerate cases, and regression.
 """
 
-import math
 
 import pytest
 
 from holocontrol import config
+from holocontrol.gestures.detector import classify_pose
 from holocontrol.gestures.geometry import (
     _angle_deg,
     _curl_from_pip,
     _is_extended,
-    _pip_angle,
     _thumb_extension_ratio,
     compute_features,
-    dist,
     dist3,
     hand_scale,
     pinch_ratio,
     thumb_nearest_finger,
 )
-from holocontrol.gestures.detector import classify_pose, resolve_gesture
 from holocontrol.gestures.state_machine import GestureEngine, HandGestureTracker
-from holocontrol.gestures.types import Gesture, HandFeatures
+from holocontrol.gestures.types import Gesture
 from holocontrol.vision.landmarks import (
     Point3D,
-    Hand,
 )
 from tests.hand_factory import (
     FingerStates,

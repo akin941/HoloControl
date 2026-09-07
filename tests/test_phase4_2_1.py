@@ -7,13 +7,10 @@ assertions; the real macOS backend is never invoked and the real cursor is
 never moved/clicked/dragged during pytest.
 """
 
-import math
-import sys
 
-import pytest
 
+from holocontrol.main import _DryRunButtonOutput, _DryRunOutput
 from holocontrol.platform.macos_cursor import MacOSCursorOutput
-from holocontrol.main import _DryRunOutput, _DryRunButtonOutput
 
 
 def test_macos_movement_backend_signature_supports_dragged():
@@ -28,7 +25,8 @@ def test_macos_movement_backend_signature_supports_dragged():
 def test_macos_backend_uses_left_dragged_constant():
     import holocontrol.platform.macos_cursor as mc
 
-    src = open(mc.__file__).read()
+    with open(mc.__file__) as f:
+        src = f.read()
     assert "kCGEventLeftMouseDragged" in src
     # Still no right/scroll/keyboard.
     assert "kCGEventRightMouseDragged" not in src
@@ -89,7 +87,8 @@ def test_dry_run_button_backend_records_click_state_2():
 def test_macos_backend_has_no_right_or_scroll_drag():
     import holocontrol.platform.macos_cursor as mc
 
-    src = open(mc.__file__).read()
+    with open(mc.__file__) as f:
+        src = f.read()
     assert "kCGEventRightMouseDragged" not in src
     assert "kCGEventOtherMouseDragged" not in src
     assert "kCGEventScrollWheel" not in src
@@ -98,5 +97,5 @@ def test_macos_backend_has_no_right_or_scroll_drag():
 def test_negative_drag_delta_preserved_in_dry_run():
     out = _DryRunOutput(_geom())
     out.move_by(-10.0, 0.0, dragged=True)
-    x, y = out.drag_events[-1]
+    x, _y = out.drag_events[-1]
     assert x == 950.0  # 960 - 10

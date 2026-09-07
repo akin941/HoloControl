@@ -6,25 +6,20 @@ All tests use synthetic hands via hand_factory. No camera or network.
 
 from __future__ import annotations
 
-import pytest
-
 from holocontrol import config
 from holocontrol.gestures.detector import (
     classify_pose,
     compute_gesture_scores,
-    compute_pose_scores,
-    resolve_gesture,
 )
-from holocontrol.gestures.geometry import compute_features, hand_scale
+from holocontrol.gestures.geometry import compute_features
 from holocontrol.gestures.state_machine import GestureEngine, HandGestureTracker, _PinchStateMachine
 from holocontrol.gestures.types import (
     Action,
     Gesture,
     GestureReading,
-    HandFeatures,
     Pose,
 )
-from tests.hand_factory import FingerStates, make_hand, make_points, make_world_landmarks
+from tests.hand_factory import FingerStates, make_hand, make_points
 
 CONFIRM = config.GESTURE_CONFIRM_FRAMES
 ACTION_CONFIRM = config.PINCH_ACTION_CONFIRM_FRAMES
