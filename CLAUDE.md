@@ -6,7 +6,8 @@ privacy and OS-input safety as hard constraints. Later: face/expression
 analysis ("Jarvis" layer), other devices, 3D interfaces.
 
 Read `docs/ROADMAP.md` for the product plan and `docs/ARCHITECTURE.md` for the
-pipeline. Phase reports (`PHASE_*.md`) are historical engineering logs.
+pipeline. Phase reports (`docs/reports/PHASE_*.md`) are historical engineering
+logs.
 
 `docs/prompts/` holds the implementation pack: fourteen ordered task prompts
 (T01–T14) that carry M0–M2 to completion, each with exact code, tests and a
@@ -55,7 +56,8 @@ Action = temporal pinch event (PINCH_START / PINCH_HOLD / PINCH_RELEASE).
 1. **Privacy**: frames stay in memory; never write images to disk or logs;
    no network in first-party code except the hash-pinned model download in
    `vision/model_store.py`. `mediapipe` stays pinned at `0.10.21` (later wheels
-   embed Clearcut telemetry, see `PHASE_2_6_REPORT.md`). Re-verify before any bump.
+   embed Clearcut telemetry, see `docs/reports/PHASE_2_6_REPORT.md`).
+   Re-verify before any bump.
 2. **OS input is opt-in and minimal**: only `platform/macos_cursor.py` may
    import Quartz; it is lazily imported and used only behind `--real-cursor` /
    `--real-left-button`. Allowed calls today: cursor warp, left down/up/dragged,
@@ -80,8 +82,10 @@ Action = temporal pinch event (PINCH_START / PINCH_HOLD / PINCH_RELEASE).
   (`test_button_double_click.py`), not by phase number.
 - Commits: conventional prefixes (`feat:`, `fix:`, `docs:`, `chore:`, `test:`,
   `refactor:`). One logical change per commit.
-- Do not add new `PHASE_*.md` files. Design notes go under `docs/`; user-facing
-  changes go in `CHANGELOG.md`.
+- Do not add new phase-report files in the repo root; new design notes
+  go under `docs/`. Existing phase reports live in `docs/reports/`
+  (e.g. `docs/reports/PHASE_2_6_REPORT.md`). User-facing changes go in
+  `CHANGELOG.md`.
 - Keep `main.py` from growing; new wiring belongs in a session/pipeline
   module (see roadmap M1).
 - Debug overlay strings are the user's main diagnostic tool; when adding a

@@ -20,3 +20,11 @@ models/
 
 # OS
 .DS_Store
+
+# Session traces (numeric only, but large and user-specific)
+*.jsonl
+traces/
+!tests/traces/*.jsonl
+
+# Local settings
+.claude/settings.local.json

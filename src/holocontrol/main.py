@@ -11,7 +11,7 @@ Security posture (Phase 2/2.6):
 * Third-party dependency: mediapipe is pinned to 0.10.21 (telemetry-free,
   verified by static symbol/string analysis and runtime observation).
   0.10.35+ wheels embed Google Clearcut/playlog telemetry; see
-  PHASE_2_6_REPORT.md.
+  docs/reports/PHASE_2_6_REPORT.md.
 * No input injection: no Quartz/CGEvent/Accessibility anywhere.
 * Calibration collects only numeric landmark-derived values; camera
   images are never stored.

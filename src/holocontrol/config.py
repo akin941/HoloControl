@@ -300,7 +300,8 @@ CURSOR_FIST_CLUTCH_CONFIRM_FRAMES: int = 4
 CURSOR_FIST_RELEASE_CONFIRM_FRAMES: int = 2
 
 # Outlier protection (tuned to be consistent with the calibration data, see
-# PHASE_3_2_REPORT.md; PINCH_CALIB_MAX_JUMP uses the same 0.25 norm. jump).
+# docs/reports/PHASE_3_2_REPORT.md; PINCH_CALIB_MAX_JUMP uses the same 0.25 norm.
+# jump).
 # A single-frame raw anchor displacement above this is physically implausible
 # (>= 0.25 of the normalized frame in one 1/30 s step) -> reject the frame,
 # keep the cursor, rebaseline, resume next frame.  A filtered-hand speed above
