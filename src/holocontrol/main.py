@@ -227,6 +227,7 @@ def run_loop(
     drag_gate_engaged = False
     drag_suppressed = 0
     snap_count = 0
+    primed = False
 
     # -- Phase 4.0 real cursor output (movement only) ----------------------
     real_driver = None
@@ -362,6 +363,10 @@ def run_loop(
             duration_ms = (time.perf_counter() - start) * 1000.0
 
             gesture_start = time.perf_counter()
+            if click_seq is not None:
+                _primed = click_seq.pending_within_window(time.monotonic())
+                gesture_engine.set_primed(_primed)
+                primed = _primed
             readings = gesture_engine.update(hands)
             gesture_duration_ms = (time.perf_counter() - gesture_start) * 1000.0
 
@@ -610,6 +615,7 @@ def run_loop(
                                 "drag_gate_engaged": drag_gate_engaged,
                                 "drag_suppressed": drag_suppressed,
                                 "snap": snap_count,
+                                "primed": primed,
                                 "dbl_reason": dbl_reason,
                                 "dbl_age_ms": dbl_age_ms,
                                 "dbl_distance": dbl_distance,
@@ -649,6 +655,7 @@ def run_loop(
                 drag_gate_engaged=drag_gate_engaged,
                 drag_suppressed=drag_suppressed,
                 snap_count=snap_count,
+                primed=primed,
                 click_seq_label=click_seq_label,
                 click_state=current_click_state,
                 click_last_clean_age_ms=click_last_clean_age_ms,

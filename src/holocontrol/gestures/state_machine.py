@@ -73,8 +73,13 @@ class _PinchStateMachine:
         self._confirm_count = 0
         self._blocked = False
         self._hold_exit_count = 0
+        self._primed = False
         # Temporal trajectory: recent contact_2d values.
         self._trajectory: list[float] = []
+
+    def set_primed(self, primed: bool) -> None:
+        """Shorten the confirmation counts for an expected follow-up pinch."""
+        self._primed = bool(primed)
 
     @property
     def state(self) -> str:
@@ -147,6 +152,8 @@ class _PinchStateMachine:
             return contact_2d < effective_enter and local_gap < profile.local_gap_enter
 
         confirm = config.PINCH_ACTION_CONFIRM_FRAMES
+        if self._primed and config.PINCH_PRIMING_ENABLED:
+            confirm = min(confirm, config.PINCH_PRIMED_CONFIRM_FRAMES)
         exit_confirm = config.PINCH_HOLD_EXIT_CONFIRM_FRAMES
 
         if self._state == self.UNARMED:
@@ -241,6 +248,7 @@ class _PinchStateMachine:
         self._confirm_count = 0
         self._blocked = False
         self._hold_exit_count = 0
+        self._primed = False
         self._trajectory = []
 
 
@@ -254,6 +262,9 @@ class HandGestureTracker:
         self._frames_since_appear = 0
         self._last_pinch_action = Action.NONE
         self._hold_count = 0
+
+    def set_primed(self, primed: bool) -> None:
+        self._pinch_sm.set_primed(primed)
 
     def update(self, hand: Hand | None) -> GestureReading:
         if hand is None:
@@ -405,6 +416,13 @@ class GestureEngine:
     def __init__(self, profile: CalibrationProfile | None = None) -> None:
         self._profile = profile
         self._trackers: dict[str, HandGestureTracker] = {}
+        self._primed = False
+
+    def set_primed(self, primed: bool) -> None:
+        """Prime every tracked hand for an expected follow-up pinch."""
+        self._primed = bool(primed)
+        for tracker in self._trackers.values():
+            tracker.set_primed(self._primed)
 
     def update(self, hands: list[Hand]) -> dict[str, GestureReading]:
         readings: dict[str, GestureReading] = {}
@@ -413,6 +431,7 @@ class GestureEngine:
             tracker = self._trackers.setdefault(
                 hand.handedness, HandGestureTracker(profile=self._profile)
             )
+            tracker.set_primed(self._primed)
             readings[hand.handedness] = tracker.update(hand)
         for label, tracker in self._trackers.items():
             if label not in present:

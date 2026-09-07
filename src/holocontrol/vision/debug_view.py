@@ -105,6 +105,7 @@ class DebugView:
         drag_gate_engaged: bool = False,
         drag_suppressed: int = 0,
         click_seq_label: str = "NONE",
+        primed: bool = False,
         click_state: int = 1,
         click_last_clean_age_ms: float = 0.0,
         dbl_reason: str = "FIRST_CLICK",
@@ -128,6 +129,7 @@ class DebugView:
             drag_gate_engaged=drag_gate_engaged,
             drag_suppressed=drag_suppressed,
             snap_count=snap_count,
+            primed=primed,
             click_seq_label=click_seq_label,
             click_state=click_state,
             click_last_clean_age_ms=click_last_clean_age_ms,
@@ -344,6 +346,7 @@ class DebugView:
         drag_gate_engaged: bool = False,
         drag_suppressed: int = 0,
         click_seq_label: str = "NONE",
+        primed: bool = False,
         click_state: int = 1,
         click_last_clean_age_ms: float = 0.0,
         dbl_reason: str = "FIRST_CLICK",
@@ -458,6 +461,7 @@ class DebugView:
                 drag_gate_engaged=drag_gate_engaged,
                 drag_suppressed=drag_suppressed,
                 snap_count=snap_count,
+                primed=primed,
                 click_seq_label=click_seq_label,
                 click_state=click_state,
                 click_last_clean_age_ms=click_last_clean_age_ms,
@@ -492,6 +496,7 @@ class DebugView:
         drag_gate_engaged: bool = False,
         drag_suppressed: int = 0,
         click_seq_label: str = "NONE",
+        primed: bool = False,
         click_state: int = 1,
         click_last_clean_age_ms: float = 0.0,
         dbl_reason: str = "FIRST_CLICK",
@@ -588,6 +593,7 @@ class DebugView:
             )
             lines.append(f"EMERG UP    {button_emergency_count}")
             lines.append(f"SNAPS       {snap_count}")
+            lines.append(f"PRIMED      {'YES' if primed else 'no'}")
             lines.append(f"CLICK SEQ   {click_seq_label}")
             lines.append(f"CLICK STATE {click_state}")
             lines.append(f"CLEAN CLICK {click_last_clean_age_ms:.0f} ms ago")

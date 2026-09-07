@@ -156,6 +156,7 @@ def replay(
         dt = float(record.get("dt", 1.0 / 30.0))
 
         hands = hands_from_record(record)
+        engine.set_primed(clicks.pending_within_window(t))
         readings = engine.update(hands)
 
         if verify:

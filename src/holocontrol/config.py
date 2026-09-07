@@ -453,3 +453,20 @@ CURSOR_DRAG_SLOP_POINTS: float = 8.0
 # macOS sees two clicks at one point.  Without this the two clicks can be up
 # to the promotion radius apart, which some applications reject.
 CURSOR_DOUBLE_CLICK_SNAP_ENABLED: bool = True
+
+# ------------------------------------------------------------------ #
+# Phase 4.2.3 / T10: prime the pinch detector briefly after a clean click
+# ------------------------------------------------------------------ #
+
+# Confirmation frames used while "primed": the short period after a clean
+# click during which a second pinch is expected.  A pinch normally needs
+# PINCH_ACTION_CONFIRM_FRAMES in FAR_ARMED and again in CLOSING, which is six
+# frames (~200 ms at 30 fps) before PINCH_START; two cycles of that rarely fit
+# inside the double-click window.  Priming saves roughly 70 ms per edge.
+# It applies ONLY inside CURSOR_DOUBLE_CLICK_WINDOW_SECONDS after a clean
+# click; every other pinch keeps the conservative count.
+PINCH_PRIMED_CONFIRM_FRAMES: int = 2
+
+# Whether priming is enabled at all (a single switch to turn the behaviour
+# off if it ever produces a false click).
+PINCH_PRIMING_ENABLED: bool = True

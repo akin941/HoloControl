@@ -347,6 +347,16 @@ class ClickSequenceTracker:
             return 0.0
         return (now - self._last_time) * 1000.0
 
+    def pending_within_window(self, now: float) -> bool:
+        """True while a clean click is pending AND still inside the window.
+
+        ``has_pending`` stays true until the next DOWN consumes it, so it
+        alone would keep the pipeline primed forever after one click.
+        """
+        if not self._valid:
+            return False
+        return (now - self._last_time) <= self._window
+
 
 class DragGate:
     """Suppresses OS movement until a held button has travelled far enough.
