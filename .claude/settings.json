@@ -1,0 +1,20 @@
+{
+  "permissions": {
+    "allow": [
+      "Bash(uv run pytest*)",
+      "Bash(uv sync*)",
+      "Bash(uv run python -c*)",
+      "Bash(uv run ruff*)",
+      "Bash(uv run mypy*)",
+      "Bash(git status*)",
+      "Bash(git diff*)",
+      "Bash(git log*)",
+      "Bash(git branch*)"
+    ],
+    "deny": [
+      "Bash(uv run holocontrol --real-cursor*)",
+      "Bash(uv run holocontrol --real-left-button*)",
+      "Bash(uv run holocontrol --real-left-click*)"
+    ]
+  }
+}
