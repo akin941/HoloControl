@@ -9,7 +9,7 @@ never moved/clicked/dragged during pytest.
 
 
 
-from holocontrol.main import DryRunButtonOutput, DryRunCursorOutput
+from holocontrol.app.outputs import DryRunButtonOutput, DryRunCursorOutput
 from holocontrol.platform.macos_cursor import MacOSCursorOutput
 
 

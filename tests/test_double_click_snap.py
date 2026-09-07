@@ -4,7 +4,7 @@ import math
 
 import pytest
 
-from holocontrol.main import DryRunCursorOutput
+from holocontrol.app.outputs import DryRunCursorOutput
 from holocontrol.platform import ClickSequenceTracker
 from holocontrol.platform.base import ScreenGeometry
 from holocontrol.replay import FakeCursor

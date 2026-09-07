@@ -20,12 +20,10 @@ from typing import Any
 from holocontrol import config
 from holocontrol.cursor.controller import CursorController
 from holocontrol.gestures.state_machine import GestureEngine
-from holocontrol.gestures.types import Action, CalibrationProfile, Pose
+from holocontrol.gestures.types import Action, CalibrationProfile
 from holocontrol.platform import (
     ButtonController,
-    ButtonEvent,
     ClickSequenceTracker,
-    DoubleClickReason,
 )
 from holocontrol.vision.landmarks import Hand, mirror_x
 
