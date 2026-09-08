@@ -18,8 +18,53 @@ from holocontrol.app.calibration_cli import (
     run_pinch_calibrate,
 )
 from holocontrol.app.loop import run_loop
+from holocontrol.app.settings import (
+    Settings,
+    list_profiles,
+    load,
+    load_profile,
+    save_profile,
+    settings_path,
+    write_default,
+)
 
 logger = logging.getLogger(__name__)
+
+
+def _resolve_profile(args, settings: Settings):
+    """Resolve the calibration profile from command line, settings, or default.
+
+    Resolution order: command line > settings.toml > config.py default.
+    Returns (profile, source_string) or (None, "none") if no profile.
+    """
+    if args.pinch_profile:
+        try:
+            from holocontrol.gestures.calibration import profile_from_json
+
+            with open(args.pinch_profile) as fh:
+                profile = profile_from_json(fh.read())
+            return profile, "command line (--pinch-profile)"
+        except (OSError, ValueError, KeyError) as exc:
+            print(f"error: could not load profile {args.pinch_profile}: {exc}", file=sys.stderr)
+            sys.exit(1)
+
+    if args.profile:
+        try:
+            profile = load_profile(args.profile)
+            return profile, f"command line (--profile {args.profile})"
+        except (OSError, ValueError, FileNotFoundError) as exc:
+            print(f"error: could not load profile {args.profile}: {exc}", file=sys.stderr)
+            sys.exit(1)
+
+    if settings.active_profile:
+        try:
+            profile = load_profile(settings.active_profile)
+            return profile, f"settings.toml (active_profile={settings.active_profile})"
+        except (OSError, ValueError, FileNotFoundError) as exc:
+            print(f"error: could not load active_profile {settings.active_profile}: {exc}", file=sys.stderr)
+            sys.exit(1)
+
+    return None, "none"
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -87,8 +132,10 @@ def main(argv: list[str] | None = None) -> int:
         "--save-profile",
         type=str,
         default=None,
-        metavar="PROFILE.json",
-        help="with --pinch-calibrate, save the calibrated profile to PROFILE.json",
+        metavar="PROFILE.json|NAME",
+        help="with --pinch-calibrate, save the calibrated profile. If the value "
+        "contains a separator or ends in .json, it is treated as a path; "
+        "otherwise as a bare name saved into the profiles directory.",
     )
     parser.add_argument(
         "--pinch-profile",
@@ -97,6 +144,35 @@ def main(argv: list[str] | None = None) -> int:
         metavar="PROFILE.json",
         help="load calibrated pinch thresholds (ENTER/EXIT/local gap) from PROFILE.json",
     )
+    parser.add_argument(
+        "--profile",
+        type=str,
+        default=None,
+        metavar="NAME",
+        help="use a named profile from the profiles directory",
+    )
+    parser.add_argument(
+        "--list-profiles",
+        action="store_true",
+        help="print the available profiles and exit",
+    )
+    parser.add_argument(
+        "--init-config",
+        action="store_true",
+        help="write a default settings.toml and exit",
+    )
+    parser.add_argument(
+        "--show-config",
+        action="store_true",
+        help="print the effective settings and where each came from, then exit",
+    )
+    parser.add_argument(
+        "--import-profile",
+        nargs=2,
+        metavar=("PATH", "NAME"),
+        help="import an existing JSON profile into the profiles directory under NAME",
+    )
+
     args = parser.parse_args(argv)
 
     logging.basicConfig(
@@ -104,30 +180,106 @@ def main(argv: list[str] | None = None) -> int:
         format="%(asctime)s %(levelname)s %(name)s: %(message)s",
     )
 
+    # Load settings early so all sub-commands can use them
+    settings, warnings = load()
+    for w in warnings:
+        print(f"warning: {w}", file=sys.stderr)
+
+    if args.init_config:
+        write_default(settings_path())
+        print(f"Created default settings at {settings_path()}")
+        return 0
+
+    if args.show_config:
+        # Show effective settings with sources
+        print(f"Settings file: {settings_path()}")
+        for w in warnings:
+            print(f"  warning: {w}")
+        print()
+        defaults = {
+            "camera_device": config.CAMERA_DEVICE,
+            "mirror_preview": True,
+            "preferred_hand": config.CURSOR_PREFERRED_HAND,
+            "anchor_mode": config.CURSOR_ANCHOR_MODE,
+            "base_gain": config.CURSOR_BASE_GAIN,
+            "points_per_unit": config.CURSOR_REAL_POINTS_PER_UNIT,
+            "double_click_window_seconds": config.CURSOR_DOUBLE_CLICK_WINDOW_SECONDS,
+            "pinch_lock_ms": config.CURSOR_PINCH_LOCK_MS,
+            "drag_slop_points": config.CURSOR_DRAG_SLOP_POINTS,
+            "active_profile": None,
+        }
+        # Find which values came from settings.toml
+        path = settings_path()
+        file_values = {}
+        if path.exists():
+            try:
+                import tomllib
+                with path.open("rb") as f:
+                    file_values = tomllib.load(f)
+            except Exception:
+                pass
+        for key, default_val in defaults.items():
+            val = getattr(settings, key)
+            if key in file_values:
+                source = "settings.toml"
+            elif val != default_val:
+                source = "command line (not yet implemented for all)"
+            else:
+                source = "config.py default"
+            print(f"  {key} = {val}  [{source}]")
+        return 0
+
+    if args.list_profiles:
+        profiles = list_profiles()
+        if profiles:
+            for p in profiles:
+                print(p)
+        else:
+            print("(no profiles)")
+        return 0
+
+    if args.import_profile:
+        path_str, name = args.import_profile
+        try:
+            from holocontrol.gestures.calibration import profile_from_json
+            with open(path_str) as fh:
+                profile = profile_from_json(fh.read())
+            save_profile(name, profile)
+            print(f"Imported {path_str} as profile {name!r}")
+        except (OSError, ValueError, FileNotFoundError) as exc:
+            print(f"error: could not import profile: {exc}", file=sys.stderr)
+            sys.exit(1)
+        return 0
+
     if args.pinch_calibrate:
-        sys.exit(run_pinch_calibrate(args.device, save_profile=args.save_profile))
+        # Handle --save-profile with path or bare name
+        if args.save_profile:
+            save_to = args.save_profile
+            if "/" in save_to or "\\" in save_to or save_to.endswith(".json"):
+                # It's a path
+                pass  # calibration_cli will handle it
+            else:
+                # It's a bare name, save to profiles dir
+                from holocontrol.app.paths import profiles_dir
+                save_to = str(profiles_dir() / f"{save_to}.json")
+            sys.exit(run_pinch_calibrate(args.device, save_profile=save_to))
+        sys.exit(run_pinch_calibrate(args.device))
 
     if args.cursor_calibrate:
         sys.exit(run_cursor_calibrate(args.device))
 
-    profile = None
-    if args.pinch_profile:
-        try:
-            from holocontrol.gestures.calibration import profile_from_json
+    # Resolve calibration profile
+    profile, profile_source = _resolve_profile(args, settings)
+    if profile:
+        logger.info(
+            "Using calibrated profile from %s: enter=%s exit=%s local=%s",
+            profile_source,
+            profile.contact_enter_2d,
+            profile.contact_exit_2d,
+            profile.local_gap_enter,
+        )
 
-            with open(args.pinch_profile) as fh:
-                profile = profile_from_json(fh.read())
-            logger.info(
-                "Using calibrated profile: enter=%s exit=%s local=%s",
-                profile.contact_enter_2d,
-                profile.contact_exit_2d,
-                profile.local_gap_enter,
-            )
-        except (OSError, ValueError, KeyError) as exc:
-            print(f"error: could not load profile {args.pinch_profile}: {exc}", file=sys.stderr)
-            sys.exit(1)
-
-    if args.real_left_button and not (args.real_cursor or args.real_cursor_dry_run):
+    if args.real_left_click and not (args.real_cursor or args.real_cursor_dry_run):
         print(
             "error: --real-left-button requires --real-cursor (or "
             "--real-cursor-dry-run).",

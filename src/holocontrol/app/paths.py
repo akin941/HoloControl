@@ -1,0 +1,34 @@
+"""Where HoloControl keeps its files on this machine.
+
+Everything user-specific lives under Application Support; nothing is written
+into the repository.  The model cache stays where it is (~/.cache/holocontrol)
+because it is a downloaded artifact rather than user data.
+"""
+
+from __future__ import annotations
+
+import os
+from pathlib import Path
+
+APP_NAME = "HoloControl"
+
+
+def support_dir() -> Path:
+    """~/Library/Application Support/HoloControl, honouring an override."""
+    override = os.environ.get("HOLOCONTROL_HOME")
+    if override:
+        return Path(override).expanduser()
+    return Path.home() / "Library" / "Application Support" / APP_NAME
+
+
+def settings_path() -> Path:
+    return support_dir() / "settings.toml"
+
+
+def profiles_dir() -> Path:
+    return support_dir() / "profiles"
+
+
+def ensure_dirs() -> None:
+    """Create the directories if they do not exist.  Safe to call repeatedly."""
+    profiles_dir().mkdir(parents=True, exist_ok=True)
