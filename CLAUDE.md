@@ -9,10 +9,10 @@ Read `docs/ROADMAP.md` for the product plan and `docs/ARCHITECTURE.md` for the
 pipeline. Phase reports (`docs/reports/PHASE_*.md`) are historical engineering
 logs.
 
-`docs/prompts/` holds the implementation pack: fourteen ordered task prompts
-(T01–T14) that carry M0–M2 to completion, each with exact code, tests and a
-camera retest checklist. They are written to be executed by a smaller model in
-a separate tool, so they are deliberately explicit. If you are asked to do one
+`docs/prompts/` holds the implementation pack: twenty-two ordered task prompts
+(T01–T14, T15–T22) that carry M0–M3 to completion, each with exact code, tests
+and a camera retest checklist. They are written to be executed by a smaller model
+in a separate tool, so they are deliberately explicit. If you are asked to do one
 of those tasks, follow its file rather than improvising.
 
 ## Commands
@@ -26,6 +26,9 @@ uv run holocontrol --cursor-debug --real-cursor --real-left-button --pinch-profi
 uv run holocontrol --real-cursor-dry-run --real-left-button ...   # full pipeline, no CGEvent
 uv run holocontrol --pinch-calibrate --save-profile pinch_profile.json
 uv run holocontrol --cursor-calibrate
+uv run holocontrol --trace ~/session.jsonl ...    # record a numeric trace
+uv run holocontrol-replay ~/session.jsonl --verify
+uv run holocontrol-replay ~/session.jsonl --double-click-report
 uv run ruff check src tests     # lint
 uv run mypy                     # type check
 ```
@@ -38,8 +41,17 @@ and unit tests.
 
 ```
 src/holocontrol/
-  main.py            CLI + run_loop (frame loop, wiring, real-output glue) — too big, being split
+  main.py            thin CLI shim (imports app.cli.main)
   config.py          all tunables as constants; every threshold has a comment with its rationale
+  trace.py           numeric session trace recorder (JSONL, numbers only)
+  replay.py          offline trace replay driving the same Session as the live loop
+  app/               the per-frame pipeline and OS wiring
+    __init__.py
+    cli.py           argparse + three mode branches (virtual / real-cursor / real-left-button)
+    session.py       Session: holds engine, cursor, button, clicks; step(hands, t, dt, seq)
+    loop.py          live loop: camera -> hand tracker -> Session.step -> RealOutput.apply
+    outputs.py       RealOutput: dry-run / real cursor / real left button; emergency-up guards
+    calibration_cli.py  pinch & cursor calibration CLIs (Phase 2/3 flows)
   vision/            camera (latest-frame thread), MediaPipe wrapper, landmarks, model_store, debug_view (OpenCV overlay)
   gestures/          geometry (features), detector (pose scores), state_machine (pinch FSM + per-hand tracker), calibration
   cursor/            anchor -> One Euro filter -> relative delta -> gain -> virtual cursor; robustness guards; motion calibration
@@ -48,10 +60,15 @@ tests/               synthetic-hand unit tests (tests/hand_factory.py builds lan
 pinch_profile*.json  calibrated pinch thresholds (ENTER/EXIT/LOCAL gap) for this user's camera
 ```
 
-Pipeline per frame: `Camera -> HandTracker -> GestureEngine (Pose + Action)
--> CursorController (CursorSnapshot) -> RealCursorDriver / ButtonController
--> macOS backend`. Pose = static shape (OPEN_PALM / FIST / POINT / TWO_FINGER).
+Pipeline per frame: `Camera -> HandTracker -> Session.step (Pose + Action)
+-> CursorController -> ButtonController -> ClickSequenceTracker
+-> RealOutput.apply -> macOS backend`. Pose = static shape (OPEN_PALM / FIST / POINT / TWO_FINGER).
 Action = temporal pinch event (PINCH_START / PINCH_HOLD / PINCH_RELEASE).
+
+**Diagnosing a gesture problem:** record a trace with `--trace ~/session.jsonl`,
+replay it with `holocontrol-replay ~/session.jsonl --double-click-report`,
+and only then change a threshold. That workflow — built by T05–T07 — is the
+first thing to learn when something feels wrong.
 
 ## Invariants (do not break)
 
@@ -88,8 +105,8 @@ Action = temporal pinch event (PINCH_START / PINCH_HOLD / PINCH_RELEASE).
   go under `docs/`. Existing phase reports live in `docs/reports/`
   (e.g. `docs/reports/PHASE_2_6_REPORT.md`). User-facing changes go in
   `CHANGELOG.md`.
-- Keep `main.py` from growing; new wiring belongs in a session/pipeline
-  module (see roadmap M1).
+- New per-frame logic goes in `app/session.py`, new OS wiring in
+  `app/outputs.py`, and `app/loop.py` stays I/O only.
 - Debug overlay strings are the user's main diagnostic tool; when adding a
   state machine, expose its state and last transition reason in the panel.
 
@@ -105,8 +122,9 @@ Action = temporal pinch event (PINCH_START / PINCH_HOLD / PINCH_RELEASE).
 
 ## Known state (September 2026)
 
-- Phases 4.1–4.2.3 (left button, drag, double-click compensation, ~48 tests)
-  exist as **uncommitted changes in the main checkout**; commit them before
-  new feature work (roadmap M0).
-- Open problem: double-click via two pinches is unreliable. Analysis and
-  fix plan: `docs/analysis/DOUBLE_CLICK.md`.
+- T01–T12 are committed (604 tests pass, ruff and mypy clean).
+- T13 and T14 are written but not implemented.
+- The double-click fixes from T07–T11 are in the code but **have never been
+  validated against a real camera**, so the thresholds are reasoned defaults
+  rather than measured values. That last point matters more than anything else
+  in this file — say it plainly.

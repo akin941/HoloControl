@@ -45,7 +45,7 @@ ikisini de yarım bırakır.
 | T09 | `T09_second_click_snap.md` | İkinci tıkı ilk tık noktasına çeker | bitti | **evet** |
 | T10 | `T10_primed_confirm.md` | Tık sonrası hızlandırılmış onay kareleri | bitti | **evet** |
 | T11 | `T11_calibration_noise_guard.md` | Kalibrasyona gürültü payı koyar | bitti | **evet** |
-| T12 | `T12_session_extraction.md` | `main.py`'yi `Session` sınıfına böler | bitti (yarım) | hayır |
+| T12 | `T12_session_extraction.md` | `main.py`'yi `Session` sınıfına böler | bitti | hayır |
 | **T15** | `T15_documentation_sync.md` | Belgeleri kodla eşitler | **sıradaki** | hayır |
 | **T16** | `T16_finish_session_extraction.md` | Buton mantığını `Session`'a taşır, tekrarı siler | bekliyor | **evet** |
 | T13 | `T13_session_metrics.md` | Oturum sonu ölçüm özeti | bekliyor | hayır |
