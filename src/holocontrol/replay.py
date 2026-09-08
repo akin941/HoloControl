@@ -21,10 +21,8 @@ from pathlib import Path
 from typing import Any
 
 from holocontrol import config
-from holocontrol.cursor.controller import CursorController
-from holocontrol.gestures.state_machine import GestureEngine
 from holocontrol.gestures.types import Action, CalibrationProfile
-from holocontrol.platform.button import ButtonController, ButtonEvent, ClickSequenceTracker
+from holocontrol.platform.button import ButtonEvent
 from holocontrol.vision.landmarks import Hand, Point3D, mirror_x
 
 
@@ -132,13 +130,12 @@ def replay(
     )
     mirror = bool(header.get("mirror", True))
 
-    engine = GestureEngine(profile=profile)
-    controller = CursorController()
-    button = ButtonController()
-    clicks = ClickSequenceTracker(
-        window_seconds=config.CURSOR_DOUBLE_CLICK_WINDOW_SECONDS,
-        max_distance_points=config.CURSOR_DOUBLE_CLICK_MAX_DISTANCE_POINTS,
-    )
+    from holocontrol.app.session import Session
+    session = Session(profile=profile, mirror=mirror, button_enabled=True)
+    controller = session.controller
+    button = session.button
+    clicks = session.clicks
+    assert button is not None and clicks is not None  # button_enabled=True
     cursor = FakeCursor()
     points_per_unit = float(
         header.get("config", {}).get(
@@ -156,8 +153,8 @@ def replay(
         dt = float(record.get("dt", 1.0 / 30.0))
 
         hands = hands_from_record(record)
-        engine.set_primed(clicks.pending_within_window(t))
-        readings = engine.update(hands)
+        frame = session.step(hands, t, dt, seq)
+        readings = frame.readings
 
         if verify:
             for label, recorded in record.get("gestures", {}).items():
