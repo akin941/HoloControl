@@ -79,9 +79,15 @@ The roadmap already suspects Option C might be best. Do not just agree with
 it. Find out:
 
 - Does `VNDetectHumanHandPoseRequest` provide 3D world landmarks, or only 2D
-  image points with confidences? The gesture engine's rotation-invariant
-  features depend on world landmarks; if Vision does not provide them, that
-  is a serious cost and possibly a blocker. Answer this specifically.
+  image points with confidences? **This has already been researched and the
+  answer is: 21 landmarks, 2D normalized points with per-point confidence,
+  no 3D world coordinates.** Apple's 3D pose request covers body joints, not
+  hands. See `docs/analysis/DIGITAL_TESTING.md`. Verify it independently,
+  then work out the consequence: the fist veto, the 3D pinch support signal
+  and the pose evidence all consume MediaPipe's world landmarks, so Option C
+  means rebuilding those from 2D alone or adding a 3D lifting step. Cost that
+  honestly; it moves Option C from "probably best" to "expensive, with a real
+  capability loss".
 - What is Vision's hand-pose latency and maximum frame rate on Apple Silicon
   compared with the measured MediaPipe numbers from step 1?
 - Does Vision require any permission MediaPipe does not?
