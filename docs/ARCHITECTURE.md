@@ -34,7 +34,7 @@ RealOutput.apply(session_frame, real_cursor, real_button)
 macOS backend (platform/macos_cursor.py only Quartz importer)
 ```
 
-`app/loop.py` (544 lines) runs the I/O loop: camera -> hand tracker ->
+`app/loop.py` runs the I/O loop: camera -> hand tracker ->
 `Session.step` -> `RealOutput.apply` -> overlay. `DebugView` renders landmarks,
 skeleton, virtual cursor, target panel, drag demo and the metrics panel with
 OpenCV.
@@ -73,22 +73,25 @@ non-zero delta; the real cursor's current position is the baseline.
 **Button**: UP / DOWN / DISABLED; every failure path ends in a single
 emergency UP.
 
-**Pinch lock** (`MovementState.PINCH_LOCK`): while `CLOSING` and for
-`PINCH_LOCK_FRAMES` (4) after `PINCH_START`, cursor delta is forced to zero
-and the drag gate blocks movement until the finger travels more than
-`DRAG_SLOP_POINTS` (4 pt).
+**Pinch lock** (`MovementState.PINCH_LOCK`): while the pinch state machine is
+`CLOSING` or `RELEASING`, and for `CURSOR_PINCH_LOCK_MS` (150 ms) after
+`PINCH_START`, the cursor delta is forced to zero.  The hand filters keep
+running during the lock, so nothing jumps when it lifts.
 
-**Drag gate**: `DragGate` in `platform/button.py` tracks whether the drag
-slop has been cleared; only then are cursor deltas passed to the real
-cursor while the button is down.
+**Drag gate**: `DragGate` in `platform/button.py` withholds movement from the
+OS while the button is held until the accumulated travel passes
+`CURSOR_DRAG_SLOP_POINTS` (8 logical points); after that every frame passes
+until the button is released.
 
-**Double-click snap**: within the double-click window and
-`CURSOR_DOUBLE_CLICK_MAX_DISTANCE_POINTS` (16 pt) of the first click,
+**Double-click snap**: within `CURSOR_DOUBLE_CLICK_WINDOW_SECONDS` (0.8 s)
+and `CURSOR_DOUBLE_CLICK_MAX_DISTANCE_POINTS` (60 pt) of a clean first click
+(clean meaning the cursor travelled at most
+`CURSOR_CLICK_CLEAN_MAX_DISTANCE_POINTS`, 25 pt, while the button was down),
 the cursor is warped to the first click position before posting DOWN(2).
 
-**Priming**: after a clean click, `PINCH_ACTION_CONFIRM_FRAMES` drops to
-`PINCH_PRIMED_CONFIRM_FRAMES` (1) while a second click is pending inside
-the double-click window. The release edge is unchanged.
+**Priming**: after a clean click, `PINCH_ACTION_CONFIRM_FRAMES` (3) drops to
+`PINCH_PRIMED_CONFIRM_FRAMES` (2) while a second click is pending inside the
+double-click window. The release edge is unchanged.
 
 ## 4. Latency budget (30 fps camera, ~33 ms/frame)
 
@@ -119,11 +122,15 @@ Both the live loop (`app/loop.py`) and `holocontrol-replay` drive the same
 
 ## 6. Known structural debt
 
-`app/loop.py` is still a single 544-line function. The button decision,
-click tracking, emergency-up logic, and double-click snap are duplicated
-between `app/loop.py` and `replay.py` rather than living entirely in
-`Session.step`. T16 (`T16_finish_session_extraction.md`) will move that
-logic into `Session` so the two pipelines can no longer drift apart.
+T16 moved the button, click, emergency and snap decisions into `Session.step`,
+so the live loop and replay no longer duplicate them.  What remains:
+
+- `app/loop.py` is still one long function (~480 lines), mostly overlay
+  argument plumbing and trace assembly.
+- No capability can be turned on or off at runtime; everything is a startup
+  flag.  The control plane (T26-T28) changes that.
+- Perception is hard-wired to hands.  A second modality (face) needs the
+  plugin seam described in T29.
 
 ## 7. Target architecture (after M1/M4/M6)
 
