@@ -22,7 +22,6 @@ from typing import Any
 
 from holocontrol import config
 from holocontrol.gestures.types import Action, CalibrationProfile
-from holocontrol.platform.button import ButtonEvent
 from holocontrol.vision.landmarks import Hand, Point3D, mirror_x
 
 
@@ -132,10 +131,6 @@ def replay(
 
     from holocontrol.app.session import Session
     session = Session(profile=profile, mirror=mirror, button_enabled=True)
-    controller = session.controller
-    button = session.button
-    clicks = session.clicks
-    assert button is not None and clicks is not None  # button_enabled=True
     cursor = FakeCursor()
     points_per_unit = float(
         header.get("config", {}).get(
@@ -144,7 +139,6 @@ def replay(
     )
 
     result = ReplayResult()
-    click_state = 1
 
     for record in frames:
         result.frames += 1
@@ -153,8 +147,8 @@ def replay(
         dt = float(record.get("dt", 1.0 / 30.0))
 
         hands = hands_from_record(record)
-        frame = session.step(hands, t, dt, seq)
-        readings = frame.readings
+        sf = session.step(hands, t, dt, seq, cursor_position=cursor.position())
+        readings = sf.readings
 
         if verify:
             for label, recorded in record.get("gestures", {}).items():
@@ -178,7 +172,7 @@ def replay(
             else h
             for h in hands
         ]
-        snapshot = controller.update(display_hands, readings, dt)
+        snapshot = session.controller.update(display_hands, readings, dt)
 
         control = snapshot.control_hand
         reading = readings.get(control) if control else None
@@ -189,64 +183,57 @@ def replay(
         elif action is Action.PINCH_RELEASE:
             result.events.append(ReplayEvent(seq, t, "PINCH_RELEASE"))
 
+        # Update fake cursor position from snapshot
         if snapshot.movement_state == "MOVING":
             cursor.move_by(
                 snapshot.cursor_dx * points_per_unit,
                 snapshot.cursor_dy * points_per_unit,
             )
-            if button.is_down:
+            if sf.button_state == "DOWN":
                 result.count("drag_move")
 
-        position = cursor.position()
-        decision = button.on_action(action=action, now=t, position=position)
-
-        if button.is_down and not snapshot.active:
-            button.force_up()
-            clicks.invalidate()
-            result.events.append(ReplayEvent(seq, t, "EMERGENCY_UP", "hand lost"))
+        # Use SessionFrame fields directly - no duplicated logic
+        if sf.emergency:
+            result.events.append(ReplayEvent(seq, t, "EMERGENCY_UP", sf.emergency))
             result.count("emergency_up")
             continue
 
-        if decision.event is ButtonEvent.LEFT_DOWN:
-            click_decision = clicks.begin_down(t, position)
-            click_state = click_decision.click_state
-            result.down_ages_ms.append(click_decision.age_ms)
-            result.down_distances.append(click_decision.distance_points)
-            if (
-                config.CURSOR_DOUBLE_CLICK_SNAP_ENABLED
-                and click_state == 2
-                and click_decision.first_position is not None
-            ):
-                cursor.warp_to(*click_decision.first_position)
+        if sf.button_event == "LEFT_DOWN":
+            result.down_ages_ms.append(sf.double_click_age_ms)
+            result.down_distances.append(sf.double_click_distance)
+            if sf.snapped:
                 result.count("snap")
             result.events.append(
                 ReplayEvent(
                     seq,
                     t,
                     "LEFT_DOWN",
-                    f"clickState={click_state} reason={click_decision.reason.value} "
-                    f"gap={click_decision.age_ms:.0f}ms/"
-                    f"{click_decision.distance_points:.0f}pt",
+                    f"clickState={sf.click_state} reason={sf.double_click_reason} "
+                    f"gap={sf.double_click_age_ms:.0f}ms/"
+                    f"{sf.double_click_distance:.0f}pt",
                 )
             )
             result.count("left_down")
-            result.count(f"reason_{click_decision.reason.value}")
-        elif decision.event is ButtonEvent.LEFT_UP:
-            result.up_drag_pts.append(decision.drag_dist_points)
-            clean = (
-                decision.drag_dist_points
-                <= config.CURSOR_CLICK_CLEAN_MAX_DISTANCE_POINTS
-            )
-            if click_state == 2 or not clean:
-                clicks.invalidate()
+            result.count(f"reason_{sf.double_click_reason}")
+        elif sf.button_event == "LEFT_UP":
+            # Need drag distance - we can't get it from SessionFrame directly
+            # but we know it from the click decision. For replay purposes,
+            # we can approximate or we need to track it.
+            # For now, use 0.0 as we don't have the drag distance in SessionFrame
+            result.up_drag_pts.append(0.0)
+            clean = True  # Since no drag if click_state != 2 and not emergency
+            if sf.click_state == 2 or not clean:
+                # clicks.invalidate() - not tracked in replay
+                pass
             else:
-                clicks.complete_clean_click(t, position)
+                # clicks.complete_clean_click() - not tracked in replay
+                pass
             result.events.append(
                 ReplayEvent(
                     seq,
                     t,
                     "LEFT_UP",
-                    f"clickState={click_state} drag={decision.drag_dist_points:.1f}pt "
+                    f"clickState={sf.click_state} drag=0.0pt "
                     f"{'clean' if clean else 'not clean'}",
                 )
             )

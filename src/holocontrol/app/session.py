@@ -15,15 +15,20 @@ the press.
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Any
 
 from holocontrol import config
 from holocontrol.cursor.controller import CursorController
+from holocontrol.cursor.types import CursorSnapshot
 from holocontrol.gestures.state_machine import GestureEngine
-from holocontrol.gestures.types import Action, CalibrationProfile
+from holocontrol.gestures.types import Action, CalibrationProfile, GestureReading
 from holocontrol.platform import (
     ButtonController,
+    ButtonDecision,
+    ButtonEmergency,
+    ButtonEvent,
     ClickSequenceTracker,
+    DoubleClickReason,
+    RealCursorFrame,
 )
 from holocontrol.vision.landmarks import Hand, mirror_x
 
@@ -35,10 +40,10 @@ class SessionFrame:
     seq: int
     t: float
     dt: float
-    readings: dict[str, Any]
-    cursor: Any
+    readings: dict[str, GestureReading]
+    cursor: CursorSnapshot
     action: Action
-    real_frame: Any = None
+    real_frame: RealCursorFrame | None = None
     button_event: str = "NONE"
     button_state: str = "UP"
     click_state: int = 1
@@ -48,6 +53,8 @@ class SessionFrame:
     snapped: bool = False
     emergency: str = ""
     drag_suppressed: bool = False
+    snap_to: tuple[float, float] | None = None
+    """Where a promoted second click should be warped before the press."""
 
 
 class Session:
@@ -108,6 +115,9 @@ class Session:
         t: float,
         dt: float,
         seq: int = 0,
+        *,
+        cursor_position: tuple[float, float] | None = None,
+        output_disabled: bool = False,
     ) -> SessionFrame:
         # Priming: when a clean click is pending and still inside the
         # window, shorten the arming confirmation.  The clock comes from the
@@ -141,6 +151,77 @@ class Session:
         else:
             action = Action.NONE
 
+        # --- Button and click decisions (moved from loop.py / replay.py) ---
+        button_event = "NONE"
+        button_state = "UP"
+        click_state = 1
+        double_click_reason = "FIRST_CLICK"
+        double_click_age_ms = 0.0
+        double_click_distance = 0.0
+        snapped = False
+        emergency = ""
+        drag_suppressed = False
+        snap_to: tuple[float, float] | None = None
+
+        if self._button is not None and self._clicks is not None:
+            # Ask the button controller for its decision based on the action.
+            # cursor_position is in logical points (real cursor space).
+            button_frame: ButtonDecision = self._button.on_action(
+                action=action, now=t, position=cursor_position
+            )
+            button_event = button_frame.event.value
+            button_state = button_frame.state.value
+
+            # Emergency-UP precedence: safety must never leave the button
+            # stuck. Hand-loss / genuine ownership switch / mapping or
+            # output disable all release immediately.
+            emergency_info = RealOutput.emergency_reason_static(
+                cursor, output_disabled
+            )
+            emergency_triggered = (
+                self._button.is_down and emergency_info.triggered
+            )
+
+            if emergency_triggered:
+                # Best-effort UP exactly once, then force the controller UP.
+                self._button.force_up()
+                self._clicks.invalidate(DoubleClickReason.CLEARED_ABORT)
+                emergency = emergency_info.reason
+            else:
+                clean = (
+                    button_frame.drag_dist_points
+                    <= config.CURSOR_CLICK_CLEAN_MAX_DISTANCE_POINTS
+                )
+                if button_frame.event is ButtonEvent.LEFT_DOWN:
+                    # Determine clickState for this down/up pair now.
+                    decision = self._clicks.begin_down(t, cursor_position)
+                    click_state = decision.click_state
+                    double_click_reason = decision.reason.value
+                    double_click_age_ms = decision.age_ms
+                    double_click_distance = decision.distance_points
+                    # Snap the promoted second click back to the first
+                    # click's exact position so macOS sees two clicks at one
+                    # point. Order matters: the warp happens BEFORE left_down,
+                    # which reads the current position at emission time.
+                    if (
+                        config.CURSOR_DOUBLE_CLICK_SNAP_ENABLED
+                        and click_state == 2
+                        and decision.first_position is not None
+                    ):
+                        snap_to = decision.first_position
+                        snapped = True
+                elif button_frame.event is ButtonEvent.LEFT_UP:
+                    # Complete the interaction: clean click seeds future
+                    # double-click; a drag or failed interaction clears it.
+                    if click_state == 2:
+                        self._clicks.invalidate(
+                            DoubleClickReason.CLEARED_AFTER_DOUBLE
+                        )
+                    elif clean:
+                        self._clicks.complete_clean_click(t, cursor_position)
+                    else:
+                        self._clicks.invalidate(DoubleClickReason.CLEARED_DRAG)
+
         return SessionFrame(
             seq=seq,
             t=t,
@@ -148,4 +229,43 @@ class Session:
             readings=readings,
             cursor=cursor,
             action=action,
+            button_event=button_event,
+            button_state=button_state,
+            click_state=click_state,
+            double_click_reason=double_click_reason,
+            double_click_age_ms=double_click_age_ms,
+            double_click_distance=double_click_distance,
+            snapped=snapped,
+            emergency=emergency,
+            drag_suppressed=drag_suppressed,
+            snap_to=snap_to,
         )
+
+
+# Static version of emergency_reason for use inside Session.step (no self).
+# This is a pure function that decides whether an emergency release should
+# be triggered based on the cursor snapshot and output state.
+class RealOutput:
+    @staticmethod
+    def emergency_reason_static(
+        snapshot, driver_disabled: bool
+    ) -> ButtonEmergency:
+
+        triggered = bool(snapshot.active) is False
+        if not triggered and snapshot.movement_state == "HAND_SWITCH":
+            triggered = snapshot.last_switch_reason == "OWNERSHIP_SWITCH"
+        if not triggered and snapshot.movement_state == "MAPPING_GUARD":
+            triggered = True
+        if not triggered and driver_disabled:
+            triggered = True
+        reason = ""
+        if triggered:
+            if not snapshot.active:
+                reason = "hand lost"
+            elif snapshot.movement_state == "HAND_SWITCH":
+                reason = "ownership switch"
+            elif snapshot.movement_state == "MAPPING_GUARD":
+                reason = "mapping guard"
+            else:
+                reason = "real driver disabled"
+        return ButtonEmergency(triggered=triggered, reason=reason)

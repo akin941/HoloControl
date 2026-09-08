@@ -11,9 +11,13 @@ from __future__ import annotations
 
 import contextlib
 import math
-from dataclasses import dataclass
+from typing import TYPE_CHECKING
 
 from holocontrol.platform.base import ScreenGeometry
+from holocontrol.platform.button import ButtonEmergency
+
+if TYPE_CHECKING:
+    from holocontrol.app.session import SessionFrame
 
 # ------------------------------------------------------------------ #
 # Dry-run fakes (unchanged from the previous main.py implementation)
@@ -103,14 +107,6 @@ class DryRunButtonOutput:
 # ------------------------------------------------------------------ #
 # Emergency policy (pure)
 # ------------------------------------------------------------------ #
-
-
-@dataclass
-class ButtonEmergency:
-    """Why the button had to be released outside a normal PINCH_RELEASE."""
-
-    triggered: bool = False
-    reason: str = ""
 
 
 # ------------------------------------------------------------------ #
@@ -266,6 +262,35 @@ class RealOutput:
             # is best-effort here.
             self._real_button.left_up(click_state=click_state)
         self._real_button.disable()
+
+    def apply(self, frame: SessionFrame, real_frame) -> None:
+        """Perform the decisions in ``frame`` in the required order.
+
+        Movement first (through the drag gate when the button is held), then
+        an emergency release if one was decided, then the snap, then the
+        button edge.  The order is load-bearing: the button backend reads the
+        cursor position at emission time, so the snap must happen before the
+        press.
+        """
+        # 1. Movement (through drag gate when button is down)
+        if frame.cursor.movement_state == "MOVING":
+            dragged = frame.button_state == "DOWN"
+            if real_frame is not None and real_frame.emit:
+                self.move(real_frame.delta_points, dragged=dragged)
+
+        # 2. Emergency release
+        if frame.emergency:
+            self.force_release(frame.click_state)
+
+        # 3. Snap (for promoted double-click) - must happen before press
+        if frame.snapped and frame.snap_to is not None:
+            self.snap(frame.snap_to)
+
+        # 4. Button edge events
+        if frame.button_event == "LEFT_DOWN":
+            self.press(frame.click_state)
+        elif frame.button_event == "LEFT_UP":
+            self.release(frame.click_state)
 
     def close(self) -> None:
         """Release a held button, then close both backends.  Never raises."""

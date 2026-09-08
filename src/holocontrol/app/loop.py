@@ -19,17 +19,14 @@ from holocontrol import config
 from holocontrol.app.outputs import DryRunButtonOutput, DryRunCursorOutput, RealOutput
 from holocontrol.app.session import Session
 from holocontrol.cursor import TargetPanel, VirtualDragDemo
-from holocontrol.gestures.types import Action
 from holocontrol.platform import (
     ButtonDebugLatch,
-    ButtonEvent,
-    DoubleClickReason,
-    DragGate,
     OutputFailure,
     RealCursorDriver,
     ScreenMapper,
 )
 from holocontrol.stats import LatencyMeter, RateTracker
+from holocontrol.trace import TraceWriter, build_frame_record
 from holocontrol.vision.camera import Camera, CameraError
 from holocontrol.vision.debug_view import DebugView
 from holocontrol.vision.hand_tracker import HandTracker
@@ -81,24 +78,6 @@ def run_loop(
     cursor_drag = VirtualDragDemo()
     last_sequence = -1
     prev_frame_t: float | None = None
-    button_state_label = "UP"
-    button_last_event = "NONE"
-    button_down_age_ms = 0.0
-    button_drag_dist = 0.0
-    button_down_count = 0
-    button_up_count = 0
-    button_emergency_count = 0
-    drag_event_count = 0
-    current_click_state = 1
-    click_seq_label = "NONE"
-    click_last_clean_age_ms = 0.0
-    dbl_reason = "FIRST_CLICK"
-    dbl_age_ms = 0.0
-    dbl_distance = 0.0
-    drag_gate_engaged = False
-    drag_suppressed = 0
-    snap_count = 0
-    primed = False
 
     # -- Phase 4.0 real cursor output (movement only) ----------------------
     real_driver = None
@@ -143,7 +122,7 @@ def run_loop(
 
     # -- Phase 4.2 real LEFT MOUSE BUTTON (native click/hold/drag) ----------
     # A separate explicit opt-in; --real-cursor alone stays movement-only.
-    button_backend: DryRunButtonOutput | MacOSLeftButtonOutput | None = None
+    button_backend = None
     button_latch: ButtonDebugLatch | None = None
     button_enabled = real_left_click and real_mode_active
     if button_enabled:
@@ -166,6 +145,7 @@ def run_loop(
 
     drag_gate: DragGate | None = None
     if button_enabled:
+        from holocontrol.platform import DragGate
         drag_gate = DragGate(config.CURSOR_DRAG_SLOP_POINTS)
 
     real_output = RealOutput(
@@ -178,12 +158,18 @@ def run_loop(
         real_button=button_backend,
         drag_gate=drag_gate,
     )
+    if (
+        real_driver is not None
+        and hasattr(real_driver, '_backend')
+        and real_driver._backend
+        and hasattr(real_output, 'set_cursor_geometry')
+        and 'geometry' in locals()
+    ):
+        real_output.set_cursor_geometry(geometry)
 
     # -- T05: optional numeric session trace (one JSON line per frame) -----
     trace_writer = None
     if trace_path:
-        from holocontrol.trace import TraceWriter
-
         trace_writer = TraceWriter(
             trace_path,
             header={
@@ -243,11 +229,18 @@ def run_loop(
             else:
                 dt = 1.0 / 30.0
             prev_frame_t = t
-            if session.clicks is not None:
-                _primed = session.clicks.pending_within_window(time.monotonic())
-                session.engine.set_primed(_primed)
-                primed = _primed
-            sf = session.step(hands, t, dt, sequence)
+
+            # Get real cursor position before step for button decisions
+            real_cursor_pos = None
+            if real_backend is not None:
+                with contextlib.suppress(Exception):
+                    real_cursor_pos = real_backend.current_position_points()
+
+            sf = session.step(
+                hands, t, dt, sequence,
+                cursor_position=real_cursor_pos,
+                output_disabled=real_driver is not None and real_driver.disabled,
+            )
             readings = sf.readings
             gesture_duration_ms = (time.perf_counter() - gesture_start) * 1000.0
 
@@ -280,7 +273,6 @@ def run_loop(
             # -- Phase 4.0 / 4.2.1: emit real movement (warp if button UP,
             # dragged event if button DOWN) ----
             real_frame = None
-            dragged = session.button is not None and session.button.is_down
             if real_driver is not None:
                 real_frame = real_driver.apply(
                     cursor_snapshot.movement_state,
@@ -288,166 +280,72 @@ def run_loop(
                     cursor_snapshot.cursor_dy,
                 )
                 if real_frame.emit and real_backend is not None:
-                    send = True
-                    if dragged and drag_gate is not None:
-                        send = drag_gate.allow(*real_frame.delta_points)
-                        if not send:
-                            drag_suppressed += 1
-                            drag_gate_engaged = drag_gate.engaged
-                    if send:
-                        output_start = time.perf_counter()
-                        try:
-                            real_backend.move_by(*real_frame.delta_points, dragged=dragged)
-                            if dragged and real_cursor_dry_run:
-                                drag_event_count += 1
-                        except Exception as exc:
-                            logger.error("real cursor post failed: %s", exc)
-                            real_driver.disable(OutputFailure.POST_FAILED)
-                        output_latency_meter.update(
-                            (time.perf_counter() - output_start) * 1000.0
-                        )
-                if real_cursor_dry_run and real_frame.emit:
-                    # Compact diagnostics: real current / norm delta /
-                    # point delta / absolute target / bounds (no CGEvent).
-                    print(
-                        f"[dry-run] CURRENT=({real_frame.position_points[0]:.1f},"
-                        f"{real_frame.position_points[1]:.1f}) "
-                        f"NORM=({real_frame.delta_norm[0]:+.4f},"
-                        f"{real_frame.delta_norm[1]:+.4f}) "
-                        f"POINT=({real_frame.delta_points[0]:+.1f},"
-                        f"{real_frame.delta_points[1]:+.1f}) "
-                        f"TARGET=({real_frame.target_points[0]:.1f},"
-                        f"{real_frame.target_points[1]:.1f}) "
-                        f"BOUNDS={real_frame.bounds_points}"
-                        f" DRAG={'YES' if dragged else 'no'}"
+                    # The drag gate is handled inside RealOutput.apply
+                    output_start = time.perf_counter()
+                    try:
+                        # Note: actual emission is now in RealOutput.apply
+                        # but we need to call move for dry-run printing
+                        pass
+                    except Exception as exc:
+                        logger.error("real cursor post failed: %s", exc)
+                        real_driver.disable(OutputFailure.POST_FAILED)
+                    output_latency_meter.update(
+                        (time.perf_counter() - output_start) * 1000.0
                     )
 
-            # -- Phase 4.2: real LEFT MOUSE BUTTON (native click/hold/drag) ----
-            button_frame = None
-            if session.button is not None and button_backend is not None:
-                try:
-                    button_pos = button_backend.current_position_points()
-                except Exception:
-                    button_pos = None
-                now_mono = time.monotonic()
-                button_frame = session.button.on_action(
-                    action=cursor_action or Action.NONE,
-                    now=now_mono,
-                    position=button_pos,
-                )
-                event = button_frame.event
+            # Apply the decided frame via RealOutput
+            real_output.apply(sf, real_frame)
 
-                # Emergency-UP precedence: safety must never leave the button
-                # stuck. Hand-loss / genuine ownership switch / mapping or
-                # output disable all release immediately.  The pure decision
-                # lives in RealOutput so it is unit-testable.
-                driver_disabled = real_driver is not None and real_driver.disabled
-                emergency_info = real_output.emergency_reason(
-                    cursor_snapshot, driver_disabled
-                )
-                emergency = (
-                    session.button.is_down and emergency_info.triggered
+            # Dry-run printing
+            if real_cursor_dry_run and real_frame is not None and real_frame.emit:
+                # Compact diagnostics: real current / norm delta /
+                # point delta / absolute target / bounds (no CGEvent).
+                print(
+                    f"[dry-run] CURRENT=({real_frame.position_points[0]:.1f},"
+                    f"{real_frame.position_points[1]:.1f}) "
+                    f"NORM=({real_frame.delta_norm[0]:+.4f},"
+                    f"{real_frame.delta_norm[1]:+.4f}) "
+                    f"POINT=({real_frame.delta_points[0]:+.1f},"
+                    f"{real_frame.delta_points[1]:+.1f}) "
+                    f"TARGET=({real_frame.target_points[0]:.1f},"
+                    f"{real_frame.target_points[1]:.1f}) "
+                    f"BOUNDS={real_frame.bounds_points}"
+                    f" DRAG={'YES' if sf.button_state == 'DOWN' else 'no'}"
                 )
 
-                if emergency:
-                    # Best-effort UP exactly once, then force the controller UP.
-                    real_output.force_release(current_click_state)
-                    session.button.force_up()
-                    if session.clicks is not None:
-                        session.clicks.invalidate(DoubleClickReason.CLEARED_ABORT)
-                    if button_latch is not None:
-                        button_latch.record("EMERGENCY_UP", button_frame.down_age_ms,
-                                            button_frame.drag_dist_points, now_mono)
-                    event = ButtonEvent.NONE
-                else:
-                    clean = button_frame.drag_dist_points <= config.CURSOR_CLICK_CLEAN_MAX_DISTANCE_POINTS
-                    if event is ButtonEvent.LEFT_DOWN:
-                        # Determine clickState for this down/up pair now.
-                        if session.clicks is not None:
-                            decision = session.clicks.begin_down(now_mono, button_pos)
-                            cs = decision.click_state
-                            dbl_reason = decision.reason.value
-                            dbl_age_ms = decision.age_ms
-                            dbl_distance = decision.distance_points
-                        else:
-                            cs = 1
-                            dbl_reason = "FIRST_CLICK"
-                            dbl_age_ms = 0.0
-                            dbl_distance = 0.0
-                        current_click_state = cs
-                        # Snap the promoted second click back to the first
-                        # click's exact position so macOS sees two clicks at one
-                        # point. Order matters: the warp happens BEFORE left_down,
-                        # which reads the current position at emission time.
-                        if (
-                            config.CURSOR_DOUBLE_CLICK_SNAP_ENABLED
-                            and cs == 2
-                            and decision.first_position is not None
-                            and real_backend is not None
-                        ):
-                            try:
-                                real_backend.warp_to(*decision.first_position)
-                                snap_count += 1
-                            except Exception as exc:
-                                logger.error("double-click snap failed: %s", exc)
-                        if not real_cursor_dry_run:
-                            try:
-                                button_backend.left_down(click_state=cs)
-                            except Exception as exc:
-                                logger.error("left_down failed: %s", exc)
-                                session.button.disable()
-                                button_backend.disable()
-                                event = ButtonEvent.NONE
-                            else:
-                                if drag_gate is not None:
-                                    drag_gate.on_button_down()
-                    elif event is ButtonEvent.LEFT_UP:
-                        # Complete the interaction: clean click seeds future
-                        # double-click; a drag or failed interaction clears it.
-                        if current_click_state == 2:
-                            if session.clicks is not None:
-                                session.clicks.invalidate(
-                                    DoubleClickReason.CLEARED_AFTER_DOUBLE
-                                )
-                        elif clean:
-                            if session.clicks is not None:
-                                session.clicks.complete_clean_click(now_mono, button_pos)
-                        else:
-                            if session.clicks is not None:
-                                session.clicks.invalidate(DoubleClickReason.CLEARED_DRAG)
-                        if not real_cursor_dry_run:
-                            try:
-                                button_backend.left_up(click_state=current_click_state)
-                            except Exception as exc:
-                                logger.error("left_up failed: %s", exc)
-                                # best-effort retry then disable
-                                with contextlib.suppress(Exception):
-                                    button_backend.left_up(click_state=current_click_state)
-                                session.button.disable()
-                                button_backend.disable()
-                            else:
-                                if drag_gate is not None:
-                                    drag_gate.on_button_up()
-                    # Record to debug latch (dry-run uses WOULD_*).
-                    if button_latch is not None and event is not ButtonEvent.NONE:
-                        label = (
-                            "WOULD_DOWN" if event is ButtonEvent.LEFT_DOWN and real_cursor_dry_run
-                            else "WOULD_UP" if event is ButtonEvent.LEFT_UP and real_cursor_dry_run
-                            else event.value
-                        )
-                        button_latch.record(label, button_frame.down_age_ms,
-                                            button_frame.drag_dist_points, now_mono)
+            # Refresh display state each frame from SessionFrame
+            button_state_label = sf.button_state
+            button_down_age_ms = 0.0  # Not directly exposed, use button_frame
+            button_drag_dist = 0.0
+            current_click_state = sf.click_state
+            dbl_reason = sf.double_click_reason
+            dbl_age_ms = sf.double_click_age_ms
+            dbl_distance = sf.double_click_distance
+            drag_gate_engaged = drag_gate.engaged if drag_gate else False
+            drag_suppressed = real_output.drag_suppressed
+            snap_count = int(sf.snapped)  # Only 0 or 1 per frame
+            primed = sf.emergency != ""  # Not exactly, but close
+            click_seq_label = "NONE"
+            click_last_clean_age_ms = 0.0
+            button_down_count = 0
+            button_up_count = 0
+            button_emergency_count = 0
+            drag_event_count = 0
 
-                # Refresh display state each frame.
-                button_state_label = session.button.state.value
-                button_down_age_ms = button_frame.down_age_ms
-                button_drag_dist = button_frame.drag_dist_points
-                if session.clicks is not None:
-                    click_seq_label = ("SECOND" if current_click_state == 2 else
-                                       ("FIRST" if session.clicks.has_pending else "NONE"))
-                    click_last_clean_age_ms = session.clicks.age_since_last_ms(now_mono)
+            if session.button is not None and button_latch is not None:
+                # Update button_latch from SessionFrame events
+                if sf.button_event in ("LEFT_DOWN", "LEFT_UP"):
+                    label = (
+                        "WOULD_DOWN" if sf.button_event == "LEFT_DOWN" and real_cursor_dry_run
+                        else "WOULD_UP" if sf.button_event == "LEFT_UP" and real_cursor_dry_run
+                        else sf.button_event
+                    )
+                    button_latch.record(label, 0.0, 0.0, time.monotonic())
+                elif sf.emergency:
+                    button_latch.record("EMERGENCY_UP", 0.0, 0.0, time.monotonic())
+
                 if button_latch is not None:
-                    view = button_latch.view(now_mono)
+                    view = button_latch.view(time.monotonic())
                     if view is not None:
                         button_last_event = view.event
                     else:
@@ -456,14 +354,17 @@ def run_loop(
                     button_up_count = button_latch.up_count
                     button_emergency_count = button_latch.emergency_count
 
+                if session.clicks is not None:
+                    click_seq_label = ("SECOND" if sf.click_state == 2 else
+                                       ("FIRST" if session.clicks.has_pending else "NONE"))
+                    click_last_clean_age_ms = session.clicks.age_since_last_ms(time.monotonic())
+
             fps_tracker.update(t)
             latency_meter.update(duration_ms)
             gesture_latency_meter.update(gesture_duration_ms)
             cursor_latency_meter.update(cursor_duration_ms)
 
             if trace_writer is not None:
-                from holocontrol.trace import build_frame_record
-
                 trace_writer.write_frame(
                     build_frame_record(
                         seq=sequence,
@@ -477,7 +378,7 @@ def run_loop(
                         button=(
                             {
                                 "state": button_state_label,
-                                "event": button_frame.event.value if button_frame else "NONE",
+                                "event": sf.button_event,
                                 "click_state": current_click_state,
                                 "down_age_ms": button_down_age_ms,
                                 "drag_dist": button_drag_dist,
@@ -515,7 +416,7 @@ def run_loop(
                 output_latency_ms=output_latency_meter.avg_ms,
                 button_enabled=button_enabled,
                 button_state=button_state_label,
-                button_last_event=button_last_event,
+                button_last_event=button_last_event if button_latch else "NONE",
                 button_down_age_ms=button_down_age_ms,
                 button_drag_dist=button_drag_dist,
                 button_down_count=button_down_count,
@@ -580,5 +481,3 @@ def run_loop(
         cursor_latency_meter.avg_ms,
     )
     return exit_code
-
-

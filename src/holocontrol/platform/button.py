@@ -67,7 +67,15 @@ class DoubleClickReason(str, Enum):
     CLEARED_ABORT = "CLEARED_ABORT"
     """The previous interaction ended in an emergency release or hand switch."""
     CLEARED_AFTER_DOUBLE = "CLEARED_AFTER_DOUBLE"
-    """The previous pair was already a double-click; no triple-click."""
+    """The previous pair was already a double-click; no triple-click support."""
+
+
+@dataclass
+class ButtonEmergency:
+    """Why the button had to be released outside a normal PINCH_RELEASE."""
+
+    triggered: bool = False
+    reason: str = ""
 
 
 @dataclass(frozen=True)
