@@ -47,8 +47,29 @@ def run_loop(
     trace_path: str | None = None,
     control_gate_enabled: bool = True,
     engage_on_start: bool = False,
+    source_kind: str = "camera",
+    source_path: str | None = None,
+    source_fps: float = 30.0,
+    source_loop: bool = False,
+    pace: str | None = None,
+    fake_output: bool = False,
 ) -> int:
-    """Blocking main loop. Returns a process exit code."""
+    """Blocking main loop. Returns a process exit code.
+
+    ``source_kind`` selects a ``FrameSource`` (T23): "camera" (default,
+    unchanged live capture), "video" (a recorded clip via ``source_path``),
+    or "frames" (a directory of images via ``source_path``).  A file source
+    lets the entire pipeline, MediaPipe included, run deterministically with
+    no camera attached; ``--fake-output`` (``fake_output``) additionally
+    forces the dry-run backends even when ``--real-cursor`` /
+    ``--real-left-button`` are given, so a file-source run can never post a
+    real OS event.
+    """
+    # fake_output behaves exactly like --real-cursor-dry-run for every
+    # backend-construction decision below; this is the one place that
+    # decides it, so nothing downstream needs to know the two flags exist.
+    real_cursor_dry_run = real_cursor_dry_run or fake_output
+
     try:
         import cv2
     except ImportError as exc:
@@ -56,9 +77,38 @@ def run_loop(
         logger.error("cv2 import failed: %s", exc)
         return 1
 
+    from holocontrol.vision.sources import (
+        CameraSource,
+        FrameSource,
+        FrameSourceError,
+        ImageDirSource,
+        VideoFileSource,
+    )
+
+    effective_pace = pace or ("realtime" if source_kind == "camera" else "fast")
+    source: FrameSource
     try:
-        camera = Camera(device=camera_device)
-    except CameraError as exc:
+        if source_kind == "camera":
+            camera = Camera(device=camera_device)
+            source = CameraSource(camera)
+        elif source_kind == "video":
+            if not source_path:
+                print("error: --source video requires --source-path", file=sys.stderr)
+                return 2
+            source = VideoFileSource(
+                source_path, fps=source_fps, loop=source_loop, pace=effective_pace
+            )
+        elif source_kind == "frames":
+            if not source_path:
+                print("error: --source frames requires --source-path", file=sys.stderr)
+                return 2
+            source = ImageDirSource(
+                source_path, fps=source_fps, loop=source_loop, pace=effective_pace
+            )
+        else:
+            print(f"error: unknown --source {source_kind!r}", file=sys.stderr)
+            return 2
+    except (CameraError, FrameSourceError) as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 1
 
@@ -66,7 +116,7 @@ def run_loop(
     try:
         tracker = HandTracker()
     except Exception as exc:
-        camera.close()
+        source.close()
         print(f"error: hand tracker initialization failed: {exc}", file=sys.stderr)
         return 1
 
@@ -229,9 +279,23 @@ def run_loop(
     exit_code = 0
     try:
         while True:
-            frame, t, sequence = camera.latest()
+            frame, t, sequence = source.latest()
             if frame is None or sequence == last_sequence:
-                time.sleep(0.002)
+                if source.exhausted:
+                    # A finite source (video/frames, not looping) ran out.
+                    # The camera source is never exhausted, so this cannot
+                    # fire for a live session; it exists so a scripted
+                    # --source video/frames run terminates on its own
+                    # instead of spinning forever waiting for a frame that
+                    # will never arrive.
+                    print(f"source exhausted after {sequence + 1} frames")
+                    break
+                if effective_pace == "fast":
+                    # A file source paced "fast" never needs a real sleep
+                    # between frames; a short one still lets 'q' register.
+                    pass
+                else:
+                    time.sleep(0.002)
                 key = cv2.waitKey(1) & 0xFF
                 if key in (ord("q"), 27):
                     break
@@ -521,7 +585,7 @@ def run_loop(
                     else ""
                 )
             )
-        camera.close()
+        source.close()
         tracker.close()
         cv2.destroyAllWindows()
 

@@ -184,6 +184,49 @@ def main(argv: list[str] | None = None) -> int:
         help="disable the engage/disengage gate entirely: real output is active "
         "the moment tracking arms, exactly like before T17. Discouraged.",
     )
+    parser.add_argument(
+        "--source",
+        choices=("camera", "video", "frames"),
+        default="camera",
+        help="frame source: the live camera (default), a recorded video file, "
+        "or a directory of images. A file source lets the whole pipeline, "
+        "MediaPipe included, run with no camera attached.",
+    )
+    parser.add_argument(
+        "--source-path",
+        type=str,
+        default=None,
+        metavar="PATH",
+        help="the video file or image directory for --source video|frames",
+    )
+    parser.add_argument(
+        "--source-fps",
+        type=float,
+        default=30.0,
+        help="declared frame rate for a file source (default 30)",
+    )
+    parser.add_argument(
+        "--source-loop",
+        action="store_true",
+        help="loop a finite --source video|frames forever instead of exiting "
+        "when it runs out",
+    )
+    parser.add_argument(
+        "--pace",
+        choices=("realtime", "fast"),
+        default=None,
+        help="camera: always realtime. File sources: 'fast' (default) returns "
+        "frames as quickly as the pipeline can consume them; 'realtime' "
+        "paces them at --source-fps.",
+    )
+    parser.add_argument(
+        "--fake-output",
+        action="store_true",
+        help="force the dry-run cursor/button backends even if --real-cursor / "
+        "--real-left-button are given, so a run can never post a real OS "
+        "event. Combine with --source video|frames for a camera-free, "
+        "OS-input-free end-to-end run.",
+    )
 
     args = parser.parse_args(argv)
 
@@ -312,6 +355,12 @@ def main(argv: list[str] | None = None) -> int:
             trace_path=args.trace,
             control_gate_enabled=not args.no_control_gate,
             engage_on_start=args.engage_on_start,
+            source_kind=args.source,
+            source_path=args.source_path,
+            source_fps=args.source_fps,
+            source_loop=args.source_loop,
+            pace=args.pace,
+            fake_output=args.fake_output,
         )
     )
 
