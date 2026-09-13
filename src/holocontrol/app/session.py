@@ -35,6 +35,19 @@ from holocontrol.platform import (
 from holocontrol.vision.landmarks import Hand, mirror_x
 
 
+def _force_release(button: ButtonController, clicks: ClickSequenceTracker | None) -> None:
+    """Release one button channel and drop any pending double-click history.
+
+    Shared by every emergency/disable path for both the left and right
+    button (T19) so the release sequence exists exactly once instead of
+    being pasted per channel. ``clicks`` is None for the right channel: it
+    has no double-click tracking to invalidate.
+    """
+    button.force_up()
+    if clicks is not None:
+        clicks.invalidate(DoubleClickReason.CLEARED_ABORT)
+
+
 @dataclass(frozen=True)
 class SessionFrame:
     """Everything one processed frame produced."""
@@ -76,6 +89,13 @@ class SessionFrame:
     gate_hint: str = ""
     """Short text for the overlay/HUD describing what to do next."""
 
+    # T19: right button (thumb-to-middle pinch). Always clickState=1 -- there
+    # is no double right-click and no drag, so none of the left button's
+    # click-state/double-click/snap fields apply here.
+    right_button_event: str = "NONE"
+    right_button_state: str = "UP"
+    right_down_age_ms: float = 0.0
+
 
 class Session:
     """The per-frame pipeline: hands in, decisions out.
@@ -92,6 +112,7 @@ class Session:
         profile: CalibrationProfile | None = None,
         mirror: bool = True,
         button_enabled: bool = False,
+        right_button_enabled: bool = False,
         gate_enabled: bool = False,
         gate: ControlGate | None = None,
         capabilities: CapabilitySet | None = None,
@@ -109,6 +130,12 @@ class Session:
             )
             if button_enabled
             else None
+        )
+        # T19: right button has no double-click promotion, so it needs no
+        # ClickSequenceTracker -- just a second, independent ButtonController
+        # fed by the middle-pinch channel.
+        self._right_button: ButtonController | None = (
+            ButtonController() if right_button_enabled else None
         )
         # A caller may pass an already-constructed gate (e.g. the loop, so it
         # can toggle it from a key press); otherwise one is built only when
@@ -140,6 +167,10 @@ class Session:
     @property
     def button(self) -> ButtonController | None:
         return self._button
+
+    @property
+    def right_button(self) -> ButtonController | None:
+        return self._right_button
 
     @property
     def clicks(self) -> ClickSequenceTracker | None:
@@ -178,11 +209,12 @@ class Session:
             # disengaging while a button is down.
             emergency = ""
             if self._button is not None and self._button.is_down:
-                self._button.force_up()
-                if self._clicks is not None:
-                    self._clicks.invalidate(DoubleClickReason.CLEARED_ABORT)
+                _force_release(self._button, self._clicks)
                 emergency = "hand_tracking disabled"
                 self._current_click_state = 1
+            if self._right_button is not None and self._right_button.is_down:
+                _force_release(self._right_button, None)
+                emergency = emergency or "hand_tracking disabled"
             return SessionFrame(
                 seq=seq,
                 t=t,
@@ -191,6 +223,9 @@ class Session:
                 cursor=CursorSnapshot(active=False, movement_state="TRACKING_OFF"),
                 action=Action.NONE,
                 button_state=self._button.state.value if self._button is not None else "UP",
+                right_button_state=(
+                    self._right_button.state.value if self._right_button is not None else "UP"
+                ),
                 emergency=emergency,
                 control_state="TRACKING_OFF",
                 output_allowed=False,
@@ -225,9 +260,11 @@ class Session:
         reading = readings.get(control)
         if reading is not None:
             action: Action = reading.action
+            middle_action: Action = reading.middle_action
             pose: Pose = reading.pose
         else:
             action = Action.NONE
+            middle_action = Action.NONE
             pose = Pose.NONE
 
         # --- Control gate: explicit engage / disengage for real output ----
@@ -260,6 +297,15 @@ class Session:
         drag_distance_points = 0.0
         down_age_ms = 0.0
 
+        right_button_event = "NONE"
+        right_button_state = "UP"
+        right_down_age_ms = 0.0
+
+        # Computed once and shared by both button channels: hand loss, a
+        # genuine ownership switch, a mapping guard or a disabled driver
+        # release whichever button is down, left or right alike.
+        emergency_info = compute_emergency(cursor, output_disabled)
+
         # The gate governs all real output; mouse_buttons (T26) governs only
         # the button.  Kept separate from `output_allowed` (returned on the
         # frame, and what RealOutput uses to gate movement) so disabling
@@ -282,9 +328,7 @@ class Session:
             # stuck.  This also covers the ordinary case where the button was
             # already up and stays up.
             if self._button.is_down:
-                self._button.force_up()
-                if self._clicks is not None:
-                    self._clicks.invalidate(DoubleClickReason.CLEARED_ABORT)
+                _force_release(self._button, self._clicks)
                 emergency = "disengaged" if not output_allowed else "mouse_buttons disabled"
                 self._current_click_state = 1
             button_state = self._button.state.value
@@ -303,15 +347,13 @@ class Session:
             # Emergency-UP precedence: safety must never leave the button
             # stuck. Hand-loss / genuine ownership switch / mapping or
             # output disable all release immediately.
-            emergency_info = compute_emergency(cursor, output_disabled)
             emergency_triggered = (
                 self._button.is_down and emergency_info.triggered
             )
 
             if emergency_triggered:
                 # Best-effort UP exactly once, then force the controller UP.
-                self._button.force_up()
-                self._clicks.invalidate(DoubleClickReason.CLEARED_ABORT)
+                _force_release(self._button, self._clicks)
                 emergency = emergency_info.reason
                 self._current_click_state = 1
             else:
@@ -358,6 +400,28 @@ class Session:
                         self._clicks.invalidate(DoubleClickReason.CLEARED_DRAG)
                     self._current_click_state = 1
 
+        # --- Right button (T19): thumb-to-middle pinch, no double-click,
+        # no drag, no snap -- every down/up pair is clickState=1.
+        if self._right_button is not None and not button_active:
+            if self._right_button.is_down:
+                _force_release(self._right_button, None)
+                emergency = emergency or (
+                    "disengaged" if not output_allowed else "mouse_buttons disabled"
+                )
+            right_button_state = self._right_button.state.value
+
+        elif self._right_button is not None:
+            right_frame: ButtonDecision = self._right_button.on_action(
+                action=middle_action, now=t, position=cursor_position
+            )
+            right_button_event = right_frame.event.value
+            right_button_state = right_frame.state.value
+            right_down_age_ms = right_frame.down_age_ms
+
+            if self._right_button.is_down and emergency_info.triggered:
+                _force_release(self._right_button, None)
+                emergency = emergency or emergency_info.reason
+
         return SessionFrame(
             seq=seq,
             t=t,
@@ -381,4 +445,7 @@ class Session:
             output_allowed=output_allowed,
             gate_progress=gate_progress,
             gate_hint=gate_hint,
+            right_button_event=right_button_event,
+            right_button_state=right_button_state,
+            right_down_age_ms=right_down_age_ms,
         )

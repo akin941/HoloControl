@@ -112,6 +112,15 @@ def main(argv: list[str] | None = None) -> int:
         help="alias for --real-left-button (kept for compatibility).",
     )
     parser.add_argument(
+        "--real-right-button",
+        dest="real_right_click",
+        action="store_true",
+        help="REAL macOS RIGHT mouse button via a thumb-to-middle pinch (T19). "
+        "Requires --real-cursor (or dry-run) and a profile containing "
+        "middle-pinch calibration (--pinch-calibrate with the MIDDLE stages, "
+        "or --calibrate-all); refuses to run without either.",
+    )
+    parser.add_argument(
         "--pinch-calibrate",
         action="store_true",
         help="run pinch threshold calibration mode",
@@ -355,7 +364,7 @@ def main(argv: list[str] | None = None) -> int:
         real_mode = args.real_cursor or args.real_cursor_dry_run
         if real_mode:
             caps.request({Capability.CURSOR_MOVE: True})
-            if args.real_left_click:
+            if args.real_left_click or args.real_right_click:
                 caps.request({Capability.MOUSE_BUTTONS: True}, confirmed=True)
         print("Effective capabilities (as seeded by the other flags):")
         for cap, enabled in caps.as_dict().items():
@@ -432,6 +441,24 @@ def main(argv: list[str] | None = None) -> int:
         )
         sys.exit(2)
 
+    if args.real_right_click:
+        if not (args.real_cursor or args.real_cursor_dry_run):
+            print(
+                "error: --real-right-button requires --real-cursor (or "
+                "--real-cursor-dry-run).",
+                file=sys.stderr,
+            )
+            sys.exit(2)
+        if profile is None or profile.middle_contact_enter_2d is None:
+            print(
+                "error: --real-right-button requires a profile with middle-pinch "
+                "calibration (run --pinch-calibrate --save-profile NAME, which now "
+                "collects the middle stages too, or --calibrate-all). Refusing to "
+                "guess the right-click thresholds.",
+                file=sys.stderr,
+            )
+            sys.exit(2)
+
     sys.exit(
         run_loop(
             args.device,
@@ -442,6 +469,7 @@ def main(argv: list[str] | None = None) -> int:
             real_cursor=args.real_cursor,
             real_cursor_dry_run=args.real_cursor_dry_run,
             real_left_click=args.real_left_click,
+            real_right_click=args.real_right_click,
             trace_path=args.trace,
             control_gate_enabled=not args.no_control_gate,
             engage_on_start=args.engage_on_start,

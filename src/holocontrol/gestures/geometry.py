@@ -445,12 +445,43 @@ def _compute_pinch_contact_2d(
     return contact_2d, support_3d
 
 
-def _compute_local_tip_gap(image_pts: tuple[Point3D, ...]) -> float:
-    """Local fingertip gap, normalized by mean distal phalanx length.
+def _compute_middle_pinch_contact_2d(
+    image_pts: tuple[Point3D, ...],
+    world_pts: tuple[Point3D, ...] | None,
+) -> tuple[float, float]:
+    """Thumb<->middle 2D-primary contact score (T19), mirroring
+    ``_compute_pinch_contact_2d`` for the right-click channel.
+
+    Returns (contact_2d, support_3d): contact_2d is [0, 1] where 0=touching,
+    1=far apart (image-plane); support_3d is 1.0 if 3D also agrees close.
+    """
+    scale = hand_scale(image_pts)
+    if scale < HAND_SCALE_MIN:
+        return 1.0, 0.0
+
+    r2d = dist(image_pts[THUMB_TIP], image_pts[MIDDLE_FINGER_TIP]) / scale
+    contact_2d = min(1.0, max(0.0, r2d))
+
+    support_3d = 0.0
+    if world_pts is not None:
+        w_scale = hand_scale(image_pts, world_pts)
+        if w_scale >= HAND_SCALE_MIN:
+            r3d = dist3(world_pts[THUMB_TIP], world_pts[MIDDLE_FINGER_TIP]) / w_scale
+            if r3d < config.PINCH_CONTACT_ENTER_2D:
+                support_3d = 1.0
+
+    return contact_2d, support_3d
+
+
+def _compute_local_tip_gap_for(
+    image_pts: tuple[Point3D, ...], other_tip: int, other_dip: int
+) -> float:
+    """Local fingertip gap between the thumb and one other fingertip,
+    normalized by the mean distal phalanx length of the two fingers.
 
     tip_gap_local =
-        dist2(thumb_tip, index_tip)
-        / mean(dist2(index_DIP, index_TIP), dist2(thumb_IP, thumb_TIP))
+        dist2(thumb_tip, other_tip)
+        / mean(dist2(other_DIP, other_TIP), dist2(thumb_IP, thumb_TIP))
 
     When the tips genuinely touch, the tip-tip gap is a small fraction of
     the distal phalanx length.  This is a more contact-specific signal than
@@ -461,13 +492,26 @@ def _compute_local_tip_gap(image_pts: tuple[Point3D, ...]) -> float:
     Returns +inf when the local scale denominator is degenerate (returns a
     large sentinel so it can never be mistaken for contact).
     """
-    gap = dist(image_pts[THUMB_TIP], image_pts[INDEX_FINGER_TIP])
-    index_phalanx = dist(image_pts[INDEX_FINGER_DIP], image_pts[INDEX_FINGER_TIP])
+    gap = dist(image_pts[THUMB_TIP], image_pts[other_tip])
+    other_phalanx = dist(image_pts[other_dip], image_pts[other_tip])
     thumb_phalanx = dist(image_pts[THUMB_IP], image_pts[THUMB_TIP])
-    local_scale = (index_phalanx + thumb_phalanx) / 2.0
+    local_scale = (other_phalanx + thumb_phalanx) / 2.0
     if local_scale < HAND_SCALE_MIN:
         return float("inf")
     return gap / local_scale
+
+
+def _compute_local_tip_gap(image_pts: tuple[Point3D, ...]) -> float:
+    """Thumb<->index local fingertip gap.  See ``_compute_local_tip_gap_for``."""
+    return _compute_local_tip_gap_for(image_pts, INDEX_FINGER_TIP, INDEX_FINGER_DIP)
+
+
+def _compute_middle_local_tip_gap(image_pts: tuple[Point3D, ...]) -> float:
+    """Thumb<->middle local fingertip gap (T19), computed exactly like the
+    index one but normalized by the middle finger's own distal phalanx --
+    the middle finger is longer than the index, so reusing the index scale
+    would misjudge contact."""
+    return _compute_local_tip_gap_for(image_pts, MIDDLE_FINGER_TIP, MIDDLE_FINGER_DIP)
 
 
 # ------------------------------------------------------------------ #
@@ -693,9 +737,14 @@ def compute_features(
 
     # 2D-primary contact for action detector.
     pinch_contact_2d, pinch_support_3d = _compute_pinch_contact_2d(image_pts, world_pts)
+    middle_pinch_contact_2d, middle_pinch_support_3d = _compute_middle_pinch_contact_2d(
+        image_pts, world_pts,
+    )
 
     # Phase 2.5: local fingertip gap (normalized by distal phalanx length).
     local_tip_gap = _compute_local_tip_gap(image_pts)
+    # T19: thumb<->middle local gap, for the right-click channel.
+    middle_local_tip_gap = _compute_middle_local_tip_gap(image_pts)
 
     # Contact distances (2D primary for reliability).
     scale = hand_scale(image_pts, world_pts)
@@ -744,6 +793,8 @@ def compute_features(
         open_palm_score=s_palm,
         pinch_contact_2d=pinch_contact_2d,
         pinch_support_3d=pinch_support_3d,
+        middle_pinch_contact_2d=middle_pinch_contact_2d,
+        middle_pinch_support_3d=middle_pinch_support_3d,
         point_2d_evidence=point_2d,
         point_3d_evidence=point_3d,
         fist_2d_evidence=fist_2d,
@@ -752,6 +803,7 @@ def compute_features(
         fist_veto_reason=veto_reason,
         fist_veto_margin=veto_margin,
         thumb_index_local_gap=local_tip_gap,
+        thumb_middle_local_gap=middle_local_tip_gap,
     )
 
 

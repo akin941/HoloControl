@@ -70,6 +70,8 @@ class _FrameStub:
     emergency: str = ""
     snapped: bool = False
     snap_to: tuple[float, float] | None = None
+    right_button_state: str = "UP"
+    right_button_event: str = "NONE"
 
 
 def _build(*, with_drag_gate: bool = True) -> tuple[RealOutput, list[str]]:

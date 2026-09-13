@@ -309,11 +309,24 @@ def run_pinch_calibrate(
     warmup = config.PINCH_CALIB_WARMUP_FRAMES
     sample_frames = config.PINCH_CALIB_SAMPLE_FRAMES
 
+    # T19: two more stages after the index ones, reusing FAR as the far
+    # distribution for both fingers (the user should not hold their hand
+    # open twice). Each stage name maps to which HandFeatures fields it
+    # samples, so one loop below serves both the index and middle channels.
     stages = [
         ("FAR", "Thumb and index clearly APART (open hand)"),
         ("NEAR", "Fingers CLOSE but NOT touching"),
         ("TOUCH", "Thumb and index tips TOUCHING"),
+        ("MIDDLE_NEAR", "Thumb CLOSE to the middle fingertip but NOT touching"),
+        ("MIDDLE_TOUCH", "Thumb and MIDDLE fingertips TOUCHING"),
     ]
+    _STAGE_FEATURE = {
+        "FAR": ("pinch_contact_2d", "thumb_index_local_gap"),
+        "NEAR": ("pinch_contact_2d", "thumb_index_local_gap"),
+        "TOUCH": ("pinch_contact_2d", "thumb_index_local_gap"),
+        "MIDDLE_NEAR": ("middle_pinch_contact_2d", "thumb_middle_local_gap"),
+        "MIDDLE_TOUCH": ("middle_pinch_contact_2d", "thumb_middle_local_gap"),
+    }
 
     global_samples: dict[str, list[float]] = {}
     local_samples: dict[str, list[float]] = {}
@@ -385,6 +398,9 @@ def run_pinch_calibrate(
                 hand = hands[0]
                 features = compute_features(hand.points, hand.world_landmarks)
                 scale = hand_scale(hand.points)
+                value_attr, local_attr = _STAGE_FEATURE[stage_name]
+                value = getattr(features, value_attr)
+                local = getattr(features, local_attr)
 
                 jump = 0.0
                 if prev_thumb is not None:
@@ -398,22 +414,17 @@ def run_pinch_calibrate(
                     has_hand=True,
                     tracking_confidence=hand.score,
                     hand_scale_value=scale,
-                    ratio_finite=(features.pinch_contact_2d is not None
-                                and bool(np.isfinite(features.pinch_contact_2d))),
-                    local_finite=bool(np.isfinite(features.thumb_index_local_gap)),
+                    ratio_finite=(value is not None and bool(np.isfinite(value))),
+                    local_finite=bool(np.isfinite(local)),
                     point_jump=jump,
                 )
-                collector.observe_frame(
-                    ok, reason, features.pinch_contact_2d,
-                    features.thumb_index_local_gap,
-                )
+                collector.observe_frame(ok, reason, value, local)
 
                 status = ("warming up"
                           if collector.in_warmup
                           else f"{len(collector.samples)}/{sample_frames}")
                 show_message(frame, f"SAMPLING: {stage_name}",
-                             f"PINCH2D={features.pinch_contact_2d:.3f} "
-                             f"LOCAL={features.thumb_index_local_gap:.3f} "
+                             f"CONTACT2D={value:.3f} LOCAL={local:.3f} "
                              f"({status}, rejected={sum(collector.rejected.values())})")
                 cv2.waitKey(1)
 
@@ -422,10 +433,29 @@ def run_pinch_calibrate(
             rejected[stage_name] = collector.rejected
             print(f"  accepted={len(collector.samples)}\trejected={dict(collector.rejected)}")
 
-        # -- Run the calibration pipeline (pure Python, testable). --
+        # -- Run the calibration pipeline (pure Python, testable). calibrate()
+        # only reads the FAR/NEAR/TOUCH keys, so passing the full 5-stage
+        # dict is harmless for the index result.
         result = calibrate(global_samples, local_samples)
 
-        print("\n=== CALIBRATION RESULT ===\n")
+        # T19: middle-finger (right click) calibration, remapping
+        # MIDDLE_NEAR/MIDDLE_TOUCH onto the NEAR/TOUCH keys `calibrate()`
+        # expects and reusing the same FAR distribution.
+        middle_result = None
+        if "MIDDLE_NEAR" in global_samples and "MIDDLE_TOUCH" in global_samples:
+            middle_global = {
+                "FAR": global_samples["FAR"],
+                "NEAR": global_samples["MIDDLE_NEAR"],
+                "TOUCH": global_samples["MIDDLE_TOUCH"],
+            }
+            middle_local = {
+                "FAR": local_samples["FAR"],
+                "NEAR": local_samples["MIDDLE_NEAR"],
+                "TOUCH": local_samples["MIDDLE_TOUCH"],
+            }
+            middle_result = calibrate(middle_global, middle_local)
+
+        print("\n=== CALIBRATION RESULT (INDEX / LEFT CLICK) ===\n")
         for stage in ("FAR", "NEAR", "TOUCH"):
             g = result.global_gap.get(stage)
             local = result.local_gap.get(stage)
@@ -480,16 +510,57 @@ def run_pinch_calibrate(
             for line in result.reason.split(". "):
                 if line.strip():
                     print(f"    - {line.strip()}.")
-            if save_profile:
-                with open(save_profile, "w") as fh:
-                    fh.write(profile_to_json(result.profile) + "\n")
-                print(f"\n  Profile saved to {save_profile}")
         else:
             print("\n--- NO SAFE THRESHOLD RECOMMENDED ---")
             print(f"  Reason: {result.reason}")
 
+        if middle_result is not None:
+            print("\n=== CALIBRATION RESULT (MIDDLE / RIGHT CLICK) ===\n")
+            if middle_result.profile is not None:
+                print("--- SUGGESTED THRESHOLDS (safe) ---")
+                print(f"  ENTER  = {middle_result.profile.contact_enter_2d:.4f}")
+                print(f"  EXIT   = {middle_result.profile.contact_exit_2d:.4f}")
+                print(f"  LOCAL  = {middle_result.profile.local_gap_enter:.4f}")
+                print("\n  Reason:")
+                for line in middle_result.reason.split(". "):
+                    if line.strip():
+                        print(f"    - {line.strip()}.")
+            else:
+                print("--- NO SAFE THRESHOLD RECOMMENDED: right click stays DISABLED ---")
+                print(f"  Reason: {middle_result.reason}")
+                print(
+                    "  A wrongly tuned right click opens context menus at random; "
+                    "refusing to run is the safer default. Re-run calibration with "
+                    "cleaner MIDDLE_NEAR/MIDDLE_TOUCH samples to enable it."
+                )
+
+        profile_with_middle = None
+        if result.profile is not None:
+            profile_with_middle = dataclasses.replace(
+                result.profile,
+                middle_contact_enter_2d=(
+                    round(middle_result.profile.contact_enter_2d, 4)
+                    if middle_result is not None and middle_result.profile is not None
+                    else None
+                ),
+                middle_contact_exit_2d=(
+                    round(middle_result.profile.contact_exit_2d, 4)
+                    if middle_result is not None and middle_result.profile is not None
+                    else None
+                ),
+                middle_local_gap_enter=(
+                    round(middle_result.profile.local_gap_enter, 4)
+                    if middle_result is not None and middle_result.profile is not None
+                    else None
+                ),
+            )
+            if save_profile and not calibrate_all:
+                with open(save_profile, "w") as fh:
+                    fh.write(profile_to_json(profile_with_middle) + "\n")
+                print(f"\n  Profile saved to {save_profile}")
+
         if calibrate_all:
-            if result.profile is None:
+            if profile_with_middle is None:
                 print(
                     "\n--calibrate-all requested pose stages too, but the pinch "
                     "calibration above was not separable, so no profile exists "
@@ -506,7 +577,7 @@ def run_pinch_calibrate(
                 pose_result = calibrate_poses(pose_stages)
                 _print_pose_report(pose_result)
                 merged = dataclasses.replace(
-                    result.profile,
+                    profile_with_middle,
                     min_pose_score=round(pose_result.min_pose_score, 4),
                     pose_min_margin=round(pose_result.pose_min_margin, 4),
                     pose_confusion=pose_result.confusion,

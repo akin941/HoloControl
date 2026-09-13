@@ -193,6 +193,86 @@ class MacOSCursorOutput:
         self._closed = True
 
 
+class MacOSRightButtonOutput:
+    """macOS RIGHT MOUSE BUTTON backend (T19), modelled on
+    ``MacOSLeftButtonOutput`` but using ``kCGEventRightMouseDown`` /
+    ``kCGEventRightMouseUp`` / ``kCGMouseButtonRight``.
+
+    There is no right-drag path: a right click is a press and a release at
+    one point, and this module posts no dragged event for the right button
+    at all (a right-drag context menu is not a thing this project needs).
+    ``click_state`` is accepted for
+    interface parity with the left backend (so the caller can release both
+    channels through one uniform ``up(click_state)`` call) but T19 never
+    posts a right-click double: every down/up pair uses 1.
+    """
+
+    def __init__(self) -> None:
+        if not is_macos():
+            raise MacOSUnsupportedError("macOS button output is only available on macOS")
+        self._Quartz = _quartz()
+        self._src = self._Quartz.CGEventSourceCreate(
+            self._Quartz.kCGEventSourceStateHIDSystemState
+        )
+        self._disabled = False
+
+    @property
+    def disabled(self) -> bool:
+        return self._disabled
+
+    def current_position_points(self) -> tuple[float, float]:
+        p = self._Quartz.CGEventGetLocation(self._Quartz.CGEventCreate(None))
+        return (float(p.x), float(p.y))
+
+    def right_down(self, click_state: int = 1) -> None:
+        if self._disabled:
+            return
+        x, y = self.current_position_points()
+        point = self._Quartz.CGPointMake(x, y)
+        event = self._Quartz.CGEventCreateMouseEvent(
+            self._src, self._Quartz.kCGEventRightMouseDown, point,
+            self._Quartz.kCGMouseButtonRight,
+        )
+        if event is None:
+            self._disabled = True
+            return
+        self._Quartz.CGEventSetIntegerValueField(
+            event, self._Quartz.kCGMouseEventClickState, int(click_state)
+        )
+        try:
+            self._Quartz.CGEventPost(self._Quartz.kCGHIDEventTap, event)
+        except Exception:
+            self._disabled = True
+            raise
+
+    def right_up(self, click_state: int = 1) -> None:
+        if self._disabled:
+            return
+        x, y = self.current_position_points()
+        point = self._Quartz.CGPointMake(x, y)
+        event = self._Quartz.CGEventCreateMouseEvent(
+            self._src, self._Quartz.kCGEventRightMouseUp, point,
+            self._Quartz.kCGMouseButtonRight,
+        )
+        if event is None:
+            self._disabled = True
+            return
+        self._Quartz.CGEventSetIntegerValueField(
+            event, self._Quartz.kCGMouseEventClickState, int(click_state)
+        )
+        try:
+            self._Quartz.CGEventPost(self._Quartz.kCGHIDEventTap, event)
+        except Exception:
+            self._disabled = True
+            raise
+
+    def disable(self) -> None:
+        self._disabled = True
+
+    def close(self) -> None:
+        self._disabled = True
+
+
 def create_output(geometry: ScreenGeometry | None = None) -> MacOSCursorOutput:
     """Construct the macOS backend.
 

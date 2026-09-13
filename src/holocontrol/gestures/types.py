@@ -102,6 +102,11 @@ class HandFeatures:
     # 3D support: 1.0 if 3D also close, 0.0 if 3D disagrees.
     pinch_support_3d: float = 0.0
 
+    # T19: thumb<->middle contact score for the right-click channel, mirroring
+    # pinch_contact_2d / pinch_support_3d above.
+    middle_pinch_contact_2d: float = 0.0
+    middle_pinch_support_3d: float = 0.0
+
     # Phase 2.4: 2D image-space evidence for POINT and FIST.
     # Computed from fingertip-to-palm distances in image coordinates.
     point_2d_evidence: float = 0.0  # [0,1] how much 2D image says POINT
@@ -120,6 +125,8 @@ class HandFeatures:
 
     # Phase 2.5: local fingertip gap feature (normalized by distal phalanx).
     thumb_index_local_gap: float = 0.0
+    # T19: thumb<->middle local fingertip gap, for the right-click channel.
+    thumb_middle_local_gap: float = 0.0
 
     @property
     def middle_folded(self) -> bool:
@@ -146,7 +153,9 @@ class GestureReading:
     pose: Pose = Pose.UNKNOWN
     """Static hand shape."""
     action: Action = Action.NONE
-    """Temporal contact event."""
+    """Temporal contact event (index/thumb pinch -> left click)."""
+    middle_action: Action = Action.NONE
+    """Temporal contact event (middle/thumb pinch -> right click, T19)."""
 
     pinch_ratio: float | None = None
     middle_pinch_ratio: float | None = None
@@ -185,6 +194,12 @@ class GestureReading:
     pinch_contact_2d: float = 0.0
     pinch_support_3d: float = 0.0
     pinch_state: str = ""
+
+    # T19: middle-pinch (right click) debug.
+    middle_pinch_contact_2d: float = 0.0
+    middle_pinch_support_3d: float = 0.0
+    middle_pinch_state: str = ""
+    thumb_middle_local_gap: float = 0.0
 
     # Phase 2.4: 2D/3D evidence for debug overlay.
     point_2d_evidence: float = 0.0

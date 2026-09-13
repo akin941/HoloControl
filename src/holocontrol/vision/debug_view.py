@@ -116,6 +116,13 @@ class DebugView:
         gate_output_allowed: bool = True,
         gate_progress: float = 0.0,
         gate_hint: str = "",
+        right_button_enabled: bool = False,
+        right_button_state: str = "UP",
+        right_button_last_event: str = "NONE",
+        right_button_down_age_ms: float = 0.0,
+        right_button_down_count: int = 0,
+        right_button_up_count: int = 0,
+        right_button_emergency_count: int = 0,
     ) -> np.ndarray:
         annotated = self._draw_hands(frame, hands, readings)
         if gate_active:
@@ -145,6 +152,13 @@ class DebugView:
             dbl_reason=dbl_reason,
             dbl_age_ms=dbl_age_ms,
             dbl_distance=dbl_distance,
+            right_button_enabled=right_button_enabled,
+            right_button_state=right_button_state,
+            right_button_last_event=right_button_last_event,
+            right_button_down_age_ms=right_button_down_age_ms,
+            right_button_down_count=right_button_down_count,
+            right_button_up_count=right_button_up_count,
+            right_button_emergency_count=right_button_emergency_count,
         )
         return self._draw_overlay(
             annotated, readings, hands, fps, latency_ms, gesture_latency_ms,
@@ -389,6 +403,13 @@ class DebugView:
         dbl_reason: str = "FIRST_CLICK",
         dbl_age_ms: float = 0.0,
         dbl_distance: float = 0.0,
+        right_button_enabled: bool = False,
+        right_button_state: str = "UP",
+        right_button_last_event: str = "NONE",
+        right_button_down_age_ms: float = 0.0,
+        right_button_down_count: int = 0,
+        right_button_up_count: int = 0,
+        right_button_emergency_count: int = 0,
     ) -> np.ndarray:
         height, width = frame.shape[:2]
 
@@ -506,6 +527,13 @@ class DebugView:
                 dbl_age_ms=dbl_age_ms,
                 dbl_distance=dbl_distance,
                 readings=readings,
+                right_button_enabled=right_button_enabled,
+                right_button_state=right_button_state,
+                right_button_last_event=right_button_last_event,
+                right_button_down_age_ms=right_button_down_age_ms,
+                right_button_down_count=right_button_down_count,
+                right_button_up_count=right_button_up_count,
+                right_button_emergency_count=right_button_emergency_count,
             )
         return frame
 
@@ -540,6 +568,13 @@ class DebugView:
         dbl_age_ms: float = 0.0,
         dbl_distance: float = 0.0,
         readings: dict[str, GestureReading] | None = None,
+        right_button_enabled: bool = False,
+        right_button_state: str = "UP",
+        right_button_last_event: str = "NONE",
+        right_button_down_age_ms: float = 0.0,
+        right_button_down_count: int = 0,
+        right_button_up_count: int = 0,
+        right_button_emergency_count: int = 0,
     ) -> None:
         height, width = frame.shape[:2]
         fmt_ok = "ACTIVE" if cursor.active else "IDLE"
@@ -637,6 +672,13 @@ class DebugView:
             lines.append(f"DBL REASON  {dbl_reason}")
             lines.append(f"DBL GAP     {dbl_age_ms:.0f} ms / {dbl_distance:.0f} pt")
             lines.append(f"DBL WINDOW  {config.CURSOR_DOUBLE_CLICK_WINDOW_SECONDS:.2f} s")
+        if right_button_enabled:
+            lines.append("--- BUTTON OUTPUT (RIGHT) ---")
+            lines.append(f"STATE       {right_button_state}")
+            lines.append(f"LAST EVENT  {right_button_last_event}")
+            lines.append(f"DOWN AGE    {right_button_down_age_ms:.0f} ms")
+            lines.append(f"DOWN/UP     {right_button_down_count} / {right_button_up_count}")
+            lines.append(f"EMERG UP    {right_button_emergency_count}")
         line_height = config.OVERLAY_LINE_SPACING
         padding = 8
         panel_w = 330

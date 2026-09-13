@@ -28,7 +28,7 @@ def test_macos_backend_uses_left_dragged_constant():
     with open(mc.__file__) as f:
         src = f.read()
     assert "kCGEventLeftMouseDragged" in src
-    # Still no right/scroll/keyboard.
+    # T19 added right down/up; still no right-drag, scroll or keyboard.
     assert "kCGEventRightMouseDragged" not in src
     assert "kCGEventScrollWheel" not in src
 

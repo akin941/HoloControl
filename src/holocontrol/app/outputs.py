@@ -12,7 +12,7 @@ from __future__ import annotations
 import contextlib
 import logging
 import math
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Protocol
 
 from holocontrol.capabilities import Capability, CapabilitySet
 from holocontrol.logging_setup import log_event
@@ -21,6 +21,19 @@ from holocontrol.platform.button import ButtonEmergency, compute_emergency
 
 if TYPE_CHECKING:
     from holocontrol.app.session import SessionFrame
+
+
+class _ButtonBackend(Protocol):
+    """Structural shape shared by the left and right button backends (T19):
+    real or dry-run, whichever physical button it drives. Down/up methods
+    are named differently per channel (left_down/left_up vs
+    right_down/right_up) and dispatched with getattr, so they are not part
+    of this protocol."""
+
+    @property
+    def disabled(self) -> bool: ...
+    def disable(self) -> None: ...
+    def close(self) -> None: ...
 
 # ------------------------------------------------------------------ #
 # Dry-run fakes (unchanged from the previous main.py implementation)
@@ -107,6 +120,37 @@ class DryRunButtonOutput:
         self._disabled = True
 
 
+class DryRunRightButtonOutput:
+    """In-memory RIGHT button backend for --real-cursor-dry-run (T19).
+
+    Mirrors ``DryRunButtonOutput`` but records right_down()/right_up().
+    """
+
+    def __init__(self) -> None:
+        self.events: list[str] = []
+        self._disabled = False
+        self._pos = (500.0, 500.0)
+
+    @property
+    def disabled(self) -> bool:
+        return self._disabled
+
+    def current_position_points(self) -> tuple[float, float]:
+        return self._pos
+
+    def right_down(self, click_state: int = 1) -> None:
+        self.events.append(f"RIGHT_DOWN({click_state})")
+
+    def right_up(self, click_state: int = 1) -> None:
+        self.events.append(f"RIGHT_UP({click_state})")
+
+    def disable(self) -> None:
+        self._disabled = True
+
+    def close(self) -> None:
+        self._disabled = True
+
+
 # ------------------------------------------------------------------ #
 # Emergency policy (pure)
 # ------------------------------------------------------------------ #
@@ -140,6 +184,7 @@ class RealOutput:
         self._button_enabled = bool(button_enabled)
         self._real_cursor = None
         self._real_button = None
+        self._real_right_button = None
         self._drag_gate = None
         self._capabilities = capabilities
         # Counts visible to the rest of the app; updated when each event is
@@ -163,7 +208,7 @@ class RealOutput:
         moment it just became disabled.
         """
         if capability is Capability.MOUSE_BUTTONS:
-            self.force_release(1)
+            self.force_release_all()
 
     # ------------------------------------------------------------------
     # Backend injection (called by the loop's setup phase)
@@ -175,6 +220,7 @@ class RealOutput:
         real_cursor,
         real_button,
         drag_gate,
+        real_right_button=None,
     ) -> None:
         """Inject the backends and drag gate built by the loop.
 
@@ -182,10 +228,28 @@ class RealOutput:
         Quartz availability, dry-run vs real).  RealOutput only owns the
         per-frame policy (move with gate, press/release, snap, emergency
         close), so injecting already-constructed backends is enough.
+        ``real_right_button`` (T19) is optional: absent unless
+        ``--real-right-button`` is active.
         """
         self._real_cursor = real_cursor
         self._real_button = real_button
+        self._real_right_button = real_right_button
         self._drag_gate = drag_gate
+
+    # -- button channel iteration (T19) ---------------------------------
+    # Every emergency/teardown path iterates this list instead of naming
+    # the left button, so adding the right button did not require copying
+    # the release/close block a second time.
+
+    def _button_channels(self) -> list[tuple[str, _ButtonBackend, str, str]]:
+        """(name, backend, down_method_name, up_method_name) for every
+        configured button backend that exists right now."""
+        channels: list[tuple[str, _ButtonBackend, str, str]] = []
+        if self._real_button is not None:
+            channels.append(("left", self._real_button, "left_down", "left_up"))
+        if self._real_right_button is not None:
+            channels.append(("right", self._real_right_button, "right_down", "right_up"))
+        return channels
 
     def set_cursor_geometry(self, geometry) -> None:
         """Inject the desktop geometry used by the dry-run cursor.
@@ -256,6 +320,34 @@ class RealOutput:
             self._real_button.disable()
             raise
 
+    def press_right(self, click_state: int = 1) -> None:
+        """T19: right-button DOWN. Always clickState=1 -- there is no
+        double right-click."""
+        if self._real_right_button is None:
+            return
+        if self._capabilities is not None and not self._capabilities.is_enabled(
+            Capability.MOUSE_BUTTONS
+        ):
+            return
+        try:
+            self._real_right_button.right_down(click_state=click_state)
+        except Exception:
+            self._real_right_button.disable()
+            raise
+
+    def release_right(self, click_state: int = 1) -> None:
+        if self._real_right_button is None:
+            return
+        if self._capabilities is not None and not self._capabilities.is_enabled(
+            Capability.MOUSE_BUTTONS
+        ):
+            return
+        try:
+            self._real_right_button.right_up(click_state=click_state)
+        except Exception:
+            self._real_right_button.disable()
+            raise
+
     def snap(self, position: tuple[float, float]) -> None:
         """Snap the second click onto ``position``.  No-op if no backend."""
         if self._real_cursor is None:
@@ -268,7 +360,13 @@ class RealOutput:
     # -- emergency release and shutdown --------------------------------
 
     def force_release(self, click_state: int) -> None:
-        """Single best-effort release for the safety path.  Never raises."""
+        """Single best-effort LEFT release for the safety path.  Never raises.
+
+        Kept as the single-channel entry point for API stability (existing
+        callers pass the left channel's clickState); ``force_release_all``
+        is the T19 multi-channel version used by capability revocation and
+        teardown, where every button gets released regardless of clickState.
+        """
         if self._real_button is None:
             return
         with contextlib.suppress(Exception):
@@ -276,6 +374,22 @@ class RealOutput:
             # is best-effort here.
             self._real_button.left_up(click_state=click_state)
         self._real_button.disable()
+
+    def force_release_all(self, click_states: dict[str, int] | None = None) -> None:
+        """Best-effort release of every configured button channel (T19).
+
+        Iterates ``_button_channels()`` instead of naming the left button,
+        so this list grows (or the right button disappears) without any
+        emergency/teardown path needing a second copy of the release logic.
+        ``click_states`` overrides the default clickState=1 per channel name
+        (only the left channel ever carries double-click semantics; the
+        right channel is always 1).
+        """
+        click_states = click_states or {}
+        for name, backend, _down_name, up_name in self._button_channels():
+            with contextlib.suppress(Exception):
+                getattr(backend, up_name)(click_states.get(name, 1))
+            backend.disable()
 
     def apply(self, frame: SessionFrame, real_frame) -> None:
         """Perform the decisions in ``frame`` in the required order.
@@ -293,13 +407,24 @@ class RealOutput:
         never emits them while the gate is closed -- so only movement needs
         the check here.
         """
-        # 1. Movement (through drag gate when button is down)
-        if frame.output_allowed and frame.cursor.movement_state == "MOVING":
+        # 1. Movement (through drag gate when button is down). T19: there is
+        # no right-drag event, so movement is fully suppressed -- not just
+        # drag-gated -- while the right button is down, so a context menu
+        # opens exactly where the user aimed instead of sliding away.
+        if (
+            frame.output_allowed
+            and frame.cursor.movement_state == "MOVING"
+            and frame.right_button_state != "DOWN"
+        ):
             dragged = frame.button_state == "DOWN"
             if real_frame is not None and real_frame.emit:
                 self.move(real_frame.delta_points, dragged=dragged)
 
-        # 2. Emergency release
+        # 2. Emergency release. Both channels are released defensively --
+        # harmless if a channel was never down, same as the always-release
+        # pattern close() already uses -- but only the left channel's
+        # clickState matters (it can be mid-double-click); the right
+        # channel never carries double-click state.
         if frame.emergency:
             log_event(
                 "safety",
@@ -308,7 +433,7 @@ class RealOutput:
                 click_state=frame.click_state,
                 seq=frame.seq,
             )
-            self.force_release(frame.click_state)
+            self.force_release_all({"left": frame.click_state})
 
         # 3. Snap (for promoted double-click) - must happen before press
         if frame.snapped and frame.snap_to is not None:
@@ -320,13 +445,29 @@ class RealOutput:
         elif frame.button_event == "LEFT_UP":
             self.release(frame.click_state)
 
+        if frame.right_button_event == "LEFT_DOWN":
+            # ButtonEvent has no separate RIGHT_DOWN/UP member: T19 reuses
+            # the same enum for the right ButtonController, so its event
+            # strings are still "LEFT_DOWN"/"LEFT_UP" even though this is
+            # the right-button decision. See SessionFrame.right_button_event.
+            self.press_right()
+        elif frame.right_button_event == "LEFT_UP":
+            self.release_right()
+
     def close(self) -> None:
-        """Release a held button, then close both backends.  Never raises."""
-        if self._real_button is not None and not self._real_button.disabled:
-            self.force_release(1)
-        if self._real_button is not None:
+        """Release every held button, then close both backends. Never raises.
+
+        Iterates ``_button_channels()`` (T19) instead of naming the left
+        button, so the right button gets the identical release-then-close
+        sequence without a second copy of this method.
+        """
+        for _name, backend, _down_name, up_name in self._button_channels():
+            if not backend.disabled:
+                with contextlib.suppress(Exception):
+                    getattr(backend, up_name)(1)
+                backend.disable()
             with contextlib.suppress(Exception):
-                self._real_button.close()
+                backend.close()
         if self._real_cursor is not None:
             with contextlib.suppress(Exception):
                 self._real_cursor.close()

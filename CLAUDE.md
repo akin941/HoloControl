@@ -79,9 +79,10 @@ first thing to learn when something feels wrong.
    Re-verify before any bump.
 2. **OS input is opt-in and minimal**: only `platform/macos_cursor.py` may
    import Quartz; it is lazily imported and used only behind `--real-cursor` /
-   `--real-left-button`. Allowed calls today: cursor warp, left down/up/dragged,
-   click-state field. No keyboard, scroll, right button, global event taps or
-   `pyautogui` without an explicit roadmap step and a safety review.
+   `--real-left-button` / `--real-right-button` (T19). Allowed calls today:
+   cursor warp, left down/up/dragged, right down/up (no right-drag),
+   click-state field. No keyboard, scroll, global event taps or `pyautogui`
+   without an explicit roadmap step and a safety review.
 3. **Never a stuck button / never a jump**: every hand-loss, ownership switch,
    mapping guard, backend failure and shutdown path must release the button and
    must not warp the cursor. Real output starts UNARMED and baselines first.

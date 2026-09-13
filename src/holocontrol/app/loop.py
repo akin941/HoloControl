@@ -18,7 +18,12 @@ import numpy as np
 
 from holocontrol import config
 from holocontrol.app.metrics import SessionMetrics
-from holocontrol.app.outputs import DryRunButtonOutput, DryRunCursorOutput, RealOutput
+from holocontrol.app.outputs import (
+    DryRunButtonOutput,
+    DryRunCursorOutput,
+    DryRunRightButtonOutput,
+    RealOutput,
+)
 from holocontrol.app.session import Session
 from holocontrol.capabilities import Capability, CapabilitySet
 from holocontrol.cursor import TargetPanel, VirtualDragDemo
@@ -47,6 +52,7 @@ def run_loop(
     real_cursor: bool = False,
     real_cursor_dry_run: bool = False,
     real_left_click: bool = False,
+    real_right_click: bool = False,
     trace_path: str | None = None,
     control_gate_enabled: bool = True,
     engage_on_start: bool = False,
@@ -159,13 +165,14 @@ def run_loop(
     capabilities = CapabilitySet()
     if real_mode_active:
         capabilities.request({Capability.CURSOR_MOVE: True})
-        if real_left_click:
+        if real_left_click or real_right_click:
             capabilities.request({Capability.MOUSE_BUTTONS: True}, confirmed=True)
 
     session = Session(
         profile=profile,
         mirror=mirror_preview,
         button_enabled=real_left_click,
+        right_button_enabled=real_right_click,
         gate=gate,
         capabilities=capabilities,
     )
@@ -236,6 +243,33 @@ def run_loop(
             log_event("output", f"real button init failed: {exc}", level=logging.ERROR)
             button_backend = None
 
+    # -- T19 real RIGHT MOUSE BUTTON (thumb-to-middle pinch) ----------------
+    # A separate explicit opt-in on top of --real-cursor; independent of the
+    # left button so either can run alone.
+    right_button_backend = None
+    right_button_enabled = real_right_click and real_mode_active
+    if right_button_enabled:
+        try:
+            from holocontrol.platform.macos_cursor import MacOSRightButtonOutput
+
+            right_button_backend = (
+                DryRunRightButtonOutput() if real_cursor_dry_run else MacOSRightButtonOutput()
+            )
+            print(f"REAL RIGHT BUTTON ENABLED"
+                  f"{' [DRY RUN]' if real_cursor_dry_run else ''}")
+            log_event("output", "real right button initialized", dry_run=real_cursor_dry_run)
+        except Exception as exc:
+            print(f"real right button unavailable, right button output DISABLED: {exc}",
+                  file=sys.stderr)
+            log_event("output", f"real right button init failed: {exc}", level=logging.ERROR)
+            right_button_backend = None
+
+    right_button_latch: ButtonDebugLatch | None = (
+        ButtonDebugLatch(display_seconds=config.CURSOR_BUTTON_LAST_EVENT_DISPLAY_SECONDS)
+        if right_button_enabled
+        else None
+    )
+
     drag_gate: DragGate | None = None
     if button_enabled:
         from holocontrol.platform import DragGate
@@ -249,6 +283,7 @@ def run_loop(
     real_output.install(
         real_cursor=real_backend,
         real_button=button_backend,
+        real_right_button=right_button_backend,
         drag_gate=drag_gate,
     )
     real_output.set_capabilities(capabilities)
@@ -295,6 +330,7 @@ def run_loop(
                 },
                 "real_cursor": bool(real_cursor),
                 "real_left_button": bool(real_left_click),
+                "real_right_button": bool(real_right_click),
             },
         )
         print(f"TRACE RECORDING -> {trace_path} (numbers only, no images)")
@@ -518,6 +554,8 @@ def run_loop(
 
             # Refresh display state each frame from SessionFrame
             button_state_label = sf.button_state
+            right_button_state_label = sf.right_button_state
+            right_button_down_age_ms = sf.right_down_age_ms
             button_down_age_ms = sf.down_age_ms
             button_drag_dist = sf.drag_distance_points
             current_click_state = sf.click_state
@@ -538,6 +576,32 @@ def run_loop(
             button_up_count = 0
             button_emergency_count = 0
             drag_event_count = 0
+            right_button_last_event = "NONE"
+            right_button_down_count = 0
+            right_button_up_count = 0
+            right_button_emergency_count = 0
+
+            if session.right_button is not None and right_button_latch is not None:
+                # Mirrors the left-button latch update just below, for the
+                # thumb-to-middle (T19) channel.
+                if sf.right_button_event in ("LEFT_DOWN", "LEFT_UP"):
+                    # ButtonEvent has no RIGHT_DOWN/RIGHT_UP members -- the
+                    # right ButtonController reuses the same generic enum,
+                    # see SessionFrame.right_button_event.
+                    label = (
+                        "WOULD_DOWN" if sf.right_button_event == "LEFT_DOWN" and real_cursor_dry_run
+                        else "WOULD_UP" if sf.right_button_event == "LEFT_UP" and real_cursor_dry_run
+                        else sf.right_button_event
+                    )
+                    right_button_latch.record(label, 0.0, 0.0, time.monotonic())
+                elif sf.emergency:
+                    right_button_latch.record("EMERGENCY_UP", 0.0, 0.0, time.monotonic())
+
+                view = right_button_latch.view(time.monotonic())
+                right_button_last_event = view.event if view is not None else "NONE"
+                right_button_down_count = right_button_latch.down_count
+                right_button_up_count = right_button_latch.up_count
+                right_button_emergency_count = right_button_latch.emergency_count
 
             if session.button is not None and button_latch is not None:
                 # Update button_latch from SessionFrame events
@@ -592,6 +656,8 @@ def run_loop(
                     "button_state": button_state_label,
                     "click_state": current_click_state,
                     "double_click_reason": dbl_reason,
+                    "right_button_state": right_button_state_label,
+                    "middle_pinch_state": primary.middle_pinch_state if primary is not None else "",
                 })
 
                 # Camera preview: off unless toggled via the control API,
@@ -700,6 +766,13 @@ def run_loop(
                 gate_output_allowed=sf.output_allowed,
                 gate_progress=sf.gate_progress,
                 gate_hint=sf.gate_hint,
+                right_button_enabled=right_button_enabled,
+                right_button_state=right_button_state_label,
+                right_button_last_event=right_button_last_event,
+                right_button_down_age_ms=right_button_down_age_ms,
+                right_button_down_count=right_button_down_count,
+                right_button_up_count=right_button_up_count,
+                right_button_emergency_count=right_button_emergency_count,
             )
             cv2.imshow(config.WINDOW_NAME, annotated)
             key = cv2.waitKey(1) & 0xFF

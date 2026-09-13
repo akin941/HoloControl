@@ -43,14 +43,25 @@ uv run holocontrol --cursor-debug \
   --real-cursor \
   --real-left-button \
   --pinch-profile pinch_profile_mp01021.json
+
+# 4) + RIGHT BUTTON (T19, thumb-to-middle pinch; needs a profile with
+#    middle-pinch calibration -- see --pinch-calibrate below):
+uv run holocontrol --cursor-debug \
+  --real-cursor \
+  --real-left-button \
+  --real-right-button \
+  --pinch-profile pinch_profile_mp01021.json
 ```
 
 `--real-cursor-dry-run` runs the full pipeline but posts no CGEvent (good
 for validating the mapping before the real cursor is on the line).
-`--real-left-click` is kept as an alias for `--real-left-button`.  Both
-require `--real-cursor` and are rejected otherwise.  Quit with `q` or `Esc`
-in the debug window or with Ctrl-C; the held button is released first, so
-nothing is left stuck.
+`--real-left-click` is kept as an alias for `--real-left-button`.  All three
+button/movement flags require `--real-cursor` (or the dry-run) and are
+rejected otherwise; `--real-right-button` is additionally rejected unless
+the loaded profile has middle-pinch calibration (T19), since a wrongly
+tuned right click would open context menus at random.  Quit with `q` or
+`Esc` in the debug window or with Ctrl-C; any held button is released
+first, so nothing is left stuck.
 
 ## Permissions
 
@@ -72,12 +83,12 @@ nothing is left stuck.
   source and the cached file is re-verified on every run.
 - **OS input is opt-in and minimal.** Phases 1–3 import no Quartz or
   Accessibility APIs.  Phase 4 adds a single, opt-in path
-  (`pyobjc-framework-quartz==11.1`) that posts only cursor-warp, left
-  mouse down, left mouse up, and `kCGEventLeftMouseDragged` events; no
-  right-click, scroll, keyboard, global hooks, or `pyautogui`.
-- **The button is never left stuck.** Every hand-loss, ownership-switch,
+  (`pyobjc-framework-quartz==11.1`) that posts only cursor-warp, left mouse
+  down/up, `kCGEventLeftMouseDragged`, and (T19) right mouse down/up events;
+  there is no right-drag, scroll, keyboard, global hook, or `pyautogui`.
+- **Neither button is ever left stuck.** Every hand-loss, ownership-switch,
   mapping-error, output-disable, backend-failure, and shutdown path forces a
-  single best-effort `LEFT_UP` before teardown.
+  best-effort UP on both the left and right button before teardown.
 - **Real output starts UNARMED** and baselines to the current real cursor
   position before the first event is posted, so launch never moves the
   pointer.
