@@ -136,6 +136,7 @@ def run_loop(
     metrics = SessionMetrics()
     last_sequence = -1
     prev_frame_t: float | None = None
+    last_preview_encode_t = 0.0
 
     # -- Phase 4.0 real cursor output (movement only) ----------------------
     real_driver = None
@@ -554,6 +555,51 @@ def run_loop(
             latency_meter.update(duration_ms)
             gesture_latency_meter.update(gesture_duration_ms)
             cursor_latency_meter.update(cursor_duration_ms)
+
+            if control_bridge is not None:
+                # Polling, not a push stream (SSE is deferred to T28): a page
+                # asking for this every 200-300ms is simple, needs no extra
+                # infrastructure, and is plenty for a debug view. Numbers
+                # only -- no landmark coordinates, matching the log's own
+                # privacy rule even though this channel is not the logger.
+                control_bridge.publish_telemetry({
+                    "fps": round(fps_tracker.fps, 1),
+                    "control_hand": cursor_snapshot.control_hand,
+                    "pose": primary.pose.value if primary is not None else "NONE",
+                    "action": primary.action.value if primary is not None else "NONE",
+                    "pinch_state": primary.pinch_state if primary is not None else "",
+                    "cursor_active": cursor_snapshot.active,
+                    "movement_state": cursor_snapshot.movement_state,
+                    "control_state": sf.control_state,
+                    "output_allowed": sf.output_allowed,
+                    "gate_progress": round(sf.gate_progress, 2),
+                    "gate_hint": sf.gate_hint,
+                    "button_state": button_state_label,
+                    "click_state": current_click_state,
+                    "double_click_reason": dbl_reason,
+                })
+
+                # Camera preview: off unless toggled via the control API,
+                # throttled to PREVIEW_FPS regardless of the camera's own
+                # rate, downscaled, and never written to disk or the trace --
+                # it exists only in this in-memory hand-off for the page to
+                # poll while explicitly enabled.
+                if control_bridge.preview_enabled():
+                    if t - last_preview_encode_t >= 1.0 / config.PREVIEW_FPS:
+                        last_preview_encode_t = t
+                        h, w = display_frame.shape[:2]
+                        scale = config.PREVIEW_WIDTH / w
+                        small = cv2.resize(
+                            display_frame, (config.PREVIEW_WIDTH, max(1, int(h * scale)))
+                        )
+                        ok, buf = cv2.imencode(
+                            ".jpg", small,
+                            [cv2.IMWRITE_JPEG_QUALITY, config.PREVIEW_JPEG_QUALITY],
+                        )
+                        if ok:
+                            control_bridge.publish_preview(buf.tobytes())
+                else:
+                    last_preview_encode_t = 0.0
 
             if trace_writer is not None:
                 trace_writer.write_frame(

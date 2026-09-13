@@ -14,8 +14,15 @@ Every method takes a lock and returns a copy, never a live reference.
 from __future__ import annotations
 
 import threading
+import time
 from dataclasses import dataclass
 from typing import Any
+
+#: A preview nobody has fetched in this long auto-disables, so a forgotten
+#: browser tab does not keep the camera encoding and publishing frames
+#: indefinitely.  Enforced lazily in preview_enabled() rather than by a
+#: background timer: the loop already calls it once per frame.
+PREVIEW_IDLE_SECONDS = 120.0
 
 
 @dataclass(frozen=True)
@@ -32,6 +39,8 @@ class ControlBridge:
         self._state: dict[str, Any] = {}
         self._telemetry: dict[str, Any] = {}
         self._preview: bytes | None = None
+        self._preview_enabled = False
+        self._preview_last_read: float = 0.0
         self._queue: list[PendingRequest] = []
         self._results: dict[str, dict[str, Any]] = {}
         self._result_order: list[str] = []
@@ -61,8 +70,35 @@ class ControlBridge:
             self._preview = jpeg
 
     def preview(self) -> bytes | None:
+        """Read the latest preview frame.  Marks it as just-fetched, which
+        is what keeps ``preview_enabled()`` from timing out while a page is
+        actually polling for frames."""
         with self._lock:
+            self._preview_last_read = time.monotonic()
             return self._preview
+
+    def set_preview_enabled(self, enabled: bool) -> None:
+        """Toggle preview encoding.  Safe to call from the HTTP thread: it
+        only flips a flag the loop reads, and starts (or stops) no camera
+        work itself."""
+        with self._lock:
+            self._preview_enabled = bool(enabled)
+            if enabled:
+                self._preview_last_read = time.monotonic()
+            else:
+                self._preview = None
+
+    def preview_enabled(self) -> bool:
+        """Called once per frame by the loop.  Auto-disables and returns
+        False once nothing has fetched a frame for PREVIEW_IDLE_SECONDS."""
+        with self._lock:
+            if not self._preview_enabled:
+                return False
+            if time.monotonic() - self._preview_last_read > PREVIEW_IDLE_SECONDS:
+                self._preview_enabled = False
+                self._preview = None
+                return False
+            return True
 
     # -- written by the server, drained by the frame loop -----------------
 

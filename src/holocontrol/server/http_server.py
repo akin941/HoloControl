@@ -202,6 +202,8 @@ def make_handler(
                 query = parse_qs(parsed.query)
                 since = int(query.get("since", ["0"])[0])
                 self._json(200, {"records": ring.records_since(since)})
+            elif parsed.path == "/api/preview/frame":
+                self._handle_preview_frame()
             else:
                 self._reject(404, "not found")
 
@@ -213,8 +215,35 @@ def make_handler(
                 return
             if parsed.path == "/api/capabilities":
                 self._handle_capabilities()
+            elif parsed.path == "/api/preview":
+                self._handle_preview_toggle()
             else:
                 self._reject(404, "not found")
+
+        def _handle_preview_frame(self) -> None:
+            """One JPEG image, not a multipart stream: a page polls this on
+            an interval (e.g. every 300ms via a refreshed <img src>), which
+            needs no extra infrastructure beyond what a single GET already
+            has.  404 while preview is off or no frame has been encoded yet,
+            so a page can treat "no image" as "nothing to show" rather than
+            an error."""
+            jpeg = bridge.preview()
+            if jpeg is None:
+                self._reject(404, "preview is off or no frame yet")
+                return
+            self.send_response(200)
+            self.send_header("Content-Type", "image/jpeg")
+            self.send_header("Content-Length", str(len(jpeg)))
+            self.send_header("Cache-Control", "no-store")
+            self.end_headers()
+            self.wfile.write(jpeg)
+
+        def _handle_preview_toggle(self) -> None:
+            body = self._read_json_body()
+            enabled = bool(body.get("enabled", False))
+            bridge.set_preview_enabled(enabled)
+            log_event("server", f"preview {'enabled' if enabled else 'disabled'} via API")
+            self._json(200, {"enabled": enabled})
 
         def _read_json_body(self) -> dict[str, Any]:
             length = int(self.headers.get("Content-Length", "0") or "0")

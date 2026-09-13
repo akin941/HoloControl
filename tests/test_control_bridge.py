@@ -107,3 +107,48 @@ def test_bridge_is_thread_safe_under_concurrent_publish_and_read():
     for t in threads:
         t.join()
     assert errors == []
+
+
+# ------------------------------------------------------------------ #
+# Preview toggle and idle timeout
+# ------------------------------------------------------------------ #
+
+def test_preview_disabled_by_default():
+    bridge = ControlBridge()
+    assert bridge.preview_enabled() is False
+
+
+def test_set_preview_enabled_true_then_false():
+    bridge = ControlBridge()
+    bridge.set_preview_enabled(True)
+    assert bridge.preview_enabled() is True
+    bridge.set_preview_enabled(False)
+    assert bridge.preview_enabled() is False
+
+
+def test_disabling_preview_clears_the_last_frame():
+    bridge = ControlBridge()
+    bridge.set_preview_enabled(True)
+    bridge.publish_preview(b"jpeg-bytes")
+    bridge.set_preview_enabled(False)
+    assert bridge.preview() is None
+
+
+def test_preview_auto_disables_after_the_idle_window():
+    import holocontrol.server.bridge as bridge_module
+
+    bridge = ControlBridge()
+    bridge.set_preview_enabled(True)
+    # Simulate the idle window having already elapsed since the last read.
+    bridge._preview_last_read -= (bridge_module.PREVIEW_IDLE_SECONDS + 1.0)
+    assert bridge.preview_enabled() is False
+
+
+def test_reading_the_preview_resets_the_idle_clock():
+    import holocontrol.server.bridge as bridge_module
+
+    bridge = ControlBridge()
+    bridge.set_preview_enabled(True)
+    bridge._preview_last_read -= (bridge_module.PREVIEW_IDLE_SECONDS - 1.0)
+    bridge.preview()  # a fetch: resets the clock
+    assert bridge.preview_enabled() is True

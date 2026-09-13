@@ -505,3 +505,20 @@ CONTROL_ENGAGE_MAX_SPEED: float = 0.15  # normalized units/sec, CursorSnapshot.v
 # the cursor clutch (CURSOR_FIST_CLUTCH_CONFIRM_FRAMES), so holding one this
 # long is an escalation of a gesture the user already knows, not a new one.
 CONTROL_DISENGAGE_HOLD_SECONDS: float = 1.5
+
+# ------------------------------------------------------------------ #
+# T27/T28: control-server camera preview (off unless toggled via the API)
+# ------------------------------------------------------------------ #
+
+# Downscaled width for the preview JPEG; height follows the source aspect
+# ratio.  This is a debug aid for a browser tab, not a video feed -- small
+# and infrequent is the point, not fidelity.
+PREVIEW_WIDTH: int = 320
+
+# The preview only re-encodes this often regardless of the camera's own
+# frame rate, so enabling it does not meaningfully compete with the
+# gesture/cursor pipeline for CPU.
+PREVIEW_FPS: float = 5.0
+
+# JPEG quality (0-100) for the preview encode.
+PREVIEW_JPEG_QUALITY: int = 60

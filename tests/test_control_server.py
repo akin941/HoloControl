@@ -278,3 +278,53 @@ def test_disabling_never_needs_confirm(server_with_drainer):
     assert status == 200
     assert any(c["capability"] == "cursor_move" for c in body["applied"])
     assert caps.is_enabled(Capability.CURSOR_MOVE) is False
+
+
+# ------------------------------------------------------------------ #
+# Preview
+# ------------------------------------------------------------------ #
+
+def _get_raw(cfg, path, *, token=None):
+    hdrs = {}
+    if token is not None:
+        hdrs["X-HoloControl-Token"] = token
+    req = Request(_url(cfg, path), headers=hdrs)
+    try:
+        with urlopen(req, timeout=2.0) as resp:
+            return resp.status, resp.read(), dict(resp.headers)
+    except HTTPError as exc:
+        return exc.code, exc.read(), dict(exc.headers)
+
+
+def test_preview_frame_is_404_until_enabled(server):
+    _httpd, cfg, _bridge, _ring = server
+    status, _body, _ = _get_raw(cfg, "/api/preview/frame", token=cfg.token)
+    assert status == 404
+
+
+def test_enabling_preview_via_api_updates_the_bridge(server):
+    _httpd, cfg, bridge, _ring = server
+    status, body, _ = _post(cfg, "/api/preview", {"enabled": True}, token=cfg.token)
+    assert status == 200
+    assert body == {"enabled": True}
+    assert bridge.preview_enabled() is True
+
+
+def test_preview_frame_returns_the_published_jpeg(server):
+    _httpd, cfg, bridge, _ring = server
+    bridge.set_preview_enabled(True)
+    bridge.publish_preview(b"\xff\xd8fake-jpeg-bytes")
+    status, body, headers = _get_raw(cfg, "/api/preview/frame", token=cfg.token)
+    assert status == 200
+    assert body == b"\xff\xd8fake-jpeg-bytes"
+    assert headers["Content-Type"] == "image/jpeg"
+
+
+def test_disabling_preview_via_api_clears_the_frame(server):
+    _httpd, cfg, bridge, _ring = server
+    bridge.set_preview_enabled(True)
+    bridge.publish_preview(b"\xff\xd8fake-jpeg-bytes")
+    status, _body, _ = _post(cfg, "/api/preview", {"enabled": False}, token=cfg.token)
+    assert status == 200
+    status2, _body2, _ = _get_raw(cfg, "/api/preview/frame", token=cfg.token)
+    assert status2 == 404
