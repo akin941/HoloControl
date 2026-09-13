@@ -165,6 +165,7 @@ dependencies = [
     { name = "mediapipe" },
     { name = "numpy" },
     { name = "opencv-contrib-python" },
+    { name = "pyobjc-framework-cocoa" },
     { name = "pyobjc-framework-quartz" },
 ]
 
@@ -181,6 +182,7 @@ requires-dist = [
     { name = "mypy", marker = "extra == 'dev'", specifier = ">=1.11" },
     { name = "numpy", specifier = "==1.26.4" },
     { name = "opencv-contrib-python", specifier = "==4.10.0.84" },
+    { name = "pyobjc-framework-cocoa", specifier = "==12.2.2" },
     { name = "pyobjc-framework-quartz", specifier = "==11.1" },
     { name = "pytest", marker = "extra == 'dev'", specifier = ">=8" },
     { name = "ruff", marker = "extra == 'dev'", specifier = ">=0.6" },

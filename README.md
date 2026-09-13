@@ -76,6 +76,33 @@ saved profile when their stages are not separable, and the matching feature
 then refuses to run.  Quit with `q` or `Esc` in the debug window or with
 Ctrl-C; any held button is released first, so nothing is left stuck.
 
+### Headless mode and the status HUD (T21)
+
+```bash
+# No preview window; an always-on-top HUD shows the control state instead:
+uv run holocontrol --headless \
+  --real-cursor \
+  --real-left-button \
+  --pinch-profile pinch_profile_mp01021.json
+```
+
+`--headless` runs with no OpenCV window (and never imports the debug-view
+module that draws one); `--cursor-debug` / `--gesture-debug` exist only to
+draw in that window, so they are rejected together with `--headless`.
+Quitting has no `q`/`Esc` to press, so both Ctrl-C (SIGINT) and `kill`
+(SIGTERM, the default a process supervisor sends) now exit through the same
+safety teardown that releases any held button — a signal handler only sets
+a flag; the actual release always happens on the main thread. The terminal
+prints a status line that rewrites in place (suppressed entirely when
+stdout is not a TTY, so a log file never fills with control characters).
+
+The HUD (`--hud` / `--no-hud`, default: on in `--headless` with real output)
+is a small always-on-top AppKit panel showing the same control state as the
+debug window's banner. It is borderless, never takes keyboard focus, never
+intercepts a click (`ignoresMouseEvents` is always true), and follows the
+user across Spaces. **It is windowing only** — it posts no events and needs
+no permission, unlike the button/scroll backends.
+
 ## Permissions
 
 - **Camera** is requested on the first run ("`python would like to access the
@@ -99,8 +126,12 @@ Ctrl-C; any held button is released first, so nothing is left stuck.
   (`pyobjc-framework-quartz==11.1`) that posts only cursor-warp, left mouse
   down/up, `kCGEventLeftMouseDragged`, (T19) right mouse down/up, and (T20)
   a line-unit scroll-wheel event; there is no right-drag, keyboard, global
-  hook, or `pyautogui`.  Scroll has no "held" OS state (a scroll post is
-  fire-and-forget), so instead it is bounded per frame -- capped
+  hook, or `pyautogui`.  `pyobjc-framework-cocoa==12.2.2` (T21, already a
+  transitive dependency of the Quartz package, now also declared directly)
+  is a **windowing** framework only, used by the status HUD
+  (`platform/macos_hud.py`) to draw a panel — it widens no input surface
+  and needs no new permission.  Scroll has no "held" OS state (a scroll post
+  is fire-and-forget), so instead it is bounded per frame -- capped
   independently in both the pure controller and the backend -- and requires
   its own calibration to run at all.
 - **Neither button is ever left stuck.** Every hand-loss, ownership-switch,

@@ -8,6 +8,7 @@ dependencies = [
     "opencv-contrib-python==4.10.0.84",
     "numpy==1.26.4",
     "pyobjc-framework-quartz==11.1",
+    "pyobjc-framework-cocoa==12.2.2",
 ]
 
 [project.optional-dependencies]

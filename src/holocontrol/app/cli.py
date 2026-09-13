@@ -280,6 +280,34 @@ def main(argv: list[str] | None = None) -> int:
         "is chosen automatically if it is taken)",
     )
     parser.add_argument(
+        "--headless",
+        action="store_true",
+        help="run without the preview window (no OpenCV UI, T21). Requires an "
+        "engage gesture to take control; quit with Ctrl-C (SIGTERM also exits "
+        "cleanly). Incompatible with --cursor-debug / --gesture-debug, which "
+        "exist only to draw in the window.",
+    )
+    parser.add_argument(
+        "--hud",
+        dest="hud",
+        action="store_true",
+        default=None,
+        help="show the always-on-top status HUD (T21). Default: on in "
+        "--headless with real output, off otherwise.",
+    )
+    parser.add_argument(
+        "--no-hud",
+        dest="hud",
+        action="store_false",
+        help="disable the always-on-top status HUD even if it would default on.",
+    )
+    parser.add_argument(
+        "--hud-corner",
+        choices=("top-right", "top-left", "bottom-right", "bottom-left"),
+        default="top-right",
+        help="screen corner for the HUD (default top-right)",
+    )
+    parser.add_argument(
         "--log-level",
         choices=("DEBUG", "INFO", "WARNING", "ERROR"),
         default="INFO",
@@ -296,6 +324,15 @@ def main(argv: list[str] | None = None) -> int:
     )
 
     args = parser.parse_args(argv)
+
+    if args.headless and (args.cursor_debug or args.gesture_debug):
+        print(
+            "error: --headless is incompatible with --cursor-debug / "
+            "--gesture-debug: those flags exist only to draw in the preview "
+            "window, which --headless does not open.",
+            file=sys.stderr,
+        )
+        sys.exit(2)
 
     logging.basicConfig(
         level=args.log_level,
@@ -517,6 +554,9 @@ def main(argv: list[str] | None = None) -> int:
             fake_output=args.fake_output,
             control_server=args.control_server,
             control_port=args.control_port,
+            headless=args.headless,
+            hud=args.hud,
+            hud_corner=args.hud_corner,
         )
     )
 

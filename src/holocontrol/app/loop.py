@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import contextlib
 import logging
+import signal
 import sys
 import threading
 import time
@@ -17,6 +18,7 @@ import time
 import numpy as np
 
 from holocontrol import config
+from holocontrol.app.headless import format_status_line, make_stop_signal_handler, print_status_line
 from holocontrol.app.metrics import SessionMetrics
 from holocontrol.app.outputs import (
     DryRunButtonOutput,
@@ -38,8 +40,8 @@ from holocontrol.platform import (
 from holocontrol.stats import LatencyMeter, RateTracker
 from holocontrol.trace import TraceWriter, build_frame_record
 from holocontrol.vision.camera import Camera, CameraError
-from holocontrol.vision.debug_view import DebugView
 from holocontrol.vision.hand_tracker import HandTracker
+from holocontrol.vision.renderer import select_renderer
 
 logger = logging.getLogger(__name__)
 
@@ -66,6 +68,9 @@ def run_loop(
     fake_output: bool = False,
     control_server: bool = False,
     control_port: int = 8765,
+    headless: bool = False,
+    hud: bool | None = None,
+    hud_corner: str = "top-right",
 ) -> int:
     """Blocking main loop. Returns a process exit code.
 
@@ -138,13 +143,35 @@ def run_loop(
     gesture_latency_meter = LatencyMeter(alpha=0.2)
     cursor_latency_meter = LatencyMeter(alpha=0.2)
     output_latency_meter = LatencyMeter(alpha=0.2)
-    debug_view = DebugView(profile=profile)
+    renderer = select_renderer(headless=headless, profile=profile)
     cursor_targets = TargetPanel()
     cursor_drag = VirtualDragDemo()
     metrics = SessionMetrics()
     last_sequence = -1
     prev_frame_t: float | None = None
     last_preview_encode_t = 0.0
+
+    # -- T21: graceful shutdown on SIGINT/SIGTERM ---------------------------
+    # SIGINT already raises KeyboardInterrupt, which the try/finally below
+    # already handles; SIGTERM's default action terminates the process
+    # immediately with NO Python-level cleanup, which would leave a held
+    # button stuck. Both are unified onto one flag here so a supervisor
+    # sending SIGTERM (the common case for a headless/background process)
+    # gets the same safe teardown as Ctrl-C. The handler never touches the
+    # OS output itself -- it only sets a flag; the main thread's own loop
+    # (and its existing `finally` block) does the actual release.
+    stop_requested = threading.Event()
+    _stop_handler = make_stop_signal_handler(stop_requested)
+    prev_sigint = signal.signal(signal.SIGINT, _stop_handler)
+    prev_sigterm = signal.signal(signal.SIGTERM, _stop_handler)
+
+    if headless:
+        print(
+            "HEADLESS MODE: no preview window. Hold an open palm still to "
+            "engage, a fist to disengage. Ctrl-C to quit."
+        )
+
+    last_status_print_t = 0.0
 
     # -- Phase 4.0 real cursor output (movement only) ----------------------
     real_driver = None
@@ -160,6 +187,22 @@ def run_loop(
         from holocontrol.control_gate import ControlGate
 
         gate = ControlGate(engaged=engage_on_start)
+
+    # -- T21: always-on-top status HUD --------------------------------------
+    # Default: on in headless mode with real output (that combination is
+    # exactly the case with no other visible indicator of control state),
+    # off otherwise. An explicit --hud/--no-hud always wins.
+    hud_wanted = hud if hud is not None else (headless and real_mode_active)
+    status_hud = None
+    if hud_wanted:
+        try:
+            from holocontrol.platform.macos_hud import MacOSHud
+
+            status_hud = MacOSHud(corner=hud_corner)
+        except Exception as exc:
+            print(f"HUD unavailable, continuing without it: {exc}", file=sys.stderr)
+            log_event("output", f"HUD init failed: {exc}", level=logging.ERROR)
+            status_hud = None
 
     # T26: the capability set is always constructed (cheap, pure) and seeded
     # from the same flags that used to be the only source of truth, so a run
@@ -429,6 +472,9 @@ def run_loop(
     exit_code = 0
     try:
         while True:
+            if stop_requested.is_set():
+                print("\nstop requested, shutting down")
+                break
             frame, t, sequence = source.latest()
             if frame is None or sequence == last_sequence:
                 if source.exhausted:
@@ -446,7 +492,7 @@ def run_loop(
                     pass
                 else:
                     time.sleep(0.002)
-                key = cv2.waitKey(1) & 0xFF
+                key = renderer.poll_key()
                 if key in (ord("q"), 27):
                     break
                 continue
@@ -757,7 +803,7 @@ def run_loop(
                     )
                 )
 
-            annotated = debug_view.draw(
+            annotated = renderer.draw(
                 display_frame,
                 display_hands,
                 readings,
@@ -810,8 +856,36 @@ def run_loop(
                 scroll_pending_y=session.scroll.pending_y if session.scroll is not None else 0.0,
                 scroll_capped=sf.scroll_capped,
             )
-            cv2.imshow(config.WINDOW_NAME, annotated)
-            key = cv2.waitKey(1) & 0xFF
+            renderer.show(annotated)
+            key = renderer.poll_key()
+
+            if status_hud is not None:
+                with contextlib.suppress(Exception):
+                    status_hud.update(
+                        state=sf.control_state if gate_active else "ENGAGED",
+                        hint=sf.gate_hint,
+                        progress=sf.gate_progress,
+                        fps=fps_tracker.fps,
+                        control_hand=cursor_snapshot.control_hand,
+                    )
+
+            # T21 A4: a rewriting terminal status line for headless users.
+            # print_status_line suppresses itself when stdout is not a TTY
+            # (a log file redirect must not fill with control characters);
+            # rate-limited here to at most twice a second.
+            if headless:
+                now_wall = time.monotonic()
+                if now_wall - last_status_print_t >= 0.5:
+                    last_status_print_t = now_wall
+                    line = format_status_line(
+                        state=sf.control_state if gate_active else "ENGAGED",
+                        fps=fps_tracker.fps,
+                        hand=cursor_snapshot.control_hand,
+                        clicks=button_down_count,
+                        scroll_state=sf.scroll_state if session.scroll is not None else "off",
+                    )
+                    print_status_line(line, sys.stdout)
+
             if key in (ord("q"), 27):
                 break
             if key == ord("1"):
@@ -832,6 +906,13 @@ def run_loop(
         logger.exception("unexpected error in vision loop")
         exit_code = 1
     finally:
+        if headless and sys.stdout.isatty():
+            sys.stdout.write("\n")
+            sys.stdout.flush()
+        with contextlib.suppress(Exception):
+            signal.signal(signal.SIGINT, prev_sigint)
+            signal.signal(signal.SIGTERM, prev_sigterm)
+
         # Stop the control server first: no request should be able to arrive
         # mid-teardown, after the safety releases below have already run.
         if control_httpd is not None:
@@ -870,7 +951,10 @@ def run_loop(
             )
         source.close()
         tracker.close()
-        cv2.destroyAllWindows()
+        renderer.close()
+        if status_hud is not None:
+            with contextlib.suppress(Exception):
+                status_hud.close()
 
         # Print session metrics summary
         for line in metrics.summary_lines():

@@ -738,3 +738,27 @@ def render(
         frame, hands, readings, fps, latency_ms, gesture_latency_ms,
         gesture_debug=gesture_debug,
     )
+
+
+class CvRenderer:
+    """Adapts DebugView + the OpenCV window calls to the renderer seam (T21).
+
+    This is the non-headless half of ``vision/renderer.select_renderer``;
+    it is the only place ``app/loop.py`` reaches for an actual window, so
+    choosing headless never has to import this class or this module.
+    """
+
+    def __init__(self, profile=None) -> None:
+        self._view = DebugView(profile=profile)
+
+    def draw(self, *args, **kwargs) -> np.ndarray:
+        return self._view.draw(*args, **kwargs)
+
+    def show(self, frame: np.ndarray) -> None:
+        cv2.imshow(config.WINDOW_NAME, frame)
+
+    def poll_key(self) -> int:
+        return cv2.waitKey(1) & 0xFF
+
+    def close(self) -> None:
+        cv2.destroyAllWindows()
