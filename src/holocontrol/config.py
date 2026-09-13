@@ -550,6 +550,55 @@ SCROLL_CONFIRM_FRAMES: int = 4
 SCROLL_HORIZONTAL_ENABLED: bool = False
 
 # ------------------------------------------------------------------ #
+# T29: Face perception (optional, off by default)
+# ------------------------------------------------------------------ #
+
+# Face inference runs on every Nth frame. Expressions change far more slowly
+# than hand contact, and the face pipeline is heavier (three MediaPipe
+# graphs vs the hand model's one), so matching the camera rate would cost
+# frame rate on the path that actually needs it. 6 gives about 5 Hz at
+# 30 fps, well above the rate at which an expression changes.
+FACE_DETECT_EVERY_N_FRAMES: int = 6
+
+# Confidence thresholds for the face model itself (mirrors the hand
+# tracker's MIN_DETECTION_CONFIDENCE / MIN_PRESENCE_CONFIDENCE /
+# MIN_TRACKING_CONFIDENCE naming and defaults).
+FACE_MIN_DETECTION_CONFIDENCE: float = 0.5
+FACE_MIN_PRESENCE_CONFIDENCE: float = 0.5
+FACE_MIN_TRACKING_CONFIDENCE: float = 0.5
+
+# After this many consecutive skipped/stale frames with no fresh detection,
+# `present` is forced False rather than continuing to report a held reading
+# for a face that may no longer be there. At FACE_DETECT_EVERY_N_FRAMES=6,
+# 18 frames of staleness is 3 detection cycles.
+FACE_MAX_STALE_FRAMES: int = 18
+
+# ------------------------------------------------------------------ #
+# T30: Context signals (attention / fatigue / expression) -- advisory only
+# ------------------------------------------------------------------ #
+
+CONTEXT_ATTENTION_MAX_YAW_DEGREES: float = 25.0
+CONTEXT_ATTENTION_MAX_PITCH_DEGREES: float = 20.0
+CONTEXT_ATTENTION_MIN_EYE_OPENNESS: float = 0.35
+# Seconds of continuous away-looking before attention is reported as lost.
+# Long enough that glancing at the keyboard does not count.
+CONTEXT_ATTENTION_AWAY_SECONDS: float = 2.0
+
+CONTEXT_FATIGUE_WINDOW_SECONDS: float = 180.0
+CONTEXT_BLINK_THRESHOLD: float = 0.5
+CONTEXT_BLINK_RATE_ELEVATED: float = 26.0  # blinks per minute
+
+# Expression classification mirrors the pose classifier's margin rule (T18):
+# an ambiguous reading produces NEUTRAL, not a coin flip.
+CONTEXT_EXPRESSION_MIN_SCORE: float = 0.4
+CONTEXT_EXPRESSION_MIN_MARGIN: float = 0.15
+
+# How long a proposed transition (fatigue level, expression) must hold
+# before it is committed and an event is logged, so a single noisy frame
+# does not produce a pair of events.
+CONTEXT_EVENT_DEBOUNCE_SECONDS: float = 1.0
+
+# ------------------------------------------------------------------ #
 # T27/T28: control-server camera preview (off unless toggled via the API)
 # ------------------------------------------------------------------ #
 

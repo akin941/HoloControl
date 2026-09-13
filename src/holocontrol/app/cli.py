@@ -161,6 +161,21 @@ def main(argv: list[str] | None = None) -> int:
         "never images) for offline analysis and replay",
     )
     parser.add_argument(
+        "--trace-face",
+        action="store_true",
+        help="also write face perception values into the trace (T29). Requires "
+        "--trace; the default trace never includes face data, even while face "
+        "tracking is running, regardless of this flag.",
+    )
+    parser.add_argument(
+        "--face-tracking",
+        action="store_true",
+        help="start with face perception on (T29): 478-landmark face model, "
+        "off by default, needs confirmation to enable -- this flag IS that "
+        "confirmation, same as --real-left-button confirms mouse_buttons. "
+        "Numbers only; never an image, never drives input.",
+    )
+    parser.add_argument(
         "--save-profile",
         type=str,
         default=None,
@@ -325,6 +340,14 @@ def main(argv: list[str] | None = None) -> int:
 
     args = parser.parse_args(argv)
 
+    if args.trace_face and not args.trace:
+        print(
+            "error: --trace-face requires --trace (it adds a field to that "
+            "trace; it does not record on its own).",
+            file=sys.stderr,
+        )
+        sys.exit(2)
+
     if args.headless and (args.cursor_debug or args.gesture_debug):
         print(
             "error: --headless is incompatible with --cursor-debug / "
@@ -413,18 +436,23 @@ def main(argv: list[str] | None = None) -> int:
                 caps.request({Capability.MOUSE_BUTTONS: True}, confirmed=True)
             if args.real_scroll:
                 caps.request({Capability.SCROLL: True}, confirmed=True)
+        if args.face_tracking:
+            caps.request({Capability.FACE_TRACKING: True}, confirmed=True)
         print("Effective capabilities (as seeded by the other flags):")
         for cap, enabled in caps.as_dict().items():
             note = ""
             if cap == "mouse_buttons" and not enabled:
-                note = "  (needs confirmation to enable; --real-left-button confirms it)"
+                note = "  (needs confirmation to enable; --real-left-button/--real-right-button confirms it)"
+            elif cap == "scroll" and not enabled:
+                note = "  (needs confirmation to enable; --real-scroll confirms it)"
             elif cap == "face_tracking" and not enabled:
-                note = "  (needs confirmation to enable; not wired to any flag yet, T29)"
+                note = "  (needs confirmation to enable; --face-tracking confirms it, T29)"
             print(f"  {cap:<15} {'on' if enabled else 'off'}{note}")
         print(
-            "\nNo control server exists yet (T27): this snapshot cannot change "
-            "while the program runs. It documents the same policy a future "
-            "control UI will enforce."
+            "\nThis snapshot is what the process would start with; the control "
+            "server (--control-server, T27) can change any of these at runtime "
+            "-- MOUSE_BUTTONS, SCROLL and FACE_TRACKING still need confirmation "
+            "there too."
         )
         return 0
 
@@ -557,6 +585,8 @@ def main(argv: list[str] | None = None) -> int:
             headless=args.headless,
             hud=args.hud,
             hud_corner=args.hud_corner,
+            face_tracking=args.face_tracking,
+            trace_face=args.trace_face,
         )
     )
 

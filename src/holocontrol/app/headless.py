@@ -10,14 +10,22 @@ from typing import IO, Any
 
 
 def format_status_line(
-    *, state: str, fps: float, hand: str | None, clicks: int, scroll_state: str,
+    *,
+    state: str,
+    fps: float,
+    hand: str | None,
+    clicks: int,
+    scroll_state: str,
+    face_active: bool = False,
 ) -> str:
     """Render the one-line headless status text (no leading \\r; the caller
     decides how/whether to write it)."""
     hand_label = hand or "-"
+    face_label = "ON" if face_active else "off"
     return (
         f"[{state:<11}]  fps {fps:4.1f}  hand {hand_label:<5}  "
-        f"clicks {clicks:<4}  scroll {scroll_state.lower():<8}          ^C to quit"
+        f"clicks {clicks:<4}  scroll {scroll_state.lower():<8}  "
+        f"face {face_label:<3}          ^C to quit"
     )
 
 

@@ -165,6 +165,16 @@ table.kv td:last-child { font-family: var(--mono); text-align: right; }
   <table class="kv" id="signals"></table>
 </section>
 
+<section class="panel" id="contextPanel">
+  <h2>Context <span class="hint" id="contextOffLabel" hidden>(face tracking off)</span></h2>
+  <table class="kv" id="contextTable"></table>
+  <div class="hint">
+    Advisory only -- attention, fatigue and expression never affect the
+    mouse. Fatigue is a coarse blink-rate heuristic, not a medical or
+    safety signal.
+  </div>
+</section>
+
 <section class="panel">
   <h2>Camera preview</h2>
   <div class="preview-toggle">
@@ -349,6 +359,31 @@ table.kv td:last-child { font-family: var(--mono); text-align: right; }
     }).join("");
   }
 
+  function renderContext(t) {
+    var panel = document.getElementById("contextPanel");
+    var offLabel = document.getElementById("contextOffLabel");
+    var table = document.getElementById("contextTable");
+    var active = !!t.face_tracking_active;
+    panel.style.opacity = active ? "1" : "0.45";
+    offLabel.hidden = active;
+    var c = t.context || {};
+    var mins = Math.floor((c.attention_seconds || 0) / 60);
+    var secs = Math.floor((c.attention_seconds || 0) % 60);
+    var rows = [
+      ["attention", (c.attention || "UNKNOWN") + "  (" + mins + "m " + secs + "s)"],
+      [
+        "fatigue",
+        (c.fatigue || "UNKNOWN") + "   blink rate " + (c.blink_rate_per_minute || 0) +
+        "/min, openness trend " + (c.eye_openness_trend >= 0 ? "+" : "") + (c.eye_openness_trend || 0),
+      ],
+      ["expression", c.expression || "NEUTRAL"],
+      ["confidence", (c.confidence != null ? c.confidence : 0)],
+    ];
+    table.innerHTML = rows.map(function (r) {
+      return "<tr><td>" + r[0] + "</td><td>" + r[1] + "</td></tr>";
+    }).join("");
+  }
+
   // -- preview ------------------------------------------------------------
 
   var previewTimer = null;
@@ -445,6 +480,7 @@ table.kv td:last-child { font-family: var(--mono); text-align: right; }
       setConnected(true);
       renderBanner(t);
       renderSignals(t);
+      renderContext(t);
     }).catch(function () { setConnected(false); });
   }
 

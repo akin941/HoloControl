@@ -127,6 +127,7 @@ class DebugView:
         scroll_state: str = "IDLE",
         scroll_pending_y: float = 0.0,
         scroll_capped: bool = False,
+        face_active: bool = False,
     ) -> np.ndarray:
         annotated = self._draw_hands(frame, hands, readings)
         if gate_active:
@@ -167,6 +168,7 @@ class DebugView:
             scroll_state=scroll_state,
             scroll_pending_y=scroll_pending_y,
             scroll_capped=scroll_capped,
+            face_active=face_active,
         )
         return self._draw_overlay(
             annotated, readings, hands, fps, latency_ms, gesture_latency_ms,
@@ -422,6 +424,7 @@ class DebugView:
         scroll_state: str = "IDLE",
         scroll_pending_y: float = 0.0,
         scroll_capped: bool = False,
+        face_active: bool = False,
     ) -> np.ndarray:
         height, width = frame.shape[:2]
 
@@ -550,6 +553,7 @@ class DebugView:
                 scroll_state=scroll_state,
                 scroll_pending_y=scroll_pending_y,
                 scroll_capped=scroll_capped,
+                face_active=face_active,
             )
         return frame
 
@@ -595,6 +599,7 @@ class DebugView:
         scroll_state: str = "IDLE",
         scroll_pending_y: float = 0.0,
         scroll_capped: bool = False,
+        face_active: bool = False,
     ) -> None:
         height, width = frame.shape[:2]
         fmt_ok = "ACTIVE" if cursor.active else "IDLE"
@@ -705,6 +710,10 @@ class DebugView:
             lines.append(f"PENDING Y   {scroll_pending_y:+.2f} notch")
             if scroll_capped:
                 lines.append("CAPPED      YES (per-frame limit hit)")
+        if face_active:
+            # T29: the one indicator that must never be silently missing --
+            # a face model must never run without this showing somewhere.
+            lines.append("FACE: ON")
         line_height = config.OVERLAY_LINE_SPACING
         padding = 8
         panel_w = 330

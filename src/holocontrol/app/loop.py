@@ -71,6 +71,8 @@ def run_loop(
     headless: bool = False,
     hud: bool | None = None,
     hud_corner: str = "top-right",
+    face_tracking: bool = False,
+    trace_face: bool = False,
 ) -> int:
     """Blocking main loop. Returns a process exit code.
 
@@ -137,6 +139,15 @@ def run_loop(
         source.close()
         print(f"error: hand tracker initialization failed: {exc}", file=sys.stderr)
         return 1
+
+    face_tracker = None  # T29: constructed on demand, see the per-frame loop below
+
+    # T30: one tracker for the whole session's advisory context signals;
+    # cheap and pure, so it runs unconditionally (it reports UNKNOWN/neutral
+    # on its own when face tracking is off, no branch needed here for that).
+    from holocontrol.context import ContextTracker
+
+    context_tracker = ContextTracker()
 
     fps_tracker = RateTracker(window_seconds=1.0)
     latency_meter = LatencyMeter(alpha=0.1)
@@ -214,6 +225,12 @@ def run_loop(
             capabilities.request({Capability.MOUSE_BUTTONS: True}, confirmed=True)
         if real_scroll:
             capabilities.request({Capability.SCROLL: True}, confirmed=True)
+    if face_tracking:
+        # T29: the CLI flag itself is the user's confirmation, exactly like
+        # --real-left-button confirms MOUSE_BUTTONS above. Independent of
+        # real_mode_active: face perception has nothing to do with real
+        # cursor/button output and does not require it.
+        capabilities.request({Capability.FACE_TRACKING: True}, confirmed=True)
 
     session = Session(
         profile=profile,
@@ -498,8 +515,34 @@ def run_loop(
                 continue
             last_sequence = sequence
 
+            # T29: the face tracker is constructed/closed on demand as the
+            # face_tracking capability turns on/off (including mid-session,
+            # via the control server) rather than once at startup, so a
+            # session that never enables it never loads the model at all.
+            face_wanted = capabilities.is_enabled(Capability.FACE_TRACKING)
+            if face_wanted and face_tracker is None:
+                print("Loading face model (face_tracking enabled)...")
+                log_event("output", "face tracker loading")
+                try:
+                    from holocontrol.vision.face_tracker import FaceTracker
+
+                    face_tracker = FaceTracker()
+                    print("Face model loaded.")
+                    log_event("output", "face tracker ready")
+                except Exception as exc:
+                    print(f"face tracking unavailable: {exc}", file=sys.stderr)
+                    log_event("output", f"face tracker init failed: {exc}", level=logging.ERROR)
+                    # Reflect reality in the capability state rather than
+                    # silently claiming face tracking is on when it is not.
+                    capabilities.request({Capability.FACE_TRACKING: False})
+            elif not face_wanted and face_tracker is not None:
+                face_tracker.close()
+                face_tracker = None
+                log_event("output", "face tracker closed")
+
             start = time.perf_counter()
             hands = tracker.detect(frame, t_ms=int(t * 1000))
+            face_reading = face_tracker.process(frame, int(t * 1000)) if face_tracker is not None else None
             duration_ms = (time.perf_counter() - start) * 1000.0
 
             gesture_start = time.perf_counter()
@@ -519,9 +562,18 @@ def run_loop(
                 hands, t, dt, sequence,
                 cursor_position=real_cursor_pos,
                 output_disabled=real_driver is not None and real_driver.disabled,
+                face=face_reading,
             )
             metrics.observe(sf)
             readings = sf.readings
+
+            # T30: advisory-only context signals. Runs every frame
+            # regardless of whether face tracking is on -- with
+            # face_reading=None it simply reports UNKNOWN/neutral, which is
+            # the correct "no data" answer, not a special case to branch on.
+            context_snapshot, context_events = context_tracker.update(face_reading, t, dt)
+            for ev in context_events:
+                log_event("context", f"{ev.kind}: {ev.detail}", level=logging.INFO)
 
             # T27: apply any queued capability changes on this thread (never
             # the HTTP thread), then publish the resulting state.  Draining
@@ -736,6 +788,17 @@ def run_loop(
                     "scroll_state": sf.scroll_state,
                     "scroll_lines_y": round(sf.scroll_lines_y, 2),
                     "scroll_lines_x": round(sf.scroll_lines_x, 2),
+                    "face_tracking_active": face_tracker is not None,
+                    "context": {
+                        "attention": context_snapshot.attention,
+                        "attention_seconds": round(context_snapshot.attention_seconds, 1),
+                        "fatigue": context_snapshot.fatigue,
+                        "blink_rate_per_minute": round(context_snapshot.blink_rate_per_minute, 1),
+                        "eye_openness_trend": round(context_snapshot.eye_openness_trend, 4),
+                        "expression": context_snapshot.expression,
+                        "expression_score": round(context_snapshot.expression_score, 2),
+                        "confidence": round(context_snapshot.confidence, 2),
+                    },
                 })
 
                 # Camera preview: off unless toggled via the control API,
@@ -800,6 +863,7 @@ def run_loop(
                             if gate_active
                             else None
                         ),
+                        face=(face_reading if trace_face else None),
                     )
                 )
 
@@ -855,6 +919,7 @@ def run_loop(
                 scroll_state=sf.scroll_state,
                 scroll_pending_y=session.scroll.pending_y if session.scroll is not None else 0.0,
                 scroll_capped=sf.scroll_capped,
+                face_active=face_tracker is not None,
             )
             renderer.show(annotated)
             key = renderer.poll_key()
@@ -867,6 +932,7 @@ def run_loop(
                         progress=sf.gate_progress,
                         fps=fps_tracker.fps,
                         control_hand=cursor_snapshot.control_hand,
+                        face_active=face_tracker is not None,
                     )
 
             # T21 A4: a rewriting terminal status line for headless users.
@@ -883,6 +949,7 @@ def run_loop(
                         hand=cursor_snapshot.control_hand,
                         clicks=button_down_count,
                         scroll_state=sf.scroll_state if session.scroll is not None else "off",
+                        face_active=face_tracker is not None,
                     )
                     print_status_line(line, sys.stdout)
 
@@ -951,6 +1018,9 @@ def run_loop(
             )
         source.close()
         tracker.close()
+        if face_tracker is not None:
+            with contextlib.suppress(Exception):
+                face_tracker.close()
         renderer.close()
         if status_hud is not None:
             with contextlib.suppress(Exception):

@@ -103,6 +103,52 @@ intercepts a click (`ignoresMouseEvents` is always true), and follows the
 user across Spaces. **It is windowing only** — it posts no events and needs
 no permission, unlike the button/scroll backends.
 
+### Face perception and context signals (T29 / T30)
+
+```bash
+# Face perception starts with the model already confirmed on (this flag IS
+# that confirmation, same as --real-left-button confirms mouse_buttons):
+uv run holocontrol --cursor-debug --face-tracking
+
+# Or toggle it at runtime from the web control panel (needs a confirm click,
+# same as mouse_buttons/scroll); it can also be started/stopped this way
+# without restarting the process.
+```
+
+Face data gets **stricter rules than hand data**, enforced in code:
+
+- **Off by default**, and enabling it needs explicit confirmation
+  (`Capability.FACE_TRACKING`), same mechanism as `mouse_buttons`/`scroll`.
+- **Numbers only.** The reading carries 52 named expression coefficients,
+  head yaw/pitch/roll, and derived eye-openness — never the 478 face
+  landmarks, never an image. Nothing here can be replayed into a face.
+- **Not persisted by default.** `--trace` never includes face values; only
+  `--trace-face` (which requires `--trace`) adds them.
+- **Visible whenever active.** The overlay, the HUD, the terminal status
+  line, and the web page's Capabilities/Context panels all show `FACE: ON`
+  the moment the model is running — there is no state where a face is being
+  analysed without a visible indicator.
+- **Never drives input, structurally.** `Session` stores the reading on
+  `SessionFrame.face` for display and reads it nowhere else; a test asserts
+  a session's decisions are byte-identical with or without a face reading.
+  The advisory signals built on top of it (attention/fatigue/expression,
+  `holocontrol/context.py`) are equally inert: `gestures/`, `cursor/` and
+  `platform/` cannot import that module, enforced by a test.
+
+Measured cost of running the face model alongside hands (float16
+`face_landmarker`, this machine): hands alone ~47 fps; hands + face at the
+default 1-in-6 frame rate ~45 fps (≈5% slower); hands + face on every frame
+~35 fps (≈25% slower) — which is exactly why the default only samples the
+face model at roughly 5 Hz.
+
+The web page's **Context** panel shows attention (`PRESENT`/`AWAY`/
+`UNKNOWN` — absence of a face is `UNKNOWN`, never treated as "away"),
+fatigue (`LOW`/`ELEVATED`, a coarse blink-rate heuristic — **not** a medical
+or drowsiness signal), and expression, each with an explicit confidence
+that stays low until its rolling window has filled. It greys out and reads
+"face tracking off" rather than disappearing, so the feature stays
+discoverable.
+
 ## Permissions
 
 - **Camera** is requested on the first run ("`python would like to access the
@@ -117,10 +163,12 @@ no permission, unlike the button/scroll backends.
 ## Safety model
 
 - **In-memory processing only.** Camera frames are never written to disk,
-  encoded into logs, or sent anywhere by HoloControl code.
-- **No first-party runtime network** except the one-time, hash-pinned
-  MediaPipe hand-landmarker download; the SHA256 and size are pinned in
-  source and the cached file is re-verified on every run.
+  encoded into logs, or sent anywhere by HoloControl code. Face data (T29)
+  is held to a stricter version of this same rule -- see above.
+- **No first-party runtime network** except the one-time, hash-pinned model
+  downloads (hand_landmarker, and since T29 face_landmarker); each entry's
+  SHA256 and size are pinned in `vision/model_store.py` and the cached file
+  is re-verified on every run.
 - **OS input is opt-in and minimal.** Phases 1–3 import no Quartz or
   Accessibility APIs.  Phase 4 adds a single, opt-in path
   (`pyobjc-framework-quartz==11.1`) that posts only cursor-warp, left mouse

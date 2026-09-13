@@ -131,7 +131,14 @@ class MacOSHud:
         self._progress = progress
 
     def update(
-        self, *, state: str, hint: str, progress: float, fps: float, control_hand: str | None,
+        self,
+        *,
+        state: str,
+        hint: str,
+        progress: float,
+        fps: float,
+        control_hand: str | None,
+        face_active: bool = False,
     ) -> None:
         if self._closed:
             return
@@ -143,7 +150,8 @@ class MacOSHud:
         self._state_label.setTextColor_(AppKit.NSColor.colorWithCalibratedRed_green_blue_alpha_(r, g, b, 1.0))
 
         hand_note = f"  ({control_hand})" if control_hand else ""
-        self._hint_label.setStringValue_(f"{hint}{hand_note}  {fps:.0f} fps")
+        face_note = "  FACE: ON" if face_active else ""
+        self._hint_label.setStringValue_(f"{hint}{hand_note}  {fps:.0f} fps{face_note}")
 
         show_progress = 0.0 < progress < 1.0
         self._progress.setHidden_(not show_progress)

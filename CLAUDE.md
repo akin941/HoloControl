@@ -43,21 +43,28 @@ and unit tests.
 src/holocontrol/
   main.py            thin CLI shim (imports app.cli.main)
   config.py          all tunables as constants; every threshold has a comment with its rationale
+  context.py         T30: advisory attention/fatigue/expression from face blendshapes; no clock, no OS
   trace.py           numeric session trace recorder (JSONL, numbers only)
   replay.py          offline trace replay driving the same Session as the live loop
   app/               the per-frame pipeline and OS wiring
     __init__.py
-    cli.py           argparse + three mode branches (virtual / real-cursor / real-left-button)
-    session.py       Session: holds engine, cursor, button, clicks; step(hands, t, dt, seq)
-    loop.py          live loop: camera -> hand tracker -> Session.step -> RealOutput.apply
-    outputs.py       RealOutput: dry-run / real cursor / real left button; emergency-up guards
-    calibration_cli.py  pinch & cursor calibration CLIs (Phase 2/3 flows)
-  vision/            camera (latest-frame thread), MediaPipe wrapper, landmarks, model_store, debug_view (OpenCV overlay)
-  gestures/          geometry (features), detector (pose scores), state_machine (pinch FSM + per-hand tracker), calibration
+    cli.py           argparse + mode flags (virtual / real-cursor / real-left-button / --headless / ...)
+    session.py       Session: holds engine, cursor, button(s), scroll, clicks; step(hands, t, dt, seq)
+    loop.py          live loop: camera -> hand (+ optional face) tracker -> Session.step -> RealOutput.apply
+    outputs.py       RealOutput: dry-run / real cursor / left+right button / scroll; emergency-up guards
+    headless.py      T21: pure status-line formatting + the stop-signal handler
+    calibration_cli.py  pinch, pose & cursor calibration CLIs
+  vision/            camera (latest-frame thread), hand/face MediaPipe wrappers, landmarks, model_store
+                     (table of pinned models), perception.py (Protocol), renderer.py (headless seam),
+                     debug_view (OpenCV overlay)
+  gestures/          geometry (features), detector (pose scores), state_machine (pinch FSMs + per-hand
+                     tracker, N-channel mutual exclusion for index/middle/ring), calibration
   cursor/            anchor -> One Euro filter -> relative delta -> gain -> virtual cursor; robustness guards; motion calibration
-  platform/          base (pure arming/mapping), button (pure L-button FSM + double-click tracker), macos_cursor (ONLY Quartz code)
+  platform/          base (pure arming/mapping), button (pure button FSM + double-click tracker, reused
+                     for left and right), scroll (pure notch banking), macos_cursor (Quartz: cursor,
+                     left+right button, scroll wheel), macos_hud (AppKit status panel, windowing only)
 tests/               synthetic-hand unit tests (tests/hand_factory.py builds landmark sets); no camera needed
-pinch_profile*.json  calibrated pinch thresholds (ENTER/EXIT/LOCAL gap) for this user's camera
+pinch_profile*.json  calibrated pinch/pose/middle/ring thresholds for this user's camera
 ```
 
 Pipeline per frame: `Camera -> HandTracker -> Session.step (Pose + Action)
@@ -74,9 +81,19 @@ first thing to learn when something feels wrong.
 
 1. **Privacy**: frames stay in memory; never write images to disk or logs;
    no network in first-party code except the hash-pinned model download in
-   `vision/model_store.py`. `mediapipe` stays pinned at `0.10.21` (later wheels
-   embed Clearcut telemetry, see `docs/reports/PHASE_2_6_REPORT.md`).
-   Re-verify before any bump.
+   `vision/model_store.py` (now a table of models -- hand_landmarker and,
+   since T29, face_landmarker, each independently pinned). `mediapipe` stays
+   pinned at `0.10.21` (later wheels embed Clearcut telemetry, see
+   `docs/reports/PHASE_2_6_REPORT.md`). Re-verify before any bump.
+   Face data (T29) gets stricter rules than hands, enforced in code: off by
+   default and needs confirmation to enable (`Capability.FACE_TRACKING`),
+   numbers only (no landmarks stored, ever), not persisted unless
+   `--trace-face` is given on top of `--trace`, visible on every surface
+   (overlay/HUD/status line/web page) whenever the model is running, and
+   never read by `Session` for anything but display (`SessionFrame.face`,
+   proven by a test that decisions are byte-identical with or without it).
+   `context.py` (T30, attention/fatigue/expression) is advisory only and
+   structurally unimportable by `gestures/`, `cursor/` or `platform/`.
 2. **OS input is opt-in and minimal**: only `platform/macos_cursor.py` may
    import Quartz; it is lazily imported and used only behind `--real-cursor` /
    `--real-left-button` / `--real-right-button` (T19) / `--real-scroll`

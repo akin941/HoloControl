@@ -33,6 +33,7 @@ from holocontrol.platform import (
     compute_emergency,
 )
 from holocontrol.platform.scroll import ScrollController
+from holocontrol.vision.face_tracker import FaceReading
 from holocontrol.vision.landmarks import Hand, mirror_x
 
 
@@ -103,6 +104,13 @@ class SessionFrame:
     scroll_lines_x: float = 0.0
     scroll_state: str = "IDLE"
     scroll_capped: bool = False
+
+    # T29: optional face perception reading, for display only. Session
+    # stores it here and reads it NOWHERE else -- no gesture, cursor, or
+    # button code may consult it. test_session.py asserts that a Session
+    # given a face reading produces byte-identical decisions to one given
+    # None, which is the structural proof this rule holds.
+    face: FaceReading | None = None
 
 
 class Session:
@@ -224,6 +232,7 @@ class Session:
         *,
         cursor_position: tuple[float, float] | None = None,
         output_disabled: bool = False,
+        face: FaceReading | None = None,
     ) -> SessionFrame:
         if self._capabilities is not None and not self._capabilities.is_enabled(
             Capability.HAND_TRACKING
@@ -256,6 +265,7 @@ class Session:
                 emergency=emergency,
                 control_state="TRACKING_OFF",
                 output_allowed=False,
+                face=face,
             )
 
         # Priming: when a clean click is pending and still inside the
@@ -510,4 +520,5 @@ class Session:
             scroll_lines_x=scroll_lines_x,
             scroll_state=scroll_state,
             scroll_capped=scroll_capped,
+            face=face,
         )

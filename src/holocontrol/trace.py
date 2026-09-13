@@ -150,6 +150,7 @@ def build_frame_record(
     real_frame=None,
     button=None,
     gate=None,
+    face=None,
 ) -> dict[str, Any]:
     """Assemble one frame record from the pipeline objects.
 
@@ -218,5 +219,21 @@ def build_frame_record(
         record["button"] = button
     if gate is not None:
         record["gate"] = gate
+    if face is not None:
+        # T29: numbers only, and only ever reached when the caller has
+        # BOTH --trace and --trace-face -- the default trace never calls
+        # build_frame_record with a face argument at all, so there is no
+        # "off" branch here to get wrong; the field is simply absent.
+        record["face"] = {
+            "present": bool(face.present),
+            "blendshapes": {k: float(v) for k, v in face.blendshapes.items()},
+            "head_yaw": float(face.head_yaw),
+            "head_pitch": float(face.head_pitch),
+            "head_roll": float(face.head_roll),
+            "eye_openness_left": float(face.eye_openness_left),
+            "eye_openness_right": float(face.eye_openness_right),
+            "detection_score": float(face.detection_score),
+            "stale_frames": int(face.stale_frames),
+        }
 
     return record
