@@ -14,7 +14,7 @@ import math
 from typing import TYPE_CHECKING
 
 from holocontrol.platform.base import ScreenGeometry
-from holocontrol.platform.button import ButtonEmergency
+from holocontrol.platform.button import ButtonEmergency, compute_emergency
 
 if TYPE_CHECKING:
     from holocontrol.app.session import SessionFrame
@@ -183,31 +183,11 @@ class RealOutput:
     ) -> ButtonEmergency:
         """Pure decision: should the button be force-released this frame?
 
-        Triggers on hand loss, on a genuine ownership switch (not a
-        label-flip continuity match), on the mapping guard, or on the
-        real driver being disabled.  ``snapshot`` is a ``CursorSnapshot``;
-        only ``movement_state``, ``active`` and ``last_switch_reason`` are
-        read.  The decision is pure so it can be tested without any
-        backend.
+        Delegates to ``platform.button.compute_emergency``, the single copy
+        of this policy.  Kept as a method for API stability; do not re-paste
+        the logic here.
         """
-        triggered = bool(snapshot.active) is False
-        if not triggered and snapshot.movement_state == "HAND_SWITCH":
-            triggered = snapshot.last_switch_reason == "OWNERSHIP_SWITCH"
-        if not triggered and snapshot.movement_state == "MAPPING_GUARD":
-            triggered = True
-        if not triggered and driver_disabled:
-            triggered = True
-        reason = ""
-        if triggered:
-            if not snapshot.active:
-                reason = "hand lost"
-            elif snapshot.movement_state == "HAND_SWITCH":
-                reason = "ownership switch"
-            elif snapshot.movement_state == "MAPPING_GUARD":
-                reason = "mapping guard"
-            else:
-                reason = "real driver disabled"
-        return ButtonEmergency(triggered=triggered, reason=reason)
+        return compute_emergency(snapshot, driver_disabled)
 
     # -- applied output ------------------------------------------------
 

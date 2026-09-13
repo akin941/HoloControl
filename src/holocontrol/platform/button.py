@@ -78,6 +78,41 @@ class ButtonEmergency:
     reason: str = ""
 
 
+def compute_emergency(snapshot, driver_disabled: bool) -> ButtonEmergency:
+    """Pure decision: should the button be force-released this frame?
+
+    Triggers on hand loss, on a genuine ownership switch (not a label-flip
+    continuity match), on the mapping guard, or on the real driver being
+    disabled.  ``snapshot`` is a ``CursorSnapshot``; only ``movement_state``,
+    ``active`` and ``last_switch_reason`` are read, so this has no dependency
+    on any concrete cursor implementation.
+
+    This is the single copy of the emergency-release policy.  It briefly
+    existed twice during the T16 refactor -- once as
+    ``RealOutput.emergency_reason`` and once pasted into ``Session.step``
+    under a same-named stub class -- which is exactly the drift risk T16 was
+    meant to remove.  Both call this function now.
+    """
+    triggered = not snapshot.active
+    if not triggered and snapshot.movement_state == "HAND_SWITCH":
+        triggered = snapshot.last_switch_reason == "OWNERSHIP_SWITCH"
+    if not triggered and snapshot.movement_state == "MAPPING_GUARD":
+        triggered = True
+    if not triggered and driver_disabled:
+        triggered = True
+    reason = ""
+    if triggered:
+        if not snapshot.active:
+            reason = "hand lost"
+        elif snapshot.movement_state == "HAND_SWITCH":
+            reason = "ownership switch"
+        elif snapshot.movement_state == "MAPPING_GUARD":
+            reason = "mapping guard"
+        else:
+            reason = "real driver disabled"
+    return ButtonEmergency(triggered=triggered, reason=reason)
+
+
 @dataclass(frozen=True)
 class ClickDecision:
     """Result of asking the tracker what clickState the next DOWN should use."""

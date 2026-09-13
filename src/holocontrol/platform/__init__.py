@@ -38,6 +38,7 @@ from holocontrol.platform.button import (
     ClickSequenceTracker,
     DoubleClickReason,
     DragGate,
+    compute_emergency,
 )
 
 __all__ = [
@@ -60,4 +61,5 @@ __all__ = [
     "RealCursorFrame",
     "ScreenGeometry",
     "ScreenMapper",
+    "compute_emergency",
 ]

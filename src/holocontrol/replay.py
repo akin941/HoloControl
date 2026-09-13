@@ -21,6 +21,7 @@ from pathlib import Path
 from typing import Any
 
 from holocontrol import config
+from holocontrol.app.metrics import SessionMetrics
 from holocontrol.gestures.types import Action, CalibrationProfile
 from holocontrol.vision.landmarks import Hand, Point3D, mirror_x
 
@@ -115,7 +116,7 @@ def replay(
     frames: list[dict[str, Any]],
     *,
     verify: bool = False,
-) -> ReplayResult:
+) -> tuple[ReplayResult, SessionMetrics]:
     """Run the recorded frames through the live pipeline."""
     profile_data = header.get("profile")
     profile = (
@@ -139,6 +140,7 @@ def replay(
     )
 
     result = ReplayResult()
+    metrics = SessionMetrics()
 
     for record in frames:
         result.frames += 1
@@ -148,6 +150,7 @@ def replay(
 
         hands = hands_from_record(record)
         sf = session.step(hands, t, dt, seq, cursor_position=cursor.position())
+        metrics.observe(sf)
         readings = sf.readings
 
         if verify:
@@ -239,7 +242,7 @@ def replay(
             )
             result.count("left_up")
 
-    return result
+    return result, metrics
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -270,7 +273,7 @@ def main(argv: list[str] | None = None) -> int:
         print(f"error: {exc}", file=sys.stderr)
         return 1
 
-    result = replay(header, frames, verify=args.verify)
+    result, metrics = replay(header, frames, verify=args.verify)
 
     if args.double_click_report:
         _print_double_click_report(result)
@@ -294,6 +297,12 @@ def main(argv: list[str] | None = None) -> int:
                 print(f"  {line}")
             return 2
         print("\ndeterminism: recomputed pose/action match the recording")
+
+    # Print session metrics summary
+    print()
+    for line in metrics.summary_lines():
+        print(line)
+
     return 0
 
 

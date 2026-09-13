@@ -1,0 +1,157 @@
+"""Direct unit tests for holocontrol.app.session.Session.
+
+Session.step is the single place button, click and emergency decisions are
+made (T16).  These tests drive it directly with synthetic hands, rather than
+only exercising it indirectly through the live loop or replay, so a
+regression here is caught at its source.
+"""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+from holocontrol.app.session import Session
+from tests.hand_factory import FingerStates, make_hand
+
+
+def _far_hand():
+    return make_hand(FingerStates(True, True, True, True), thumb_gap=0.7)
+
+
+def _closed_hand():
+    return make_hand(
+        FingerStates(True, False, False, False), thumb_gap=0.04, thumb_anchor="index"
+    )
+
+
+def _run_pinch(session: Session, *, far=6, closed=12, open_=8, t0=0.0, dt=1.0 / 30.0,
+               position=(500.0, 500.0)):
+    """Drive one full pinch (far -> closed -> open) through the session."""
+    frames = []
+    t = t0
+    for hands in (
+        [_far_hand()] * far,
+        [_closed_hand()] * closed,
+        [_far_hand()] * open_,
+    ):
+        for hand in hands:
+            frame = session.step([hand], t, dt, len(frames), cursor_position=position)
+            frames.append(frame)
+            t += dt
+    return frames
+
+
+def test_step_returns_a_frame_for_an_empty_hand_list():
+    session = Session(button_enabled=True)
+    frame = session.step([], 0.0, 1.0 / 30.0, 0)
+    assert frame.cursor.active is False
+    assert frame.button_event == "NONE"
+
+
+def test_step_emits_pinch_start_then_left_down_then_left_up():
+    session = Session(button_enabled=True)
+    frames = _run_pinch(session)
+    events = [f.button_event for f in frames]
+    assert "LEFT_DOWN" in events
+    assert events.index("LEFT_DOWN") < events.index("LEFT_UP")
+
+
+def test_step_sets_snap_to_on_a_promoted_double_click():
+    session = Session(button_enabled=True)
+    frames1 = _run_pinch(session, t0=0.0, position=(500.0, 500.0))
+    last_t = frames1[-1].t
+    frames2 = _run_pinch(session, t0=last_t + 0.05, position=(505.0, 502.0))
+    downs = [f for f in frames2 if f.button_event == "LEFT_DOWN"]
+    assert downs, "expected a second LEFT_DOWN"
+    second_down = downs[0]
+    assert second_down.click_state == 2
+    assert second_down.snap_to == (500.0, 500.0)
+
+
+def test_step_without_button_enabled_never_produces_button_events():
+    session = Session(button_enabled=False)
+    frames = _run_pinch(session)
+    assert all(f.button_event == "NONE" for f in frames)
+    assert session.button is None
+    assert session.clicks is None
+
+
+def test_step_reports_emergency_on_hand_loss_while_button_is_down():
+    session = Session(button_enabled=True)
+    t = 0.0
+    dt = 1.0 / 30.0
+    down_seen = False
+    for hand in [_far_hand()] * 6 + [_closed_hand()] * 12:
+        frame = session.step([hand], t, dt, 0, cursor_position=(500.0, 500.0))
+        if frame.button_event == "LEFT_DOWN":
+            down_seen = True
+        t += dt
+    assert down_seen
+    assert session.button.is_down
+
+    # Hand vanishes mid-pinch.
+    frame = session.step([], t, dt, 0, cursor_position=(500.0, 500.0))
+    assert frame.emergency == "hand lost"
+    assert session.button.is_down is False
+
+
+def test_step_reports_emergency_when_output_is_disabled():
+    session = Session(button_enabled=True)
+    t = 0.0
+    dt = 1.0 / 30.0
+    for hand in [_far_hand()] * 6 + [_closed_hand()] * 12:
+        session.step([hand], t, dt, 0, cursor_position=(500.0, 500.0))
+        t += dt
+    assert session.button.is_down
+
+    frame = session.step(
+        [_closed_hand()], t, dt, 0, cursor_position=(500.0, 500.0), output_disabled=True
+    )
+    assert frame.emergency == "real driver disabled"
+    assert session.button.is_down is False
+
+
+def test_emergency_does_not_trigger_a_second_time_for_the_same_episode():
+    """force_up() clears is_down, so a persistently inactive snapshot must
+    not keep emitting a fresh emergency every frame."""
+    session = Session(button_enabled=True)
+    t = 0.0
+    dt = 1.0 / 30.0
+    for hand in [_far_hand()] * 6 + [_closed_hand()] * 12:
+        session.step([hand], t, dt, 0, cursor_position=(500.0, 500.0))
+        t += dt
+
+    first = session.step([], t, dt, 0, cursor_position=(500.0, 500.0))
+    t += dt
+    second = session.step([], t, dt, 0, cursor_position=(500.0, 500.0))
+
+    assert first.emergency == "hand lost"
+    assert second.emergency == ""
+
+
+def test_session_touches_no_os_module():
+    import holocontrol.app.session as session_module
+
+    src = Path(session_module.__file__).read_text()
+    for forbidden in ("Quartz", "cv2", "mediapipe"):
+        assert forbidden not in src, f"session.py must not reference {forbidden}"
+
+
+def test_session_reads_no_wall_clock():
+    """Session must never import the time module: every timestamp it uses
+    (``t``, ``dt``) is a parameter supplied by the caller."""
+    import holocontrol.app.session as session_module
+
+    src = Path(session_module.__file__).read_text()
+    assert "import time" not in src
+
+
+def test_last_display_hands_reflects_the_mirror_setting():
+    session = Session(mirror=True)
+    hand = _far_hand()
+    session.step([hand], 0.0, 1.0 / 30.0, 0)
+    assert session.last_display_hands[0].points != hand.points
+
+    session2 = Session(mirror=False)
+    session2.step([hand], 0.0, 1.0 / 30.0, 0)
+    assert session2.last_display_hands[0].points == hand.points

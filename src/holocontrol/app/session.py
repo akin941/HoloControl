@@ -24,11 +24,11 @@ from holocontrol.gestures.types import Action, CalibrationProfile, GestureReadin
 from holocontrol.platform import (
     ButtonController,
     ButtonDecision,
-    ButtonEmergency,
     ButtonEvent,
     ClickSequenceTracker,
     DoubleClickReason,
     RealCursorFrame,
+    compute_emergency,
 )
 from holocontrol.vision.landmarks import Hand, mirror_x
 
@@ -55,6 +55,14 @@ class SessionFrame:
     drag_suppressed: bool = False
     snap_to: tuple[float, float] | None = None
     """Where a promoted second click should be warped before the press."""
+    drag_distance_points: float = 0.0
+    """Cumulative travel since the button went down, in logical points.
+
+    Populated on every frame the button state machine runs (0.0 when it is
+    up), so a consumer -- the metrics accumulator, an overlay -- can read the
+    total travel of an interaction directly off the frame that carries its
+    LEFT_UP, rather than re-deriving it.
+    """
 
 
 class Session:
@@ -162,6 +170,7 @@ class Session:
         emergency = ""
         drag_suppressed = False
         snap_to: tuple[float, float] | None = None
+        drag_distance_points = 0.0
 
         if self._button is not None and self._clicks is not None:
             # Ask the button controller for its decision based on the action.
@@ -171,13 +180,12 @@ class Session:
             )
             button_event = button_frame.event.value
             button_state = button_frame.state.value
+            drag_distance_points = button_frame.drag_dist_points
 
             # Emergency-UP precedence: safety must never leave the button
             # stuck. Hand-loss / genuine ownership switch / mapping or
             # output disable all release immediately.
-            emergency_info = RealOutput.emergency_reason_static(
-                cursor, output_disabled
-            )
+            emergency_info = compute_emergency(cursor, output_disabled)
             emergency_triggered = (
                 self._button.is_down and emergency_info.triggered
             )
@@ -239,33 +247,5 @@ class Session:
             emergency=emergency,
             drag_suppressed=drag_suppressed,
             snap_to=snap_to,
+            drag_distance_points=drag_distance_points,
         )
-
-
-# Static version of emergency_reason for use inside Session.step (no self).
-# This is a pure function that decides whether an emergency release should
-# be triggered based on the cursor snapshot and output state.
-class RealOutput:
-    @staticmethod
-    def emergency_reason_static(
-        snapshot, driver_disabled: bool
-    ) -> ButtonEmergency:
-
-        triggered = bool(snapshot.active) is False
-        if not triggered and snapshot.movement_state == "HAND_SWITCH":
-            triggered = snapshot.last_switch_reason == "OWNERSHIP_SWITCH"
-        if not triggered and snapshot.movement_state == "MAPPING_GUARD":
-            triggered = True
-        if not triggered and driver_disabled:
-            triggered = True
-        reason = ""
-        if triggered:
-            if not snapshot.active:
-                reason = "hand lost"
-            elif snapshot.movement_state == "HAND_SWITCH":
-                reason = "ownership switch"
-            elif snapshot.movement_state == "MAPPING_GUARD":
-                reason = "mapping guard"
-            else:
-                reason = "real driver disabled"
-        return ButtonEmergency(triggered=triggered, reason=reason)

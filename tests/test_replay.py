@@ -109,7 +109,7 @@ def test_replay_reproduces_recorded_actions(tmp_path: Path):
     path = tmp_path / "pinch.jsonl"
     _write_pinch_trace(path)
     header, frames = load_trace(path)
-    result = replay(header, frames, verify=True)
+    result, _ = replay(header, frames, verify=True)
     assert result.mismatches == [], result.mismatches
 
 
@@ -117,7 +117,7 @@ def test_replay_emits_button_events(tmp_path: Path):
     path = tmp_path / "pinch.jsonl"
     _write_pinch_trace(path)
     header, frames = load_trace(path)
-    result = replay(header, frames)
+    result, _ = replay(header, frames)
     kinds = [e.kind for e in result.events]
     # At minimum, a full pinch produces these event kinds (in order).
     for required in ("PINCH_START", "LEFT_DOWN", "LEFT_UP"):
@@ -130,8 +130,8 @@ def test_replay_is_deterministic(tmp_path: Path):
     path = tmp_path / "pinch.jsonl"
     _write_pinch_trace(path)
     header, frames = load_trace(path)
-    r1 = replay(header, frames)
-    r2 = replay(header, frames)
+    r1, _ = replay(header, frames)
+    r2, _ = replay(header, frames)
     assert [e.kind for e in r1.events] == [e.kind for e in r2.events]
     assert r1.counters == r2.counters
 

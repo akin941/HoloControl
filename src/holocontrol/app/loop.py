@@ -16,6 +16,7 @@ import time
 import numpy as np
 
 from holocontrol import config
+from holocontrol.app.metrics import SessionMetrics
 from holocontrol.app.outputs import DryRunButtonOutput, DryRunCursorOutput, RealOutput
 from holocontrol.app.session import Session
 from holocontrol.cursor import TargetPanel, VirtualDragDemo
@@ -76,6 +77,7 @@ def run_loop(
     debug_view = DebugView(profile=profile)
     cursor_targets = TargetPanel()
     cursor_drag = VirtualDragDemo()
+    metrics = SessionMetrics()
     last_sequence = -1
     prev_frame_t: float | None = None
 
@@ -241,6 +243,7 @@ def run_loop(
                 cursor_position=real_cursor_pos,
                 output_disabled=real_driver is not None and real_driver.disabled,
             )
+            metrics.observe(sf)
             readings = sf.readings
             gesture_duration_ms = (time.perf_counter() - gesture_start) * 1000.0
 
@@ -471,6 +474,10 @@ def run_loop(
         camera.close()
         tracker.close()
         cv2.destroyAllWindows()
+
+        # Print session metrics summary
+        for line in metrics.summary_lines():
+            print(line)
 
     logger.info(
         "session summary fps=%.1f avg_latency_ms=%.1f avg_gesture_latency_ms=%.3f "
