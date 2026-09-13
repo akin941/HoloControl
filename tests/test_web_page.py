@@ -117,6 +117,15 @@ def test_calibration_status_is_fetched_and_rendered():
     assert 'id="calibrationTable"' in PAGE_HTML
 
 
+def test_scroll_calibration_status_is_rendered():
+    assert "scroll_calibrated" in PAGE_HTML
+
+
+def test_scroll_and_right_button_telemetry_are_rendered():
+    assert "t.scroll_state" in PAGE_HTML
+    assert "t.right_button_state" in PAGE_HTML
+
+
 def test_capability_poll_does_not_stomp_an_in_progress_confirm_dialog():
     """Regression: renderCapabilities() used to unconditionally rebuild the
     whole panel on every 2s state poll, silently deleting an in-progress

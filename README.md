@@ -51,17 +51,30 @@ uv run holocontrol --cursor-debug \
   --real-left-button \
   --real-right-button \
   --pinch-profile pinch_profile_mp01021.json
+
+# 5) + SCROLL (T20, thumb-to-ring pinch drives hand-movement scroll; needs a
+#    profile with ring-pinch calibration -- see --pinch-calibrate below):
+uv run holocontrol --cursor-debug \
+  --real-cursor \
+  --real-left-button \
+  --real-right-button \
+  --real-scroll \
+  --pinch-profile pinch_profile_mp01021.json
 ```
 
 `--real-cursor-dry-run` runs the full pipeline but posts no CGEvent (good
 for validating the mapping before the real cursor is on the line).
-`--real-left-click` is kept as an alias for `--real-left-button`.  All three
-button/movement flags require `--real-cursor` (or the dry-run) and are
-rejected otherwise; `--real-right-button` is additionally rejected unless
-the loaded profile has middle-pinch calibration (T19), since a wrongly
-tuned right click would open context menus at random.  Quit with `q` or
-`Esc` in the debug window or with Ctrl-C; any held button is released
-first, so nothing is left stuck.
+`--real-left-click` is kept as an alias for `--real-left-button`.  All four
+button/scroll/movement flags require `--real-cursor` (or the dry-run) and
+are rejected otherwise; `--real-right-button` and `--real-scroll` are
+additionally rejected unless the loaded profile has the matching finger's
+calibration (T19/T20), since a wrongly tuned trigger would fire at random.
+`--pinch-calibrate` now always collects the middle- and ring-finger stages
+in the same session as the index ones (so the user never holds their hand
+open three times); the middle/ring thresholds are simply absent from the
+saved profile when their stages are not separable, and the matching feature
+then refuses to run.  Quit with `q` or `Esc` in the debug window or with
+Ctrl-C; any held button is released first, so nothing is left stuck.
 
 ## Permissions
 
@@ -84,8 +97,12 @@ first, so nothing is left stuck.
 - **OS input is opt-in and minimal.** Phases 1–3 import no Quartz or
   Accessibility APIs.  Phase 4 adds a single, opt-in path
   (`pyobjc-framework-quartz==11.1`) that posts only cursor-warp, left mouse
-  down/up, `kCGEventLeftMouseDragged`, and (T19) right mouse down/up events;
-  there is no right-drag, scroll, keyboard, global hook, or `pyautogui`.
+  down/up, `kCGEventLeftMouseDragged`, (T19) right mouse down/up, and (T20)
+  a line-unit scroll-wheel event; there is no right-drag, keyboard, global
+  hook, or `pyautogui`.  Scroll has no "held" OS state (a scroll post is
+  fire-and-forget), so instead it is bounded per frame -- capped
+  independently in both the pure controller and the backend -- and requires
+  its own calibration to run at all.
 - **Neither button is ever left stuck.** Every hand-loss, ownership-switch,
   mapping-error, output-disable, backend-failure, and shutdown path forces a
   best-effort UP on both the left and right button before teardown.

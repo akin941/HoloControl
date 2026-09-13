@@ -32,6 +32,7 @@ from holocontrol.platform import (
     RealCursorFrame,
     compute_emergency,
 )
+from holocontrol.platform.scroll import ScrollController
 from holocontrol.vision.landmarks import Hand, mirror_x
 
 
@@ -96,6 +97,13 @@ class SessionFrame:
     right_button_state: str = "UP"
     right_down_age_ms: float = 0.0
 
+    # T20: scroll (ring-pinch gesture). Never non-zero while a button is
+    # down or the gate is disengaged -- see the assertion in Session.step.
+    scroll_lines_y: float = 0.0
+    scroll_lines_x: float = 0.0
+    scroll_state: str = "IDLE"
+    scroll_capped: bool = False
+
 
 class Session:
     """The per-frame pipeline: hands in, decisions out.
@@ -113,6 +121,7 @@ class Session:
         mirror: bool = True,
         button_enabled: bool = False,
         right_button_enabled: bool = False,
+        scroll_enabled: bool = False,
         gate_enabled: bool = False,
         gate: ControlGate | None = None,
         capabilities: CapabilitySet | None = None,
@@ -136,6 +145,20 @@ class Session:
         # fed by the middle-pinch channel.
         self._right_button: ButtonController | None = (
             ButtonController() if right_button_enabled else None
+        )
+        # T20: scroll has no OS "held" state to protect (a scroll wheel
+        # event is fire-and-forget, nothing can get stuck open), so it needs
+        # neither a ButtonController nor a ClickSequenceTracker -- only the
+        # pure ScrollController that turns hand movement into notches.
+        self._scroll: ScrollController | None = (
+            ScrollController(
+                units_per_notch=config.SCROLL_UNITS_PER_NOTCH,
+                max_per_frame=config.SCROLL_MAX_LINES_PER_FRAME,
+                confirm_frames=config.SCROLL_CONFIRM_FRAMES,
+                horizontal=config.SCROLL_HORIZONTAL_ENABLED,
+            )
+            if scroll_enabled
+            else None
         )
         # A caller may pass an already-constructed gate (e.g. the loop, so it
         # can toggle it from a key press); otherwise one is built only when
@@ -171,6 +194,10 @@ class Session:
     @property
     def right_button(self) -> ButtonController | None:
         return self._right_button
+
+    @property
+    def scroll(self) -> ScrollController | None:
+        return self._scroll
 
     @property
     def clicks(self) -> ClickSequenceTracker | None:
@@ -261,10 +288,12 @@ class Session:
         if reading is not None:
             action: Action = reading.action
             middle_action: Action = reading.middle_action
+            scroll_pose_active: bool = reading.scroll_pose_active
             pose: Pose = reading.pose
         else:
             action = Action.NONE
             middle_action = Action.NONE
+            scroll_pose_active = False
             pose = Pose.NONE
 
         # --- Control gate: explicit engage / disengage for real output ----
@@ -422,6 +451,35 @@ class Session:
                 _force_release(self._right_button, None)
                 emergency = emergency or emergency_info.reason
 
+        # --- Scroll (T20): ring-pinch gesture drives ScrollController with
+        # the cursor's own (frozen-on-screen but still tracked) hand delta.
+        scroll_lines_y = 0.0
+        scroll_lines_x = 0.0
+        scroll_state = "IDLE"
+        scroll_capped = False
+        if self._scroll is not None:
+            scroll_capability_allowed = (
+                self._capabilities is None
+                or self._capabilities.is_enabled(Capability.SCROLL)
+            )
+            button_held = (
+                (self._button is not None and self._button.is_down)
+                or (self._right_button is not None and self._right_button.is_down)
+            )
+            # Defense in depth: the pinch-owner arbitration upstream already
+            # keeps the ring channel from arming while a button owns the
+            # interaction, but scrolling must never fire while a button is
+            # down no matter why -- so it is re-checked here independently.
+            effective_active = scroll_pose_active and output_allowed and scroll_capability_allowed and not button_held
+            scroll_decision = self._scroll.update(effective_active, cursor.hand_dx, cursor.hand_dy, dt)
+            scroll_lines_y = scroll_decision.lines_y
+            scroll_lines_x = scroll_decision.lines_x
+            scroll_state = scroll_decision.state
+            scroll_capped = scroll_decision.capped
+            assert not (button_held and (scroll_lines_y != 0.0 or scroll_lines_x != 0.0)), (
+                "scroll must never fire while a button is held"
+            )
+
         return SessionFrame(
             seq=seq,
             t=t,
@@ -448,4 +506,8 @@ class Session:
             right_button_event=right_button_event,
             right_button_state=right_button_state,
             right_down_age_ms=right_down_age_ms,
+            scroll_lines_y=scroll_lines_y,
+            scroll_lines_x=scroll_lines_x,
+            scroll_state=scroll_state,
+            scroll_capped=scroll_capped,
         )

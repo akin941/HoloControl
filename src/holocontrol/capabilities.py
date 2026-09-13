@@ -43,8 +43,12 @@ REQUIRES: dict[Capability, Capability] = {
 #: Turning one of these ON is a privilege increase and needs explicit
 #: confirmation.  Turning any capability OFF never needs confirmation:
 #: reducing capability must always be the easy direction.
+#:
+#: SCROLL joined this set in T20: it posts real OS scroll-wheel events same
+#: as MOUSE_BUTTONS posts real clicks, so the control-server API (a valid
+#: token being the only other gate) must not be able to turn it on silently.
 NEEDS_CONFIRMATION: frozenset[Capability] = frozenset(
-    {Capability.MOUSE_BUTTONS, Capability.FACE_TRACKING}
+    {Capability.MOUSE_BUTTONS, Capability.FACE_TRACKING, Capability.SCROLL}
 )
 
 _DEFAULTS: dict[Capability, bool] = {

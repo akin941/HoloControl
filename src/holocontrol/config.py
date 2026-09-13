@@ -507,6 +507,49 @@ CONTROL_ENGAGE_MAX_SPEED: float = 0.15  # normalized units/sec, CursorSnapshot.v
 CONTROL_DISENGAGE_HOLD_SECONDS: float = 1.5
 
 # ------------------------------------------------------------------ #
+# T20: Scrolling
+# ------------------------------------------------------------------ #
+
+# Gesture choice (T20 Step 0): no real per-user pose confusion matrix exists
+# yet -- T18's calibration flow needs a physical camera session the user has
+# not run since T18 landed in this same pass, so TWO_FINGER's real-world
+# reliability is unmeasured. Rather than gate a new OS-input event type on
+# an unproven pose, scroll reuses a thumb-to-RING-finger pinch: the exact
+# same two-signal (global ratio + local tip gap) contact architecture
+# already hardened through T05-T11 (index/left-click) and T19 (middle/right-
+# click), with its own calibration stages, its own hysteresis, and its own
+# "refuses to run without calibration" fail-closed default. If a future T18
+# re-run shows TWO_FINGER is RELIABLE, switching the trigger is a
+# self-contained change in Session/HandGestureTracker, not a rewrite of
+# ScrollController (which only ever sees a boolean "pose held" signal).
+#
+# Master kill switch, independent of --real-scroll and calibration presence:
+# both of those are still required, but this additionally lets the feature
+# be turned off repo-wide (e.g. mid-incident) without touching CLI flags or
+# deleting a profile's calibration. Checked once in app/cli.py.
+SCROLL_ENABLED: bool = True
+
+# Hand travel (normalized units) to one notch of scroll. Same order of
+# magnitude as a deliberate pinch-close movement; not yet calibrated against
+# real usage (no camera session for this either) -- expect this to move
+# after the first real-camera scroll test.
+SCROLL_UNITS_PER_NOTCH: float = 0.06
+
+# Hard cap on scroll emitted per frame. A tracking glitch that produced a
+# large delta would otherwise fling a document hundreds of lines; the cap
+# turns the worst case into a small jump. Enforced in both the pure
+# controller and the backend (defence in depth).
+SCROLL_MAX_LINES_PER_FRAME: float = 8.0
+
+# Frames the scroll pose must be held before scrolling starts, so passing
+# through the pose on the way to something else does not scroll.
+SCROLL_CONFIRM_FRAMES: int = 4
+
+# Horizontal scrolling is off by default: it is rarely wanted and easy to
+# trigger by accident while scrolling vertically.
+SCROLL_HORIZONTAL_ENABLED: bool = False
+
+# ------------------------------------------------------------------ #
 # T27/T28: control-server camera preview (off unless toggled via the API)
 # ------------------------------------------------------------------ #
 

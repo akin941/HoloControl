@@ -123,6 +123,10 @@ class DebugView:
         right_button_down_count: int = 0,
         right_button_up_count: int = 0,
         right_button_emergency_count: int = 0,
+        scroll_enabled: bool = False,
+        scroll_state: str = "IDLE",
+        scroll_pending_y: float = 0.0,
+        scroll_capped: bool = False,
     ) -> np.ndarray:
         annotated = self._draw_hands(frame, hands, readings)
         if gate_active:
@@ -159,6 +163,10 @@ class DebugView:
             right_button_down_count=right_button_down_count,
             right_button_up_count=right_button_up_count,
             right_button_emergency_count=right_button_emergency_count,
+            scroll_enabled=scroll_enabled,
+            scroll_state=scroll_state,
+            scroll_pending_y=scroll_pending_y,
+            scroll_capped=scroll_capped,
         )
         return self._draw_overlay(
             annotated, readings, hands, fps, latency_ms, gesture_latency_ms,
@@ -410,6 +418,10 @@ class DebugView:
         right_button_down_count: int = 0,
         right_button_up_count: int = 0,
         right_button_emergency_count: int = 0,
+        scroll_enabled: bool = False,
+        scroll_state: str = "IDLE",
+        scroll_pending_y: float = 0.0,
+        scroll_capped: bool = False,
     ) -> np.ndarray:
         height, width = frame.shape[:2]
 
@@ -534,6 +546,10 @@ class DebugView:
                 right_button_down_count=right_button_down_count,
                 right_button_up_count=right_button_up_count,
                 right_button_emergency_count=right_button_emergency_count,
+                scroll_enabled=scroll_enabled,
+                scroll_state=scroll_state,
+                scroll_pending_y=scroll_pending_y,
+                scroll_capped=scroll_capped,
             )
         return frame
 
@@ -575,6 +591,10 @@ class DebugView:
         right_button_down_count: int = 0,
         right_button_up_count: int = 0,
         right_button_emergency_count: int = 0,
+        scroll_enabled: bool = False,
+        scroll_state: str = "IDLE",
+        scroll_pending_y: float = 0.0,
+        scroll_capped: bool = False,
     ) -> None:
         height, width = frame.shape[:2]
         fmt_ok = "ACTIVE" if cursor.active else "IDLE"
@@ -679,6 +699,12 @@ class DebugView:
             lines.append(f"DOWN AGE    {right_button_down_age_ms:.0f} ms")
             lines.append(f"DOWN/UP     {right_button_down_count} / {right_button_up_count}")
             lines.append(f"EMERG UP    {right_button_emergency_count}")
+        if scroll_enabled:
+            lines.append("--- SCROLL ---")
+            lines.append(f"STATE       {scroll_state}")
+            lines.append(f"PENDING Y   {scroll_pending_y:+.2f} notch")
+            if scroll_capped:
+                lines.append("CAPPED      YES (per-frame limit hit)")
         line_height = config.OVERLAY_LINE_SPACING
         padding = 8
         panel_w = 330

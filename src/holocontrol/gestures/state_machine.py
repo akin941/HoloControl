@@ -252,6 +252,15 @@ class _PinchStateMachine:
         self._trajectory = []
 
 
+def _closest_contact_owner(candidates: list[tuple[str, float]]) -> str:
+    """Given several channels that all reported PINCH_START on the same
+    frame, return the name of the one with the smallest (closest-to-contact)
+    normalized distance. Shared core of the tie-break used by
+    ``resolve_simultaneous_pinch_owner`` and the N-channel arbitration in
+    ``HandGestureTracker._update_pinch_channels``."""
+    return min(candidates, key=lambda kv: kv[1])[0]
+
+
 def resolve_simultaneous_pinch_owner(index_contact_2d: float, middle_contact_2d: float) -> str:
     """Tie-break for the rare frame where both pinch channels cross their
     ENTER threshold at once (T19).
@@ -261,7 +270,7 @@ def resolve_simultaneous_pinch_owner(index_contact_2d: float, middle_contact_2d:
     The channel reporting the smaller (closer-to-contact) normalized
     distance is trusted; the other is discarded for this frame.
     """
-    return "middle" if middle_contact_2d < index_contact_2d else "index"
+    return _closest_contact_owner([("index", index_contact_2d), ("middle", middle_contact_2d)])
 
 
 class HandGestureTracker:
@@ -270,31 +279,26 @@ class HandGestureTracker:
     def __init__(self, profile: CalibrationProfile | None = None) -> None:
         self._profile = profile or CalibrationProfile()
         self._pinch_sm = _PinchStateMachine(profile=profile)
-        # T19: the middle-pinch (right click) channel only exists when the
-        # profile has its own calibration. Reusing the index thresholds
-        # would open context menus at random on a differently-proportioned
-        # finger, so the channel simply does not run without them.
-        self._middle_calibrated = (
-            profile is not None
-            and profile.middle_contact_enter_2d is not None
-            and profile.middle_contact_exit_2d is not None
+        # T19/T20: the middle-pinch (right click) and ring-pinch (scroll)
+        # channels only exist when the profile has their own calibration.
+        # Reusing the index thresholds would misfire on a differently-
+        # proportioned finger, so a channel simply does not run without it.
+        self._middle_pinch_sm = self._build_channel_sm(
+            profile,
+            enter=profile.middle_contact_enter_2d if profile else None,
+            exit_=profile.middle_contact_exit_2d if profile else None,
+            local_gap=profile.middle_local_gap_enter if profile else None,
         )
-        self._middle_pinch_sm: _PinchStateMachine | None = None
-        if self._middle_calibrated:
-            assert profile is not None
-            middle_profile = CalibrationProfile(
-                contact_enter_2d=profile.middle_contact_enter_2d,  # type: ignore[arg-type]
-                contact_exit_2d=profile.middle_contact_exit_2d,  # type: ignore[arg-type]
-                local_gap_enter=(
-                    profile.middle_local_gap_enter
-                    if profile.middle_local_gap_enter is not None
-                    else config.PINCH_LOCAL_GAP_ENTER_DEFAULT
-                ),
-            )
-            self._middle_pinch_sm = _PinchStateMachine(profile=middle_profile)
+        self._ring_pinch_sm = self._build_channel_sm(
+            profile,
+            enter=profile.ring_contact_enter_2d if profile else None,
+            exit_=profile.ring_contact_exit_2d if profile else None,
+            local_gap=profile.ring_local_gap_enter if profile else None,
+        )
         # Which channel currently owns the interaction ("index" | "middle" |
-        # None). While one owns, the other channel is held at UNARMED so the
-        # thumb cannot be read as touching both fingertips at once.
+        # "ring" | None). While one owns, every other channel is held at
+        # UNARMED so the thumb cannot be read as touching two fingertips at
+        # once.
         self._pinch_owner: str | None = None
         self._smoothed: dict[Gesture, float] = {g: 0.0 for g in Gesture}
         self._has_history = False
@@ -302,76 +306,90 @@ class HandGestureTracker:
         self._last_pinch_action = Action.NONE
         self._hold_count = 0
 
+    @staticmethod
+    def _build_channel_sm(
+        profile: CalibrationProfile | None,
+        *,
+        enter: float | None,
+        exit_: float | None,
+        local_gap: float | None,
+    ) -> _PinchStateMachine | None:
+        if profile is None or enter is None or exit_ is None:
+            return None
+        channel_profile = CalibrationProfile(
+            contact_enter_2d=enter,
+            contact_exit_2d=exit_,
+            local_gap_enter=(
+                local_gap if local_gap is not None else config.PINCH_LOCAL_GAP_ENTER_DEFAULT
+            ),
+        )
+        return _PinchStateMachine(profile=channel_profile)
+
     def set_primed(self, primed: bool) -> None:
         # Priming (T10) applies to the index channel only: there is no
-        # double right-click, so the middle channel always uses the
-        # conservative confirmation count.
+        # double right-click and no double-scroll-entry, so the other
+        # channels always use the conservative confirmation count.
         self._pinch_sm.set_primed(primed)
 
-    def _update_pinch_channels(self, features: HandFeatures, pose: Pose) -> tuple[Action, Action]:
-        """Advance both pinch channels with mutual exclusion (T19).
+    def _update_pinch_channels(
+        self, features: HandFeatures, pose: Pose
+    ) -> dict[str, Action]:
+        """Advance every pinch channel with mutual exclusion (T19/T20).
 
-        While one channel owns the interaction the other is reset to
-        UNARMED every frame instead of being advanced, so it must observe a
-        fresh FAR reading before it can arm again -- exactly the "forced
+        While one channel owns the interaction every other channel is reset
+        to UNARMED every frame instead of being advanced, so it must observe
+        a fresh FAR reading before it can arm again -- exactly the "forced
         back to its unarmed state" behavior the tie-break relies on.
         """
-        run_index = self._pinch_owner in (None, "index")
-        run_middle = self._middle_pinch_sm is not None and self._pinch_owner in (None, "middle")
+        channels: dict[str, tuple[_PinchStateMachine | None, float, float, float]] = {
+            "index": (
+                self._pinch_sm, features.pinch_contact_2d,
+                features.pinch_support_3d, features.thumb_index_local_gap,
+            ),
+            "middle": (
+                self._middle_pinch_sm, features.middle_pinch_contact_2d,
+                features.middle_pinch_support_3d, features.thumb_middle_local_gap,
+            ),
+            "ring": (
+                self._ring_pinch_sm, features.ring_pinch_contact_2d,
+                features.ring_pinch_support_3d, features.thumb_ring_local_gap,
+            ),
+        }
 
-        if run_index:
-            index_action = self._pinch_sm.update(
-                contact_2d=features.pinch_contact_2d,
-                support_3d=features.pinch_support_3d,
-                pose=pose,
-                local_gap=features.thumb_index_local_gap,
-            )
-        else:
-            self._pinch_sm.reset()
-            index_action = Action.NONE
-
-        if run_middle:
-            assert self._middle_pinch_sm is not None
-            middle_action = self._middle_pinch_sm.update(
-                contact_2d=features.middle_pinch_contact_2d,
-                support_3d=features.middle_pinch_support_3d,
-                pose=pose,
-                local_gap=features.thumb_middle_local_gap,
-            )
-        elif self._middle_pinch_sm is not None:
-            self._middle_pinch_sm.reset()
-            middle_action = Action.NONE
-        else:
-            middle_action = Action.NONE
-
-        # Simultaneous crossing: both reached PINCH_START on the very same
-        # frame (only possible when neither owned yet). Keep the one with
-        # the closer contact distance; force the other back to UNARMED and
-        # discard its START so it never reaches the OS.
-        if index_action == Action.PINCH_START and middle_action == Action.PINCH_START:
-            winner = resolve_simultaneous_pinch_owner(
-                features.pinch_contact_2d, features.middle_pinch_contact_2d
-            )
-            if winner == "middle":
-                self._pinch_sm.reset()
-                index_action = Action.NONE
-                self._pinch_owner = "middle"
+        actions: dict[str, Action] = {}
+        for name, (sm, contact, support, local_gap) in channels.items():
+            if sm is None:
+                actions[name] = Action.NONE
+                continue
+            if self._pinch_owner in (None, name):
+                actions[name] = sm.update(
+                    contact_2d=contact, support_3d=support, pose=pose, local_gap=local_gap,
+                )
             else:
-                assert self._middle_pinch_sm is not None
-                self._middle_pinch_sm.reset()
-                middle_action = Action.NONE
-                self._pinch_owner = "index"
-        elif index_action == Action.PINCH_START:
-            self._pinch_owner = "index"
-        elif middle_action == Action.PINCH_START:
-            self._pinch_owner = "middle"
+                sm.reset()
+                actions[name] = Action.NONE
 
-        if index_action == Action.PINCH_RELEASE and self._pinch_owner == "index":
-            self._pinch_owner = None
-        if middle_action == Action.PINCH_RELEASE and self._pinch_owner == "middle":
+        # Simultaneous crossing: more than one channel reached PINCH_START on
+        # the very same frame (only possible when nothing owned yet). Keep
+        # the one with the closest contact distance; force the rest back to
+        # UNARMED and discard their START so it never reaches the OS.
+        starters = [name for name, action in actions.items() if action == Action.PINCH_START]
+        if len(starters) > 1:
+            winner = _closest_contact_owner([(name, channels[name][1]) for name in starters])
+            for name in starters:
+                if name != winner:
+                    sm = channels[name][0]
+                    assert sm is not None
+                    sm.reset()
+                    actions[name] = Action.NONE
+            self._pinch_owner = winner
+        elif len(starters) == 1:
+            self._pinch_owner = starters[0]
+
+        if self._pinch_owner is not None and actions.get(self._pinch_owner) == Action.PINCH_RELEASE:
             self._pinch_owner = None
 
-        return index_action, middle_action
+        return actions
 
     def update(self, hand: Hand | None) -> GestureReading:
         if hand is None:
@@ -395,8 +413,12 @@ class HandGestureTracker:
         self._frames_since_appear += 1
         pose = self._classify_pose_from_smoothed(features)
 
-        # --- Action pipeline: PINCH state machines (index=left, middle=right) ---
-        action, middle_action = self._update_pinch_channels(features, pose)
+        # --- Action pipeline: PINCH state machines (index=left, middle=right,
+        # ring=scroll mode, T20) ---
+        channel_actions = self._update_pinch_channels(features, pose)
+        action = channel_actions["index"]
+        middle_action = channel_actions["middle"]
+        ring_action = channel_actions["ring"]
 
         # Track PINCH_HOLD continuity for the action field.
         if action == Action.PINCH_HOLD:
@@ -446,6 +468,13 @@ class HandGestureTracker:
                 self._middle_pinch_sm.state if self._middle_pinch_sm is not None else ""
             ),
             thumb_middle_local_gap=features.thumb_middle_local_gap,
+            ring_pinch_contact_2d=features.ring_pinch_contact_2d,
+            ring_pinch_support_3d=features.ring_pinch_support_3d,
+            ring_pinch_state=(
+                self._ring_pinch_sm.state if self._ring_pinch_sm is not None else ""
+            ),
+            thumb_ring_local_gap=features.thumb_ring_local_gap,
+            scroll_pose_active=ring_action in (Action.PINCH_START, Action.PINCH_HOLD),
             point_2d_evidence=features.point_2d_evidence,
             point_3d_evidence=features.point_3d_evidence,
             fist_2d_evidence=features.fist_2d_evidence,
@@ -515,6 +544,8 @@ class HandGestureTracker:
         self._pinch_sm.reset()
         if self._middle_pinch_sm is not None:
             self._middle_pinch_sm.reset()
+        if self._ring_pinch_sm is not None:
+            self._ring_pinch_sm.reset()
         self._pinch_owner = None
         self._smoothed = {g: 0.0 for g in Gesture}
         self._has_history = False
@@ -536,6 +567,10 @@ class HandGestureTracker:
             middle_pinch_state=(
                 self._middle_pinch_sm.state if self._middle_pinch_sm is not None else ""
             ),
+            ring_pinch_state=(
+                self._ring_pinch_sm.state if self._ring_pinch_sm is not None else ""
+            ),
+            scroll_pose_active=False,
         )
 
 

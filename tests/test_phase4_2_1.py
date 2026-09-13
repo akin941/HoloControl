@@ -28,9 +28,9 @@ def test_macos_backend_uses_left_dragged_constant():
     with open(mc.__file__) as f:
         src = f.read()
     assert "kCGEventLeftMouseDragged" in src
-    # T19 added right down/up; still no right-drag, scroll or keyboard.
+    # T19 added right down/up; T20 added scroll (CGEventCreateScrollWheelEvent,
+    # not a kCGEvent* constant). Still no right-drag or keyboard.
     assert "kCGEventRightMouseDragged" not in src
-    assert "kCGEventScrollWheel" not in src
 
 
 def _geom(w=1920.0, h=1080.0):
@@ -84,14 +84,16 @@ def test_dry_run_button_backend_records_click_state_2():
     assert fb.events == ["LEFT_DOWN(2)", "LEFT_UP(2)"]
 
 
-def test_macos_backend_has_no_right_or_scroll_drag():
+def test_macos_backend_has_no_right_or_other_drag():
+    """T20's scroll event is not a drag: this only guards against a right or
+    third-button drag ever being added (see test_no_right_drag_event_is_
+    ever_created / test_scroll.py for the exact scroll event vocabulary)."""
     import holocontrol.platform.macos_cursor as mc
 
     with open(mc.__file__) as f:
         src = f.read()
     assert "kCGEventRightMouseDragged" not in src
     assert "kCGEventOtherMouseDragged" not in src
-    assert "kCGEventScrollWheel" not in src
 
 
 def test_negative_drag_delta_preserved_in_dry_run():

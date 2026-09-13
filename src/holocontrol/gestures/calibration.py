@@ -914,6 +914,12 @@ def profile_to_json(profile: CalibrationProfile) -> str:
         data["middle_contact_exit_2d"] = profile.middle_contact_exit_2d
     if profile.middle_local_gap_enter is not None:
         data["middle_local_gap_enter"] = profile.middle_local_gap_enter
+    if profile.ring_contact_enter_2d is not None:
+        data["ring_contact_enter_2d"] = profile.ring_contact_enter_2d
+    if profile.ring_contact_exit_2d is not None:
+        data["ring_contact_exit_2d"] = profile.ring_contact_exit_2d
+    if profile.ring_local_gap_enter is not None:
+        data["ring_local_gap_enter"] = profile.ring_local_gap_enter
     return json.dumps(data, indent=2)
 
 
@@ -948,6 +954,21 @@ def profile_from_json(text: str) -> CalibrationProfile:
         middle_local_gap_enter=(
             float(data["middle_local_gap_enter"])
             if data.get("middle_local_gap_enter") is not None
+            else None
+        ),
+        ring_contact_enter_2d=(
+            float(data["ring_contact_enter_2d"])
+            if data.get("ring_contact_enter_2d") is not None
+            else None
+        ),
+        ring_contact_exit_2d=(
+            float(data["ring_contact_exit_2d"])
+            if data.get("ring_contact_exit_2d") is not None
+            else None
+        ),
+        ring_local_gap_enter=(
+            float(data["ring_local_gap_enter"])
+            if data.get("ring_local_gap_enter") is not None
             else None
         ),
     )

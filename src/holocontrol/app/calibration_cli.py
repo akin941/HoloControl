@@ -309,16 +309,19 @@ def run_pinch_calibrate(
     warmup = config.PINCH_CALIB_WARMUP_FRAMES
     sample_frames = config.PINCH_CALIB_SAMPLE_FRAMES
 
-    # T19: two more stages after the index ones, reusing FAR as the far
-    # distribution for both fingers (the user should not hold their hand
-    # open twice). Each stage name maps to which HandFeatures fields it
-    # samples, so one loop below serves both the index and middle channels.
+    # T19/T20: more stages after the index ones, reusing FAR as the far
+    # distribution for every finger (the user should not hold their hand
+    # open three times). Each stage name maps to which HandFeatures fields
+    # it samples, so one loop below serves the index, middle, and ring
+    # channels.
     stages = [
         ("FAR", "Thumb and index clearly APART (open hand)"),
         ("NEAR", "Fingers CLOSE but NOT touching"),
         ("TOUCH", "Thumb and index tips TOUCHING"),
         ("MIDDLE_NEAR", "Thumb CLOSE to the middle fingertip but NOT touching"),
         ("MIDDLE_TOUCH", "Thumb and MIDDLE fingertips TOUCHING"),
+        ("RING_NEAR", "Thumb CLOSE to the ring fingertip but NOT touching"),
+        ("RING_TOUCH", "Thumb and RING fingertips TOUCHING"),
     ]
     _STAGE_FEATURE = {
         "FAR": ("pinch_contact_2d", "thumb_index_local_gap"),
@@ -326,6 +329,8 @@ def run_pinch_calibrate(
         "TOUCH": ("pinch_contact_2d", "thumb_index_local_gap"),
         "MIDDLE_NEAR": ("middle_pinch_contact_2d", "thumb_middle_local_gap"),
         "MIDDLE_TOUCH": ("middle_pinch_contact_2d", "thumb_middle_local_gap"),
+        "RING_NEAR": ("ring_pinch_contact_2d", "thumb_ring_local_gap"),
+        "RING_TOUCH": ("ring_pinch_contact_2d", "thumb_ring_local_gap"),
     }
 
     global_samples: dict[str, list[float]] = {}
@@ -438,22 +443,27 @@ def run_pinch_calibrate(
         # dict is harmless for the index result.
         result = calibrate(global_samples, local_samples)
 
-        # T19: middle-finger (right click) calibration, remapping
-        # MIDDLE_NEAR/MIDDLE_TOUCH onto the NEAR/TOUCH keys `calibrate()`
-        # expects and reusing the same FAR distribution.
-        middle_result = None
-        if "MIDDLE_NEAR" in global_samples and "MIDDLE_TOUCH" in global_samples:
-            middle_global = {
+        # T19/T20: middle-finger (right click) and ring-finger (scroll)
+        # calibration, remapping each finger's NEAR/TOUCH stages onto the
+        # NEAR/TOUCH keys `calibrate()` expects and reusing the same FAR
+        # distribution.
+        def _finger_result(near_key: str, touch_key: str):
+            if near_key not in global_samples or touch_key not in global_samples:
+                return None
+            g = {
                 "FAR": global_samples["FAR"],
-                "NEAR": global_samples["MIDDLE_NEAR"],
-                "TOUCH": global_samples["MIDDLE_TOUCH"],
+                "NEAR": global_samples[near_key],
+                "TOUCH": global_samples[touch_key],
             }
-            middle_local = {
+            local = {
                 "FAR": local_samples["FAR"],
-                "NEAR": local_samples["MIDDLE_NEAR"],
-                "TOUCH": local_samples["MIDDLE_TOUCH"],
+                "NEAR": local_samples[near_key],
+                "TOUCH": local_samples[touch_key],
             }
-            middle_result = calibrate(middle_global, middle_local)
+            return calibrate(g, local)
+
+        middle_result = _finger_result("MIDDLE_NEAR", "MIDDLE_TOUCH")
+        ring_result = _finger_result("RING_NEAR", "RING_TOUCH")
 
         print("\n=== CALIBRATION RESULT (INDEX / LEFT CLICK) ===\n")
         for stage in ("FAR", "NEAR", "TOUCH"):
@@ -534,9 +544,29 @@ def run_pinch_calibrate(
                     "cleaner MIDDLE_NEAR/MIDDLE_TOUCH samples to enable it."
                 )
 
-        profile_with_middle = None
+        if ring_result is not None:
+            print("\n=== CALIBRATION RESULT (RING / SCROLL) ===\n")
+            if ring_result.profile is not None:
+                print("--- SUGGESTED THRESHOLDS (safe) ---")
+                print(f"  ENTER  = {ring_result.profile.contact_enter_2d:.4f}")
+                print(f"  EXIT   = {ring_result.profile.contact_exit_2d:.4f}")
+                print(f"  LOCAL  = {ring_result.profile.local_gap_enter:.4f}")
+                print("\n  Reason:")
+                for line in ring_result.reason.split(". "):
+                    if line.strip():
+                        print(f"    - {line.strip()}.")
+            else:
+                print("--- NO SAFE THRESHOLD RECOMMENDED: scroll stays DISABLED ---")
+                print(f"  Reason: {ring_result.reason}")
+                print(
+                    "  A wrongly tuned scroll trigger would fire at random while the "
+                    "hand is idle; refusing to run is the safer default. Re-run "
+                    "calibration with cleaner RING_NEAR/RING_TOUCH samples to enable it."
+                )
+
+        profile_with_extras = None
         if result.profile is not None:
-            profile_with_middle = dataclasses.replace(
+            profile_with_extras = dataclasses.replace(
                 result.profile,
                 middle_contact_enter_2d=(
                     round(middle_result.profile.contact_enter_2d, 4)
@@ -553,14 +583,29 @@ def run_pinch_calibrate(
                     if middle_result is not None and middle_result.profile is not None
                     else None
                 ),
+                ring_contact_enter_2d=(
+                    round(ring_result.profile.contact_enter_2d, 4)
+                    if ring_result is not None and ring_result.profile is not None
+                    else None
+                ),
+                ring_contact_exit_2d=(
+                    round(ring_result.profile.contact_exit_2d, 4)
+                    if ring_result is not None and ring_result.profile is not None
+                    else None
+                ),
+                ring_local_gap_enter=(
+                    round(ring_result.profile.local_gap_enter, 4)
+                    if ring_result is not None and ring_result.profile is not None
+                    else None
+                ),
             )
             if save_profile and not calibrate_all:
                 with open(save_profile, "w") as fh:
-                    fh.write(profile_to_json(profile_with_middle) + "\n")
+                    fh.write(profile_to_json(profile_with_extras) + "\n")
                 print(f"\n  Profile saved to {save_profile}")
 
         if calibrate_all:
-            if profile_with_middle is None:
+            if profile_with_extras is None:
                 print(
                     "\n--calibrate-all requested pose stages too, but the pinch "
                     "calibration above was not separable, so no profile exists "
@@ -577,7 +622,7 @@ def run_pinch_calibrate(
                 pose_result = calibrate_poses(pose_stages)
                 _print_pose_report(pose_result)
                 merged = dataclasses.replace(
-                    profile_with_middle,
+                    profile_with_extras,
                     min_pose_score=round(pose_result.min_pose_score, 4),
                     pose_min_margin=round(pose_result.pose_min_margin, 4),
                     pose_confusion=pose_result.confusion,

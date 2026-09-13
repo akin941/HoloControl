@@ -90,6 +90,9 @@ class MovementState(str, Enum):
     FIST_CLUTCH = "FIST_CLUTCH"
     PINCH_OVERRIDE = "PINCH_OVERRIDE"
     PINCH_LOCK = "PINCH_LOCK"
+    SCROLL = "SCROLL"
+    """T20: the ring-pinch scroll gesture is held; the pointer is frozen
+    while the (still-tracked) hand delta drives ScrollController instead."""
     REBASELINE = "REBASELINE"
     HAND_SWITCH = "HAND_SWITCH"
     HAND_LOST = "HAND_LOST"

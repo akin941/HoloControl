@@ -79,6 +79,28 @@ def test_face_tracking_requires_confirmation_to_enable():
     assert report2.changed
 
 
+def test_scroll_requires_confirmation_to_enable():
+    """T20: scroll posts real OS scroll-wheel events, so a control-server
+    request (a valid token being the only other gate) must not be able to
+    turn it on without confirmation, same as MOUSE_BUTTONS/FACE_TRACKING."""
+    caps = CapabilitySet()
+    report = caps.request({Capability.SCROLL: True}, confirmed=False)
+    assert report.applied == []
+    assert "confirmation" in report.rejected[0][1]
+    assert caps.is_enabled(Capability.SCROLL) is False
+
+    report2 = caps.request({Capability.SCROLL: True}, confirmed=True)
+    assert caps.is_enabled(Capability.SCROLL) is True
+    assert report2.changed
+
+
+def test_scroll_needs_no_confirmation_to_disable():
+    caps = CapabilitySet(scroll=True)
+    report = caps.request({Capability.SCROLL: False}, confirmed=False)
+    assert caps.is_enabled(Capability.SCROLL) is False
+    assert report.changed
+
+
 def test_unavailable_capability_cannot_be_enabled_and_reports_why():
     caps = CapabilitySet()
     caps.set_available(Capability.CURSOR_MOVE, False, "Accessibility permission not granted")

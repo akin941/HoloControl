@@ -120,6 +120,39 @@ class DryRunButtonOutput:
         self._disabled = True
 
 
+class DryRunScrollOutput:
+    """In-memory scroll backend for --real-cursor-dry-run (T20).
+
+    Records scroll() calls (so the scroll pipeline runs identically) but
+    posts NO CGEvent. Enforces the same per-call cap the real backend does,
+    so a dry-run smoke test exercises the exact same defence-in-depth path.
+    """
+
+    def __init__(self, *, max_lines_per_frame: float) -> None:
+        self._max_lines = max(0.0, float(max_lines_per_frame))
+        self.calls: list[tuple[float, float]] = []
+        self._disabled = False
+
+    @property
+    def disabled(self) -> bool:
+        return self._disabled
+
+    def scroll(self, lines_y: float, lines_x: float = 0.0) -> None:
+        if self._disabled:
+            return
+        lines_y = max(-self._max_lines, min(self._max_lines, lines_y))
+        lines_x = max(-self._max_lines, min(self._max_lines, lines_x))
+        if lines_y == 0.0 and lines_x == 0.0:
+            return
+        self.calls.append((lines_y, lines_x))
+
+    def disable(self) -> None:
+        self._disabled = True
+
+    def close(self) -> None:
+        self._disabled = True
+
+
 class DryRunRightButtonOutput:
     """In-memory RIGHT button backend for --real-cursor-dry-run (T19).
 
@@ -185,6 +218,7 @@ class RealOutput:
         self._real_cursor = None
         self._real_button = None
         self._real_right_button = None
+        self._real_scroll = None
         self._drag_gate = None
         self._capabilities = capabilities
         # Counts visible to the rest of the app; updated when each event is
@@ -221,6 +255,7 @@ class RealOutput:
         real_button,
         drag_gate,
         real_right_button=None,
+        real_scroll=None,
     ) -> None:
         """Inject the backends and drag gate built by the loop.
 
@@ -228,12 +263,13 @@ class RealOutput:
         Quartz availability, dry-run vs real).  RealOutput only owns the
         per-frame policy (move with gate, press/release, snap, emergency
         close), so injecting already-constructed backends is enough.
-        ``real_right_button`` (T19) is optional: absent unless
-        ``--real-right-button`` is active.
+        ``real_right_button`` (T19) and ``real_scroll`` (T20) are optional:
+        absent unless ``--real-right-button`` / ``--real-scroll`` is active.
         """
         self._real_cursor = real_cursor
         self._real_button = real_button
         self._real_right_button = real_right_button
+        self._real_scroll = real_scroll
         self._drag_gate = drag_gate
 
     # -- button channel iteration (T19) ---------------------------------
@@ -348,6 +384,20 @@ class RealOutput:
             self._real_right_button.disable()
             raise
 
+    def scroll(self, lines_y: float, lines_x: float = 0.0) -> None:
+        """T20: post one scroll event. No-op without a backend or capability."""
+        if self._real_scroll is None:
+            return
+        if self._capabilities is not None and not self._capabilities.is_enabled(
+            Capability.SCROLL
+        ):
+            return
+        try:
+            self._real_scroll.scroll(lines_y, lines_x)
+        except Exception:
+            self._real_scroll.disable()
+            raise
+
     def snap(self, position: tuple[float, float]) -> None:
         """Snap the second click onto ``position``.  No-op if no backend."""
         if self._real_cursor is None:
@@ -395,10 +445,11 @@ class RealOutput:
         """Perform the decisions in ``frame`` in the required order.
 
         Movement first (through the drag gate when the button is held), then
-        an emergency release if one was decided, then the snap, then the
-        button edge.  The order is load-bearing: the button backend reads the
-        cursor position at emission time, so the snap must happen before the
-        press.
+        an emergency release if one was decided, then scroll (T20), then the
+        snap, then the button edge.  The order is load-bearing: the button
+        backend reads the cursor position at emission time, so the snap must
+        happen before the press; the emergency release runs before scroll so
+        a button release is never delayed behind a scroll post.
 
         ``frame.output_allowed`` (the control gate, T17) gates movement here:
         the virtual cursor in ``frame.cursor`` keeps updating regardless, but
@@ -424,7 +475,11 @@ class RealOutput:
         # harmless if a channel was never down, same as the always-release
         # pattern close() already uses -- but only the left channel's
         # clickState matters (it can be mid-double-click); the right
-        # channel never carries double-click state.
+        # channel never carries double-click state. Runs BEFORE scroll (T20
+        # safety review): Session already guarantees scroll_lines are zero
+        # whenever a button is held, but releasing first is a cheap, load-
+        # bearing-free defence in depth against that guarantee ever having a
+        # gap on some future emergency path.
         if frame.emergency:
             log_event(
                 "safety",
@@ -435,11 +490,20 @@ class RealOutput:
             )
             self.force_release_all({"left": frame.click_state})
 
-        # 3. Snap (for promoted double-click) - must happen before press
+        # 3. Scroll (T20). A backend failure here must not take down the
+        # whole session the way an unhandled exception would: scroll fires
+        # every frame the gesture is held (far more often than a click), so
+        # this is deliberately swallowed after scroll() has already
+        # disabled the backend, instead of propagating like press/release do.
+        if frame.scroll_lines_y != 0.0 or frame.scroll_lines_x != 0.0:
+            with contextlib.suppress(Exception):
+                self.scroll(frame.scroll_lines_y, frame.scroll_lines_x)
+
+        # 4. Snap (for promoted double-click) - must happen before press
         if frame.snapped and frame.snap_to is not None:
             self.snap(frame.snap_to)
 
-        # 4. Button edge events
+        # 5. Button edge events
         if frame.button_event == "LEFT_DOWN":
             self.press(frame.click_state)
         elif frame.button_event == "LEFT_UP":
@@ -471,6 +535,12 @@ class RealOutput:
         if self._real_cursor is not None:
             with contextlib.suppress(Exception):
                 self._real_cursor.close()
+        # T20: scroll has no "held" state to release (fire-and-forget
+        # events, nothing stays down), so it is not in _button_channels();
+        # just close it.
+        if self._real_scroll is not None:
+            with contextlib.suppress(Exception):
+                self._real_scroll.close()
 
     # -- accessors for the loop / overlay / tests -------------------
 
@@ -481,6 +551,10 @@ class RealOutput:
     @property
     def real_button(self):
         return self._real_button
+
+    @property
+    def real_scroll(self):
+        return self._real_scroll
 
     @property
     def dry_run(self) -> bool:

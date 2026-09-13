@@ -356,6 +356,20 @@ class CursorController:
             return True
         return self._clock < self._pinch_lock_until
 
+    @staticmethod
+    def _is_scroll_locked(ring_pinch_state: str, scroll_pose_active: bool) -> bool:
+        """T20: true while the scroll (ring-pinch) channel is engaged.
+
+        Unlike the click pinch lock this has no separate time window: the
+        pointer must stay put for exactly as long as the scroll gesture is
+        held, no more and no less, since scrolling itself can run for many
+        seconds. ``CLOSING``/``RELEASING`` are included so the cursor
+        freezes the moment the gesture starts closing, before the ring
+        channel's own confirm-frames arm PINCHED, mirroring how the click
+        pinch lock engages early.
+        """
+        return scroll_pose_active or ring_pinch_state in ("CLOSING", "RELEASING")
+
     def _on_hand_lost(self) -> CursorSnapshot:
         # Hand loss = clutch: keep cursor in RELATIVE, fully reset in ABSOLUTE.
         if self._tracking_mode is TrackingMode.RELATIVE and self._control is not None:
@@ -405,6 +419,10 @@ class CursorController:
 
         pinch_state = reading.pinch_state if reading is not None else ""
         pinch_locked = self._update_pinch_lock(pinch_state, action)
+
+        ring_pinch_state = reading.ring_pinch_state if reading is not None else ""
+        scroll_pose_active = reading.scroll_pose_active if reading is not None else False
+        scroll_locked = self._is_scroll_locked(ring_pinch_state, scroll_pose_active)
 
         anchor = get_anchor(hand.points, self._anchor_mode.value)
 
@@ -475,7 +493,11 @@ class CursorController:
                 comfort_warning,
                 override_state=switch_suppress,
                 suppress_reason=switch_suppress or "",
-                pinch_locked=pinch_locked,
+                # ABSOLUTE is a legacy/comparison path with no hand-delta
+                # tracking at all, so scroll (which needs the hand delta)
+                # only ever freezes it exactly like a click pinch lock; it
+                # does not distinguish the two the way RELATIVE mode does.
+                pinch_locked=pinch_locked or scroll_locked,
             )
         override = "PINCH_OVERRIDE" if pinch_override else switch_suppress
         return self._update_relative(
@@ -485,6 +507,7 @@ class CursorController:
             override_state=override,
             suppress_reason=switch_suppress or "",
             pinch_locked=pinch_locked,
+            scroll_locked=scroll_locked,
         )
 
     # -- ABSOLUTE path (Phase 3, kept for comparison) -------------------
@@ -579,6 +602,7 @@ class CursorController:
         override_state: str | None = None,
         suppress_reason: str = "",
         pinch_locked: bool = False,
+        scroll_locked: bool = False,
     ) -> CursorSnapshot:
         # One Euro filter the hand anchor.
         fx_out = self._fx.update(anchor.x, dt)
@@ -604,6 +628,28 @@ class CursorController:
                 cursor_dy=0.0,
                 movement_state=state,
                 suppress_reason=suppress_reason or "BASELINE",
+            )
+
+        if scroll_locked:
+            # Unlike the click pinch lock, the real hand delta is still
+            # reported (Session's ScrollController needs it to compute scroll
+            # amount); only the on-screen cursor movement is zeroed, so the
+            # pointer stays put while the hand drives scrolling instead.
+            dx = filtered.x - self._prev_filtered_hand.x
+            dy = filtered.y - self._prev_filtered_hand.y
+            self._prev_filtered_hand = filtered
+            self._prev_filtered_dx = dx
+            self._prev_filtered_dy = dy
+            return self._snapshot(
+                active=True,
+                raw=anchor,
+                comfort_warning=comfort_warning,
+                hand_dx=dx,
+                hand_dy=dy,
+                cursor_dx=0.0,
+                cursor_dy=0.0,
+                movement_state="SCROLL",
+                suppress_reason="SCROLL",
             )
 
         if pinch_locked:

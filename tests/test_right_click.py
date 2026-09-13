@@ -245,6 +245,8 @@ def test_movement_is_suppressed_while_the_right_button_is_down():
         snap_to: tuple[float, float] | None = None
         right_button_state: str = "DOWN"
         right_button_event: str = "NONE"
+        scroll_lines_y: float = 0.0
+        scroll_lines_x: float = 0.0
         seq: int = 0
 
     log: list[str] = []

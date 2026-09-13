@@ -240,7 +240,7 @@ table.kv td:last-child { font-family: var(--mono); text-align: right; }
 
   // -- capabilities ---------------------------------------------------------
 
-  var CONFIRM_NEEDED = {mouse_buttons: true, face_tracking: true};
+  var CONFIRM_NEEDED = {mouse_buttons: true, face_tracking: true, scroll: true};
   var lastState = {};
 
   function renderCapabilities(state) {
@@ -339,6 +339,9 @@ table.kv td:last-child { font-family: var(--mono); text-align: right; }
       ["button state", t.button_state],
       ["click state", t.click_state],
       ["double-click reason", t.double_click_reason],
+      ["right button state", t.right_button_state || "—"],
+      ["scroll state", t.scroll_state || "—"],
+      ["scroll lines (y/x)", (t.scroll_lines_y || 0) + " / " + (t.scroll_lines_x || 0)],
     ];
     var table = document.getElementById("signals");
     table.innerHTML = rows.map(function (r) {
@@ -416,6 +419,7 @@ table.kv td:last-child { font-family: var(--mono); text-align: right; }
       ["Pinch (click) calibrated", c.pinch_calibrated ? "yes" : "no (config defaults)"],
       ["Pose calibrated", c.pose_calibrated ? "yes" : "no (config defaults)"],
       ["Right click calibrated", c.right_click_calibrated ? "yes" : "no (disabled)"],
+      ["Scroll calibrated", c.scroll_calibrated ? "yes" : "no (disabled)"],
     ];
     if (c.pose_calibrated) {
       rows.push(["min_pose_score", Number(c.min_pose_score).toFixed(3)]);

@@ -22,6 +22,7 @@ from holocontrol.app.outputs import (
     DryRunButtonOutput,
     DryRunCursorOutput,
     DryRunRightButtonOutput,
+    DryRunScrollOutput,
     RealOutput,
 )
 from holocontrol.app.session import Session
@@ -53,6 +54,7 @@ def run_loop(
     real_cursor_dry_run: bool = False,
     real_left_click: bool = False,
     real_right_click: bool = False,
+    real_scroll: bool = False,
     trace_path: str | None = None,
     control_gate_enabled: bool = True,
     engage_on_start: bool = False,
@@ -167,12 +169,15 @@ def run_loop(
         capabilities.request({Capability.CURSOR_MOVE: True})
         if real_left_click or real_right_click:
             capabilities.request({Capability.MOUSE_BUTTONS: True}, confirmed=True)
+        if real_scroll:
+            capabilities.request({Capability.SCROLL: True}, confirmed=True)
 
     session = Session(
         profile=profile,
         mirror=mirror_preview,
         button_enabled=real_left_click,
         right_button_enabled=real_right_click,
+        scroll_enabled=real_scroll,
         gate=gate,
         capabilities=capabilities,
     )
@@ -270,6 +275,25 @@ def run_loop(
         else None
     )
 
+    # -- T20 real SCROLL (thumb-to-ring pinch drives hand-movement scroll) --
+    scroll_backend = None
+    scroll_enabled_real = real_scroll and real_mode_active
+    if scroll_enabled_real:
+        try:
+            from holocontrol.platform.macos_cursor import MacOSScrollOutput
+
+            scroll_backend = (
+                DryRunScrollOutput(max_lines_per_frame=config.SCROLL_MAX_LINES_PER_FRAME)
+                if real_cursor_dry_run
+                else MacOSScrollOutput(max_lines_per_frame=config.SCROLL_MAX_LINES_PER_FRAME)
+            )
+            print(f"REAL SCROLL ENABLED{' [DRY RUN]' if real_cursor_dry_run else ''}")
+            log_event("output", "real scroll initialized", dry_run=real_cursor_dry_run)
+        except Exception as exc:
+            print(f"real scroll unavailable, scroll output DISABLED: {exc}", file=sys.stderr)
+            log_event("output", f"real scroll init failed: {exc}", level=logging.ERROR)
+            scroll_backend = None
+
     drag_gate: DragGate | None = None
     if button_enabled:
         from holocontrol.platform import DragGate
@@ -284,6 +308,7 @@ def run_loop(
         real_cursor=real_backend,
         real_button=button_backend,
         real_right_button=right_button_backend,
+        real_scroll=scroll_backend,
         drag_gate=drag_gate,
     )
     real_output.set_capabilities(capabilities)
@@ -331,6 +356,7 @@ def run_loop(
                 "real_cursor": bool(real_cursor),
                 "real_left_button": bool(real_left_click),
                 "real_right_button": bool(real_right_click),
+                "real_scroll": bool(real_scroll),
             },
         )
         print(f"TRACE RECORDING -> {trace_path} (numbers only, no images)")
@@ -386,6 +412,9 @@ def run_loop(
                     "pose_calibrated": profile is not None and profile.min_pose_score is not None,
                     "right_click_calibrated": (
                         profile is not None and profile.middle_contact_enter_2d is not None
+                    ),
+                    "scroll_calibrated": (
+                        profile is not None and profile.ring_contact_enter_2d is not None
                     ),
                     "min_pose_score": profile.min_pose_score if profile is not None else None,
                     "pose_min_margin": profile.pose_min_margin if profile is not None else None,
@@ -658,6 +687,9 @@ def run_loop(
                     "double_click_reason": dbl_reason,
                     "right_button_state": right_button_state_label,
                     "middle_pinch_state": primary.middle_pinch_state if primary is not None else "",
+                    "scroll_state": sf.scroll_state,
+                    "scroll_lines_y": round(sf.scroll_lines_y, 2),
+                    "scroll_lines_x": round(sf.scroll_lines_x, 2),
                 })
 
                 # Camera preview: off unless toggled via the control API,
@@ -773,6 +805,10 @@ def run_loop(
                 right_button_down_count=right_button_down_count,
                 right_button_up_count=right_button_up_count,
                 right_button_emergency_count=right_button_emergency_count,
+                scroll_enabled=scroll_enabled_real,
+                scroll_state=sf.scroll_state,
+                scroll_pending_y=session.scroll.pending_y if session.scroll is not None else 0.0,
+                scroll_capped=sf.scroll_capped,
             )
             cv2.imshow(config.WINDOW_NAME, annotated)
             key = cv2.waitKey(1) & 0xFF

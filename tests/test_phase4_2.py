@@ -252,11 +252,11 @@ def test_macos_button_backend_has_down_up():
         assert not hasattr(MacOSLeftButtonOutput, forbidden)
 
 
-def test_macos_backend_source_has_no_scroll_or_keyboard():
-    """T19 added the right mouse button (down/up only, no drag); scroll and
-    keyboard events remain out of scope until their own roadmap step."""
+def test_macos_backend_source_has_no_keyboard():
+    """T19 added the right mouse button (down/up only, no drag); T20 added
+    scroll. Keyboard events remain out of scope until their own roadmap
+    step."""
     import holocontrol.platform.macos_cursor as mc
     with open(mc.__file__) as f:
         src = f.read()
-    assert "kCGEventScrollWheel" not in src
     assert "KeyboardEvent" not in src

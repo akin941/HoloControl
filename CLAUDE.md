@@ -79,10 +79,12 @@ first thing to learn when something feels wrong.
    Re-verify before any bump.
 2. **OS input is opt-in and minimal**: only `platform/macos_cursor.py` may
    import Quartz; it is lazily imported and used only behind `--real-cursor` /
-   `--real-left-button` / `--real-right-button` (T19). Allowed calls today:
-   cursor warp, left down/up/dragged, right down/up (no right-drag),
-   click-state field. No keyboard, scroll, global event taps or `pyautogui`
-   without an explicit roadmap step and a safety review.
+   `--real-left-button` / `--real-right-button` (T19) / `--real-scroll`
+   (T20). Allowed calls today: cursor warp, left down/up/dragged, right
+   down/up (no right-drag), click-state field, and a scroll-wheel post via
+   `CGEventCreateScrollWheelEvent` (line units, capped per frame in both the
+   pure controller and the backend). No keyboard, global event taps or
+   `pyautogui` without an explicit roadmap step and a safety review.
 3. **Never a stuck button / never a jump**: every hand-loss, ownership switch,
    mapping guard, backend failure and shutdown path must release the button and
    must not warp the cursor. Real output starts UNARMED and baselines first.
@@ -129,3 +131,12 @@ first thing to learn when something feels wrong.
   validated against a real camera**, so the thresholds are reasoned defaults
   rather than measured values. That last point matters more than anything else
   in this file — say it plainly.
+- T20's scroll gesture (thumb-to-ring pinch) was chosen without a real T18
+  pose confusion matrix: the spec's preferred option (a `TWO_FINGER` pose
+  hold) needs the user's own physical calibration session to know whether
+  that pose is reliable enough to build a feature on, and that session has
+  not happened yet. The pinch fallback was chosen because it reuses already-
+  hardened, calibrated machinery rather than an unmeasured pose, but if a
+  future `--pose-calibrate` run shows `TWO_FINGER` is RELIABLE, switching the
+  trigger is a self-contained change (`HandGestureTracker`/`Session`), not a
+  `ScrollController` rewrite. See `config.py`'s T20 section for the same note.

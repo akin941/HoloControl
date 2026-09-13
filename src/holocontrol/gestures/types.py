@@ -107,6 +107,10 @@ class HandFeatures:
     middle_pinch_contact_2d: float = 0.0
     middle_pinch_support_3d: float = 0.0
 
+    # T20: thumb<->ring contact score for the scroll-mode channel.
+    ring_pinch_contact_2d: float = 0.0
+    ring_pinch_support_3d: float = 0.0
+
     # Phase 2.4: 2D image-space evidence for POINT and FIST.
     # Computed from fingertip-to-palm distances in image coordinates.
     point_2d_evidence: float = 0.0  # [0,1] how much 2D image says POINT
@@ -127,6 +131,8 @@ class HandFeatures:
     thumb_index_local_gap: float = 0.0
     # T19: thumb<->middle local fingertip gap, for the right-click channel.
     thumb_middle_local_gap: float = 0.0
+    # T20: thumb<->ring local fingertip gap, for the scroll-mode channel.
+    thumb_ring_local_gap: float = 0.0
 
     @property
     def middle_folded(self) -> bool:
@@ -201,6 +207,14 @@ class GestureReading:
     middle_pinch_state: str = ""
     thumb_middle_local_gap: float = 0.0
 
+    # T20: ring-pinch (scroll mode) debug.
+    ring_pinch_contact_2d: float = 0.0
+    ring_pinch_support_3d: float = 0.0
+    ring_pinch_state: str = ""
+    thumb_ring_local_gap: float = 0.0
+    scroll_pose_active: bool = False
+    """True while the ring channel is PINCHED/HOLD (thumb+ring held)."""
+
     # Phase 2.4: 2D/3D evidence for debug overlay.
     point_2d_evidence: float = 0.0
     point_3d_evidence: float = 0.0
@@ -245,3 +259,9 @@ class CalibrationProfile:
     middle_contact_enter_2d: float | None = None
     middle_contact_exit_2d: float | None = None
     middle_local_gap_enter: float | None = None
+
+    # T20: ring-finger pinch (scroll mode) thresholds. Absent means "not
+    # calibrated" and scroll stays off, same fail-closed default as T19.
+    ring_contact_enter_2d: float | None = None
+    ring_contact_exit_2d: float | None = None
+    ring_local_gap_enter: float | None = None

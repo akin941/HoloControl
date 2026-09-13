@@ -121,6 +121,14 @@ def main(argv: list[str] | None = None) -> int:
         "or --calibrate-all); refuses to run without either.",
     )
     parser.add_argument(
+        "--real-scroll",
+        action="store_true",
+        help="REAL macOS scroll wheel via a thumb-to-ring pinch, hand movement "
+        "drives the amount (T20). Requires --real-cursor (or dry-run) and a "
+        "profile containing ring-pinch calibration; refuses to run without "
+        "either.",
+    )
+    parser.add_argument(
         "--pinch-calibrate",
         action="store_true",
         help="run pinch threshold calibration mode",
@@ -366,6 +374,8 @@ def main(argv: list[str] | None = None) -> int:
             caps.request({Capability.CURSOR_MOVE: True})
             if args.real_left_click or args.real_right_click:
                 caps.request({Capability.MOUSE_BUTTONS: True}, confirmed=True)
+            if args.real_scroll:
+                caps.request({Capability.SCROLL: True}, confirmed=True)
         print("Effective capabilities (as seeded by the other flags):")
         for cap, enabled in caps.as_dict().items():
             note = ""
@@ -459,6 +469,31 @@ def main(argv: list[str] | None = None) -> int:
             )
             sys.exit(2)
 
+    if args.real_scroll:
+        if not config.SCROLL_ENABLED:
+            print(
+                "error: --real-scroll is requested but config.SCROLL_ENABLED is "
+                "False (a repo-wide kill switch, independent of calibration).",
+                file=sys.stderr,
+            )
+            sys.exit(2)
+        if not (args.real_cursor or args.real_cursor_dry_run):
+            print(
+                "error: --real-scroll requires --real-cursor (or "
+                "--real-cursor-dry-run).",
+                file=sys.stderr,
+            )
+            sys.exit(2)
+        if profile is None or profile.ring_contact_enter_2d is None:
+            print(
+                "error: --real-scroll requires a profile with ring-pinch "
+                "calibration (run --pinch-calibrate --save-profile NAME, which now "
+                "collects the ring stages too, or --calibrate-all). Refusing to "
+                "guess the scroll thresholds.",
+                file=sys.stderr,
+            )
+            sys.exit(2)
+
     sys.exit(
         run_loop(
             args.device,
@@ -470,6 +505,7 @@ def main(argv: list[str] | None = None) -> int:
             real_cursor_dry_run=args.real_cursor_dry_run,
             real_left_click=args.real_left_click,
             real_right_click=args.real_right_click,
+            real_scroll=args.real_scroll,
             trace_path=args.trace,
             control_gate_enabled=not args.no_control_gate,
             engage_on_start=args.engage_on_start,

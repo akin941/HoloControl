@@ -273,6 +273,69 @@ class MacOSRightButtonOutput:
         self._disabled = True
 
 
+class MacOSScrollOutput:
+    """macOS scroll wheel backend (T20).
+
+    Posts a scroll event via ``CGEventCreateScrollWheelEvent`` with
+    ``kCGScrollEventUnitLine`` -- line units, not pixels, matching how a
+    real scroll wheel/two-finger trackpad gesture is reported. Follows the
+    existing backend pattern exactly: lazy Quartz import, a ``disable()``
+    latch, no retry after a failure.
+
+    There is no "stuck scroll" the way a held button can get stuck open --
+    a scroll event is fire-and-forget, nothing stays "down" -- but there is
+    a runaway: a caller bug that failed to cap its delta could fling a
+    document hundreds of lines in one event. The cap is enforced here too
+    (defence in depth), not only in ``platform.scroll.ScrollController``.
+    """
+
+    def __init__(self, *, max_lines_per_frame: float) -> None:
+        if not is_macos():
+            raise MacOSUnsupportedError("macOS scroll output is only available on macOS")
+        self._Quartz = _quartz()
+        self._max_lines = max(0.0, float(max_lines_per_frame))
+        self._disabled = False
+
+    @property
+    def disabled(self) -> bool:
+        return self._disabled
+
+    def scroll(self, lines_y: float, lines_x: float = 0.0) -> None:
+        """Post one scroll wheel event. Line units, not pixels."""
+        if self._disabled:
+            return
+        if not (math.isfinite(lines_y) and math.isfinite(lines_x)):
+            return
+        # Defence in depth: independently enforce the same cap the pure
+        # controller already applies, so a future caller bug cannot fling
+        # the page even if it forgets to clamp its own delta.
+        lines_y = max(-self._max_lines, min(self._max_lines, lines_y))
+        lines_x = max(-self._max_lines, min(self._max_lines, lines_x))
+        if lines_y == 0.0 and lines_x == 0.0:
+            return
+        event = self._Quartz.CGEventCreateScrollWheelEvent(
+            None,
+            self._Quartz.kCGScrollEventUnitLine,
+            2,  # wheelCount: vertical + horizontal
+            round(lines_y),
+            round(lines_x),
+        )
+        if event is None:
+            self._disabled = True
+            return
+        try:
+            self._Quartz.CGEventPost(self._Quartz.kCGHIDEventTap, event)
+        except Exception:
+            self._disabled = True
+            raise
+
+    def disable(self) -> None:
+        self._disabled = True
+
+    def close(self) -> None:
+        self._disabled = True
+
+
 def create_output(geometry: ScreenGeometry | None = None) -> MacOSCursorOutput:
     """Construct the macOS backend.
 
