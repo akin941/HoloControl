@@ -255,3 +255,67 @@ def test_completed_double_click_does_not_seed_a_third_promotion():
         downs.append(next(f for f in frames if f.button_event == "LEFT_DOWN"))
         t2 = frames[-1].t + 0.05
     assert [d.click_state for d in downs] == [1, 2, 1]
+
+
+# ------------------------------------------------------------------ #
+# T26: capability set integration
+# ------------------------------------------------------------------ #
+
+def test_hand_tracking_off_skips_the_pipeline_entirely():
+    from holocontrol.capabilities import CapabilitySet
+
+    caps = CapabilitySet(hand_tracking=False)
+    session = Session(capabilities=caps)
+    frame = session.step([_far_hand()], 0.0, 1.0 / 30.0, 0)
+    assert frame.cursor.active is False
+    assert frame.control_state == "TRACKING_OFF"
+    assert frame.readings == {}
+
+
+def test_disabling_hand_tracking_mid_session_releases_a_held_button():
+    from holocontrol.capabilities import Capability, CapabilitySet
+
+    caps = CapabilitySet(cursor_move=True)
+    caps.request({Capability.MOUSE_BUTTONS: True}, confirmed=True)
+    session = Session(button_enabled=True, capabilities=caps)
+    t = 0.0
+    dt = 1.0 / 30.0
+    for hand in [_far_hand()] * 6 + [_closed_hand()] * 12:
+        session.step([hand], t, dt, 0, cursor_position=(500.0, 500.0))
+        t += dt
+    assert session.button.is_down
+
+    caps.request({Capability.HAND_TRACKING: False})
+    frame = session.step([_closed_hand()], t, dt, 0, cursor_position=(500.0, 500.0))
+    assert frame.emergency == "hand_tracking disabled"
+    assert session.button.is_down is False
+
+
+def test_mouse_buttons_off_suppresses_clicks_but_not_the_cursor():
+    from holocontrol.capabilities import CapabilitySet
+
+    caps = CapabilitySet()  # mouse_buttons off by default
+    session = Session(button_enabled=True, capabilities=caps)
+    frames = _run_pinch(session, position=(500.0, 500.0))
+    assert all(f.button_event == "NONE" for f in frames)
+    # The virtual cursor pipeline still ran (pose classification etc).
+    assert any(f.cursor.active for f in frames)
+
+
+def test_mouse_buttons_disabled_mid_pinch_releases_the_button():
+    from holocontrol.capabilities import Capability, CapabilitySet
+
+    caps = CapabilitySet()
+    caps.request({Capability.MOUSE_BUTTONS: True}, confirmed=True)
+    session = Session(button_enabled=True, capabilities=caps)
+    t = 0.0
+    dt = 1.0 / 30.0
+    for hand in [_far_hand()] * 6 + [_closed_hand()] * 12:
+        session.step([hand], t, dt, 0, cursor_position=(500.0, 500.0))
+        t += dt
+    assert session.button.is_down
+
+    caps.request({Capability.MOUSE_BUTTONS: False})
+    frame = session.step([_closed_hand()], t, dt, 0, cursor_position=(500.0, 500.0))
+    assert frame.emergency == "mouse_buttons disabled"
+    assert session.button.is_down is False

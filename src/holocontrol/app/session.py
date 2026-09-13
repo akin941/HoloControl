@@ -17,6 +17,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 
 from holocontrol import config
+from holocontrol.capabilities import Capability, CapabilitySet
 from holocontrol.control_gate import ControlGate
 from holocontrol.cursor.controller import CursorController
 from holocontrol.cursor.types import CursorSnapshot
@@ -93,6 +94,7 @@ class Session:
         button_enabled: bool = False,
         gate_enabled: bool = False,
         gate: ControlGate | None = None,
+        capabilities: CapabilitySet | None = None,
     ) -> None:
         self._mirror = bool(mirror)
         self._engine = GestureEngine(profile=profile)
@@ -115,6 +117,7 @@ class Session:
         self._gate: ControlGate | None = (
             gate if gate is not None else (ControlGate() if gate_enabled else None)
         )
+        self._capabilities = capabilities
         self._last_display_hands: list[Hand] = []
         # The clickState decided at the most recent LEFT_DOWN.  Persistent
         # instance state, not a per-call local: the LEFT_UP that completes
@@ -147,6 +150,10 @@ class Session:
         return self._gate
 
     @property
+    def capabilities(self) -> CapabilitySet | None:
+        return self._capabilities
+
+    @property
     def last_display_hands(self) -> list[Hand]:
         return self._last_display_hands
 
@@ -160,6 +167,35 @@ class Session:
         cursor_position: tuple[float, float] | None = None,
         output_disabled: bool = False,
     ) -> SessionFrame:
+        if self._capabilities is not None and not self._capabilities.is_enabled(
+            Capability.HAND_TRACKING
+        ):
+            # The gesture engine and cursor controller do not run at all --
+            # not "run and report nothing", genuinely skipped, so turning
+            # tracking off is also a real CPU saving.  The one thing that
+            # still happens is safety: a button already held when tracking
+            # is turned off must be released, exactly like the control gate
+            # disengaging while a button is down.
+            emergency = ""
+            if self._button is not None and self._button.is_down:
+                self._button.force_up()
+                if self._clicks is not None:
+                    self._clicks.invalidate(DoubleClickReason.CLEARED_ABORT)
+                emergency = "hand_tracking disabled"
+                self._current_click_state = 1
+            return SessionFrame(
+                seq=seq,
+                t=t,
+                dt=dt,
+                readings={},
+                cursor=CursorSnapshot(active=False, movement_state="TRACKING_OFF"),
+                action=Action.NONE,
+                button_state=self._button.state.value if self._button is not None else "UP",
+                emergency=emergency,
+                control_state="TRACKING_OFF",
+                output_allowed=False,
+            )
+
         # Priming: when a clean click is pending and still inside the
         # window, shorten the arming confirmation.  The clock comes from the
         # caller (the loop uses time.monotonic(); replay uses the trace's own
@@ -224,10 +260,21 @@ class Session:
         drag_distance_points = 0.0
         down_age_ms = 0.0
 
-        if self._button is not None and not output_allowed:
-            # The gate has closed (or is still closed).  Run no button logic
-            # at all -- a pinch made while disengaged must not perturb the
-            # button state machine or the double-click history, so a later
+        # The gate governs all real output; mouse_buttons (T26) governs only
+        # the button.  Kept separate from `output_allowed` (returned on the
+        # frame, and what RealOutput uses to gate movement) so disabling
+        # mouse_buttons alone never also stops cursor movement.
+        button_capability_allowed = (
+            self._capabilities is None
+            or self._capabilities.is_enabled(Capability.MOUSE_BUTTONS)
+        )
+        button_active = output_allowed and button_capability_allowed
+
+        if self._button is not None and not button_active:
+            # The gate has closed, or mouse_buttons is off.  Run no button
+            # logic at all -- a pinch made while output is not allowed must
+            # not perturb the button state machine or the double-click
+            # history, so a later
             # re-engage starts clean.  The one exception is safety: a button
             # already held when the gate closes is released immediately,
             # exactly like any other emergency, so a disengage gesture (or a
@@ -238,7 +285,7 @@ class Session:
                 self._button.force_up()
                 if self._clicks is not None:
                     self._clicks.invalidate(DoubleClickReason.CLEARED_ABORT)
-                emergency = "disengaged"
+                emergency = "disengaged" if not output_allowed else "mouse_buttons disabled"
                 self._current_click_state = 1
             button_state = self._button.state.value
 

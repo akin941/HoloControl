@@ -11,6 +11,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 
 from holocontrol.app.outputs import DryRunButtonOutput, DryRunCursorOutput, RealOutput
+from holocontrol.capabilities import Capability
 from holocontrol.logging_setup import RingBufferHandler
 from holocontrol.platform.base import ScreenGeometry
 from holocontrol.platform.button import DragGate
@@ -170,3 +171,40 @@ def test_emergency_release_logs_a_safety_warning():
     assert len(warnings) == 1
     assert "ownership switch" in warnings[0]["msg"]
     assert warnings[0]["fields"]["seq"] == 42
+
+
+# ------------------------------------------------------------------ #
+# T26: capability set integration
+# ------------------------------------------------------------------ #
+
+def test_move_refuses_when_cursor_move_capability_is_off():
+    from holocontrol.capabilities import CapabilitySet
+
+    real, log = _build()
+    real.set_capabilities(CapabilitySet())  # cursor_move off by default
+    real_frame = type("F", (), {"emit": True, "delta_points": (50.0, 50.0)})()
+    frame = _FrameStub(cursor=_CursorSnapshotStub(movement_state="MOVING"))
+    real.apply(frame, real_frame=real_frame)
+    assert "move" not in log
+
+
+def test_press_and_release_refuse_when_mouse_buttons_capability_is_off():
+    from holocontrol.capabilities import CapabilitySet
+
+    real, log = _build()
+    real.set_capabilities(CapabilitySet())  # mouse_buttons off by default
+    down = _FrameStub(button_event="LEFT_DOWN", click_state=1)
+    real.apply(down, real_frame=None)
+    assert "down" not in log
+
+
+def test_on_capability_revoked_force_releases_the_button():
+    real, log = _build()
+    real.on_capability_revoked(Capability.MOUSE_BUTTONS)
+    assert "up" in log
+
+
+def test_on_capability_revoked_ignores_other_capabilities():
+    real, log = _build()
+    real.on_capability_revoked(Capability.CURSOR_MOVE)
+    assert log == []

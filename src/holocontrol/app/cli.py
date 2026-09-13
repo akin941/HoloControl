@@ -157,6 +157,12 @@ def main(argv: list[str] | None = None) -> int:
         help="print the available profiles and exit",
     )
     parser.add_argument(
+        "--capabilities",
+        action="store_true",
+        help="print the effective capability set (as seeded by the other flags) "
+        "and exit, without opening the camera",
+    )
+    parser.add_argument(
         "--init-config",
         action="store_true",
         help="write a default settings.toml and exit",
@@ -311,6 +317,30 @@ def main(argv: list[str] | None = None) -> int:
                 print(p)
         else:
             print("(no profiles)")
+        return 0
+
+    if args.capabilities:
+        from holocontrol.capabilities import Capability, CapabilitySet
+
+        caps = CapabilitySet()
+        real_mode = args.real_cursor or args.real_cursor_dry_run
+        if real_mode:
+            caps.request({Capability.CURSOR_MOVE: True})
+            if args.real_left_click:
+                caps.request({Capability.MOUSE_BUTTONS: True}, confirmed=True)
+        print("Effective capabilities (as seeded by the other flags):")
+        for cap, enabled in caps.as_dict().items():
+            note = ""
+            if cap == "mouse_buttons" and not enabled:
+                note = "  (needs confirmation to enable; --real-left-button confirms it)"
+            elif cap == "face_tracking" and not enabled:
+                note = "  (needs confirmation to enable; not wired to any flag yet, T29)"
+            print(f"  {cap:<15} {'on' if enabled else 'off'}{note}")
+        print(
+            "\nNo control server exists yet (T27): this snapshot cannot change "
+            "while the program runs. It documents the same policy a future "
+            "control UI will enforce."
+        )
         return 0
 
     if args.import_profile:

@@ -14,6 +14,7 @@ import logging
 import math
 from typing import TYPE_CHECKING
 
+from holocontrol.capabilities import Capability, CapabilitySet
 from holocontrol.logging_setup import log_event
 from holocontrol.platform.base import ScreenGeometry
 from holocontrol.platform.button import ButtonEmergency, compute_emergency
@@ -132,6 +133,7 @@ class RealOutput:
         enabled: bool,
         dry_run: bool,
         button_enabled: bool,
+        capabilities: CapabilitySet | None = None,
     ) -> None:
         self._enabled = bool(enabled)
         self._dry_run = bool(dry_run)
@@ -139,11 +141,29 @@ class RealOutput:
         self._real_cursor = None
         self._real_button = None
         self._drag_gate = None
+        self._capabilities = capabilities
         # Counts visible to the rest of the app; updated when each event is
         # applied.
         self.drag_suppressed: int = 0
         # Snap window: a counter that resets to False on the second DOWN's
         # own UP; the snap fires only for the promoted (clickState=2) one.
+
+    def set_capabilities(self, capabilities: CapabilitySet | None) -> None:
+        """Attach (or detach) the capability set consulted by move/press/release."""
+        self._capabilities = capabilities
+
+    def on_capability_revoked(self, capability: Capability) -> None:
+        """React to a capability turning off while the session runs (T26).
+
+        Only MOUSE_BUTTONS needs a reaction: a held button must be released
+        immediately, exactly like any other emergency, so revoking the
+        capability can never leave a click or a drag stuck.  This call is
+        unconditional -- it does not itself check whether the capability is
+        currently enabled -- because it exists to run precisely at the
+        moment it just became disabled.
+        """
+        if capability is Capability.MOUSE_BUTTONS:
+            self.force_release(1)
 
     # ------------------------------------------------------------------
     # Backend injection (called by the loop's setup phase)
@@ -197,6 +217,10 @@ class RealOutput:
         """Apply a movement delta.  Returns True if the backend was called."""
         if self._real_cursor is None:
             return False
+        if self._capabilities is not None and not self._capabilities.is_enabled(
+            Capability.CURSOR_MOVE
+        ):
+            return False
         send = True
         if dragged and self._drag_gate is not None:
             send = self._drag_gate.allow(*delta_points)
@@ -209,6 +233,10 @@ class RealOutput:
     def press(self, click_state: int) -> None:
         if self._real_button is None:
             return
+        if self._capabilities is not None and not self._capabilities.is_enabled(
+            Capability.MOUSE_BUTTONS
+        ):
+            return
         try:
             self._real_button.left_down(click_state=click_state)
         except Exception:
@@ -217,6 +245,10 @@ class RealOutput:
 
     def release(self, click_state: int) -> None:
         if self._real_button is None:
+            return
+        if self._capabilities is not None and not self._capabilities.is_enabled(
+            Capability.MOUSE_BUTTONS
+        ):
             return
         try:
             self._real_button.left_up(click_state=click_state)
