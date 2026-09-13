@@ -23,7 +23,7 @@ from typing import Any
 from holocontrol import config
 from holocontrol.app.metrics import SessionMetrics
 from holocontrol.gestures.types import Action, CalibrationProfile
-from holocontrol.vision.landmarks import Hand, Point3D, mirror_x
+from holocontrol.vision.landmarks import Hand, Point3D
 
 
 @dataclass(frozen=True)
@@ -169,24 +169,25 @@ def replay(
                         f"recorded={recorded['pose']}"
                     )
 
-        display_hands = [
-            Hand(mirror_x(h.points), h.handedness, h.score, h.world_landmarks)
-            if mirror
-            else h
-            for h in hands
-        ]
-        snapshot = session.controller.update(display_hands, readings, dt)
+        # sf.cursor / session.last_display_hands are exactly what
+        # session.step() already computed internally.  A previous version of
+        # this function recomputed the mirrored hands and called
+        # CursorController.update() a second time with them -- the same
+        # stateful controller, same dt -- which silently double-advanced its
+        # One Euro filters, dead zone and outlier/hand-switch counters on
+        # every replayed frame.  Reuse what Session already produced.
+        snapshot = sf.cursor
 
-        control = snapshot.control_hand
-        reading = readings.get(control) if control else None
-        action = reading.action if reading is not None else Action.NONE
-
-        if action is Action.PINCH_START:
+        if sf.action is Action.PINCH_START:
             result.events.append(ReplayEvent(seq, t, "PINCH_START"))
-        elif action is Action.PINCH_RELEASE:
+        elif sf.action is Action.PINCH_RELEASE:
             result.events.append(ReplayEvent(seq, t, "PINCH_RELEASE"))
 
-        # Update fake cursor position from snapshot
+        # Apply the decided frame to the fake cursor in the same order
+        # RealOutput.apply() uses on a real backend: movement first (so a
+        # promoted double-click's snap always overrides it), then the snap,
+        # so the button backend "reads" the correct position, matching
+        # exactly what a live session would post.
         if snapshot.movement_state == "MOVING":
             cursor.move_by(
                 snapshot.cursor_dx * points_per_unit,
@@ -194,8 +195,9 @@ def replay(
             )
             if sf.button_state == "DOWN":
                 result.count("drag_move")
+        if sf.snapped and sf.snap_to is not None:
+            cursor.warp_to(*sf.snap_to)
 
-        # Use SessionFrame fields directly - no duplicated logic
         if sf.emergency:
             result.events.append(ReplayEvent(seq, t, "EMERGENCY_UP", sf.emergency))
             result.count("emergency_up")
@@ -219,24 +221,21 @@ def replay(
             result.count("left_down")
             result.count(f"reason_{sf.double_click_reason}")
         elif sf.button_event == "LEFT_UP":
-            # Need drag distance - we can't get it from SessionFrame directly
-            # but we know it from the click decision. For replay purposes,
-            # we can approximate or we need to track it.
-            # For now, use 0.0 as we don't have the drag distance in SessionFrame
-            result.up_drag_pts.append(0.0)
-            clean = True  # Since no drag if click_state != 2 and not emergency
-            if sf.click_state == 2 or not clean:
-                # clicks.invalidate() - not tracked in replay
-                pass
-            else:
-                # clicks.complete_clean_click() - not tracked in replay
-                pass
+            # drag_distance_points is the real cumulative travel since DOWN
+            # (SessionFrame field added alongside the T13 metrics work);
+            # "clean" mirrors exactly the threshold Session itself used to
+            # decide whether this click seeds a future double-click.
+            drag_pts = sf.drag_distance_points
+            result.up_drag_pts.append(drag_pts)
+            clean = drag_pts <= config.CURSOR_CLICK_CLEAN_MAX_DISTANCE_POINTS
+            if sf.click_state != 2 and not clean:
+                result.count("cleared_drag")
             result.events.append(
                 ReplayEvent(
                     seq,
                     t,
                     "LEFT_UP",
-                    f"clickState={sf.click_state} drag=0.0pt "
+                    f"clickState={sf.click_state} drag={drag_pts:.1f}pt "
                     f"{'clean' if clean else 'not clean'}",
                 )
             )
@@ -310,13 +309,18 @@ def _print_double_click_report(result: ReplayResult) -> None:
     from holocontrol.cursor.types import percentile
 
     total_downs = len(result.down_ages_ms)
-    promoted = sum(
-        1 for kind in result.counters if kind == "reason_PROMOTED"
-    )
+    # counters is keyed by string, one entry per distinct key -- summing
+    # "is this key equal to X" over the keys can only ever be 0 or 1, which
+    # silently capped every one of these at 1 regardless of the real count.
+    promoted = result.counters.get("reason_PROMOTED", 0)
     rejected_time = result.counters.get("reason_REJECTED_TIME", 0)
     rejected_distance = result.counters.get("reason_REJECTED_DISTANCE", 0)
+    # cleared_drag is counted directly in replay() from the real per-UP drag
+    # distance.  cleared_abort is not a separate signal: Session invalidates
+    # the double-click history under exactly the same condition that
+    # produces an emergency release, so it is that count by definition.
     cleared_drag = result.counters.get("cleared_drag", 0)
-    cleared_abort = result.counters.get("cleared_abort", 0)
+    cleared_abort = result.counters.get("emergency_up", 0)
     first_click = result.counters.get("reason_FIRST_CLICK", 0)
 
     # Gap and distance samples are the ones used to decide double-click promotion.

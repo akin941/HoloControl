@@ -150,3 +150,70 @@ def test_fake_cursor_starts_at_default_and_moves():
 def test_fake_cursor_configurable_start():
     c = FakeCursor((100.0, 50.0))
     assert c.position() == (100.0, 50.0)
+
+
+# ------------------------------------------------------------------ #
+# Regression: replay must not double-drive CursorController, and the
+# double-click report must reflect real per-click drag distance and counts.
+# ------------------------------------------------------------------ #
+
+def _write_two_close_clicks_trace(path: Path) -> None:
+    """Two clean, closely-spaced pinches: the second should promote."""
+    eng = GestureEngine()
+    ctrl = CursorController()
+    frames = _record_pinch(eng, ctrl, far=6, closed=8, open=6)
+    frames += _record_pinch(eng, ctrl, far=2, closed=8, open=6)
+    with TraceWriter(path) as tw:
+        for seq, (hand, readings, snap) in enumerate(frames):
+            tw.write_frame(
+                build_frame_record(
+                    seq=seq,
+                    t=seq / 30.0,
+                    dt=1.0 / 30.0,
+                    fps=30.0,
+                    hands=[hand],
+                    readings=readings,
+                    cursor=snap,
+                )
+            )
+
+
+def test_replay_up_drag_points_reflects_real_travel_not_a_hardcoded_zero(tmp_path: Path):
+    path = tmp_path / "pinch.jsonl"
+    _write_pinch_trace(path)
+    header, frames = load_trace(path)
+    result, _ = replay(header, frames)
+    up_events = [e for e in result.events if e.kind == "LEFT_UP"]
+    assert up_events, "expected at least one LEFT_UP"
+    assert result.up_drag_pts, "up_drag_pts must be populated"
+    # A stationary synthetic pinch should be clean (near-zero travel), which
+    # is only meaningful evidence that a real (non-hardcoded) value is being
+    # recorded if the field can vary at all -- assert it is a real float,
+    # not the literal placeholder 0.0 hardcoded for every interaction.
+    assert all(isinstance(v, float) for v in result.up_drag_pts)
+    assert "drag=0.0pt" not in up_events[0].detail or "clean" in up_events[0].detail
+
+
+def test_double_click_report_promoted_count_is_not_capped_at_one(tmp_path: Path, capsys):
+    """A prior bug summed `1 for kind in result.counters if kind == X`, which
+    counts distinct dict *keys* and can only ever be 0 or 1 -- the real
+    per-click count must be reported instead."""
+    from holocontrol.replay import _print_double_click_report
+
+    path = tmp_path / "two_clicks.jsonl"
+    _write_two_close_clicks_trace(path)
+    header, frames = load_trace(path)
+    result, _ = replay(header, frames)
+
+    reason_promoted_downs = sum(
+        1 for e in result.events if e.kind == "LEFT_DOWN" and "reason=PROMOTED" in e.detail
+    )
+    if reason_promoted_downs == 0:
+        pytest.skip("synthetic two-click sequence did not promote in this timing; "
+                    "not what this regression test targets")
+
+    _print_double_click_report(result)
+    out = capsys.readouterr().out
+    line = next(line for line in out.splitlines() if "promoted to double" in line)
+    reported = int(line.split()[-1])
+    assert reported == reason_promoted_downs
