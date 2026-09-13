@@ -46,6 +46,8 @@ src/holocontrol/
   context.py         T30: advisory attention/fatigue/expression from face blendshapes; no clock, no OS
   trace.py           numeric session trace recorder (JSONL, numbers only)
   replay.py          offline trace replay driving the same Session as the live loop
+  stage_collector.py shared warm-up/counting base for the pinch, pose and cursor-motion
+                     calibration collectors (the only thing they had in common)
   app/               the per-frame pipeline and OS wiring
     __init__.py
     cli.py           argparse + mode flags (virtual / real-cursor / real-left-button / --headless / ...)

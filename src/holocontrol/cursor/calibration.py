@@ -37,6 +37,7 @@ from math import hypot
 
 from holocontrol import config
 from holocontrol.cursor.types import percentile
+from holocontrol.stage_collector import BaseStageCollector
 
 CURSOR_CALIB_STAGES = ("STILL", "PRECISION", "FAST")
 
@@ -100,7 +101,7 @@ class MotionCalibrationResult:
 # ------------------------------------------------------------------ #
 
 
-class MotionStageCollector:
+class MotionStageCollector(BaseStageCollector):
     """Accumulates validated motion samples for one calibration stage.
 
     Mirrors the pose collector conventions (warm-up discarded, only frames
@@ -117,25 +118,9 @@ class MotionStageCollector:
     ) -> None:
         if stage not in CURSOR_CALIB_STAGES:
             raise ValueError(f"unknown cursor calibration stage: {stage!r}")
-        self.stage = stage
-        self.sample_frames = sample_frames
-        self.warmup_frames = warmup_frames
+        super().__init__(stage, sample_frames, warmup_frames)
         self.displacements: list[float] = []
         self.speeds: list[float] = []
-        self.rejected: dict[str, int] = {}
-        self._frames_observed = 0
-
-    @property
-    def is_done(self) -> bool:
-        return len(self.displacements) >= self.sample_frames
-
-    @property
-    def in_warmup(self) -> bool:
-        return self._frames_observed <= self.warmup_frames
-
-    @property
-    def frames_observed(self) -> int:
-        return self._frames_observed
 
     def observe_frame(
         self,
@@ -151,17 +136,13 @@ class MotionStageCollector:
         signal plus the implied speed.  Warm-up frames and rejected frames
         (no hand, low confidence, outlier, etc.) never contribute.
         """
-        self._frames_observed += 1
-        if self.in_warmup:
-            self.rejected["warmup"] = self.rejected.get("warmup", 0) + 1
-            return False
-        if not ok:
-            self.rejected[reason] = self.rejected.get(reason, 0) + 1
+        if not self._advance(ok, reason):
             return False
         displacement = hypot(dx, dy)
         speed = displacement / dt if dt and dt > 0 else 0.0
         self.displacements.append(displacement)
         self.speeds.append(speed)
+        self._mark_accepted()
         return True
 
 

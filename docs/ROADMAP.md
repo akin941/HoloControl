@@ -60,7 +60,7 @@ with a click they did not intend. Later, the system also *sees the user*
 | 7 | Pose scores (POINT/FIST/OPEN_PALM/TWO_FINGER) use hard gates at fixed angles and ~10 hand-tuned constants; only pinch has calibration. | Pose-based gestures (scroll, pause) will be flaky until measured. (T18 fixes this) |
 | 8 | Pinch contact is 2D-first; 3D support is a binary side flag using an image-space scale. | False pinches when thumb and index overlap in projection while apart in depth. |
 | 9 | ~~Live bug: `debug_view._draw_cursor_metrics` references an undefined `readings` (NameError swallowed by `except Exception`), so the `PINCH ACT` overlay line is always `-`.~~ | **Fixed** in T02. |
-| 10 | Two near-identical stage collectors (`gestures/calibration.StageCollector`, `cursor/calibration.MotionStageCollector`). | Duplication; a third calibration (face) would copy it again. |
+| 10 | ~~Two near-identical stage collectors (`gestures/calibration.StageCollector`, `cursor/calibration.MotionStageCollector`).~~ | **Fixed**: both, plus `gestures/calibration.PoseStageCollector` (T18), now share `holocontrol.stage_collector.BaseStageCollector` for warm-up/counting; each keeps its own sample storage. |
 
 ## 3. Milestones
 
@@ -79,15 +79,15 @@ Goal: a clean, committed, linted baseline to build on.
 
 Acceptance: `uv run ruff check`, `uv run mypy src`, `uv run pytest` all pass; CI green on the tag.
 
-### M1 — Observability and reproducibility (2–3 sessions) — **MOSTLY DONE**
+### M1 — Observability and reproducibility (2–3 sessions) — **DONE**
 
 Goal: never debug a gesture blind again.
 
 - ~~**Trace recorder**: `--trace out.jsonl` writes one JSON line per frame with timestamp, dt, per-hand landmarks (normalized + world), `HandFeatures` numbers, pose, action, pinch FSM state, `CursorSnapshot` fields, button event, click-state decision and reason. Numbers only, never images.~~ **DONE** (T05)
 - ~~**Trace replay**: `holocontrol-replay trace.jsonl` runs the exact same gesture/cursor/button pipeline offline and prints an event timeline. `tests/traces/*.jsonl` become fixtures; a pytest helper asserts on the event sequence. Real-world bugs get a replay test, not a hand-built one.~~ **DONE** (T06)
-- ~~**Session metrics**: at exit, print click count, double-click attempts vs successes (as decided by the tracker), emergency-ups, mean contact-to-DOWN latency, fps p50/p95.~~ **NOT DONE** (T13)
-- ~~**Split `main.py`**: `app/cli.py` (argparse), `app/session.py` (`Session` class holding the per-frame pipeline with `step(frame, t)`), `app/real_output.py` (real cursor + button glue incl. emergency logic), `app/calibration_cli.py`. `run_loop` becomes ~40 lines. The `Session` is what replay, tests and the future app shell all drive.~~ **DONE** (T12, but button logic still duplicated — T16 finishes it)
-- ~~Extract a shared `StageCollector` base for the two calibrators.~~ **NOT DONE** (T14)
+- ~~**Session metrics**: at exit, print click count, double-click attempts vs successes (as decided by the tracker), emergency-ups, mean contact-to-DOWN latency, fps p50/p95.~~ **DONE** (T13, `app/metrics.py`)
+- ~~**Split `main.py`**: `app/cli.py` (argparse), `app/session.py` (`Session` class holding the per-frame pipeline with `step(frame, t)`), `app/real_output.py` (real cursor + button glue incl. emergency logic), `app/calibration_cli.py`. `run_loop` becomes ~40 lines. The `Session` is what replay, tests and the future app shell all drive.~~ **DONE** (T12, T16)
+- ~~Extract a shared `StageCollector` base for the two (now three) calibrators.~~ **DONE** (`holocontrol/stage_collector.py`, this pass)
 
 Acceptance: a recorded trace of "10 double-pinch attempts" replays deterministically and the replay test reproduces the failure count seen live.
 
@@ -107,20 +107,23 @@ Full analysis and ordered fix list: `docs/analysis/DOUBLE_CLICK.md`. Summary:
 
 Acceptance (real camera, measured via trace): double-click success >= 90% in 20 attempts on Finder icons; false clicks 0 in a 5-minute idle/moving session; contact-to-DOWN latency p50 <= 250 ms.
 
-### M3 — Gesture vocabulary v1 (3–5 sessions)
+### M3 — Gesture vocabulary v1 (3–5 sessions) — **CODE DONE**
 
-- **Right-click**: thumb–middle pinch (features `middle_pinch_*` already exist; add to the FSM as a second action channel with its own calibration stage).
-- **Scroll**: pinch-hold with TWO_FINGER pose, or fist-hold and move; decide with a short user study via traces. Posts `kCGEventScrollWheel` (new event type: roadmap decision + safety review).
-- **Engage / disengage**: open-palm hold for 1 s toggles control on/off, with an on-screen HUD state so the user knows when the camera is "live".
-- **Pose calibration**: extend the calibration CLI with POINT / FIST / OPEN_PALM stages and derive the hard gates in `geometry.py` from data.
-- Replace the OpenCV window with a small native transparent HUD (state, cursor mode, warnings) so the app can run without a preview.
+- ~~**Right-click**: thumb–middle pinch (features `middle_pinch_*` already exist; add to the FSM as a second action channel with its own calibration stage).~~ **DONE** (T19)
+- ~~**Scroll**: pinch-hold with TWO_FINGER pose, or fist-hold and move; decide with a short user study via traces. Posts `kCGEventScrollWheel` (new event type: roadmap decision + safety review).~~ **DONE** (T20; thumb-to-ring pinch drives it, not the TWO_FINGER/fist alternatives originally floated here — see decision record below)
+- ~~**Engage / disengage**: open-palm hold for 1 s toggles control on/off, with an on-screen HUD state so the user knows when the camera is "live".~~ **DONE** (T17, `control_gate.py`)
+- ~~**Pose calibration**: extend the calibration CLI with POINT / FIST / OPEN_PALM stages and derive the hard gates in `geometry.py` from data.~~ **DONE** (T18)
+- ~~Replace the OpenCV window with a small native transparent HUD (state, cursor mode, warnings) so the app can run without a preview.~~ **DONE** (T21, `platform/macos_hud.py`; the OpenCV window itself stays available under `--cursor-debug`, `--headless` is what removes it)
 
-Acceptance: each gesture has a trace-replay test and a measured FP rate.
+Acceptance: each gesture has a trace-replay test and a measured FP rate. The
+trace-replay tests exist for all four (T18–T20's own test files); the
+**measured FP rate is real-camera-only** and has not been collected — see
+M2's identical caveat, which this inherits.
 
-### M4 — Product shell (4–8 sessions)
+### M4 — Product shell (4–8 sessions) — **GROUNDWORK DONE, SHELL ITSELF NOT STARTED**
 
-- Menu-bar app: start/stop, camera picker, profile picker, calibration wizard, permission onboarding (Camera, Accessibility with the correct responsible app), launch at login.
-- Settings as a typed `Settings` dataclass loaded from `~/Library/Application Support/HoloControl/config.toml`; `config.py` constants become defaults.
+- Menu-bar app: start/stop, camera picker, profile picker, calibration wizard, permission onboarding (Camera, Accessibility with the correct responsible app), launch at login. **Not started.** No prompt file exists for it yet (`docs/prompts/` stops at T22), and per ADR 0001 it is downstream of the packaging option the project owner has not yet accepted — writing it now would be building UI for a shell whose packaging is still `proposed`, not `accepted`.
+- ~~Settings as a typed `Settings` dataclass loaded from `~/Library/Application Support/HoloControl/config.toml`; `config.py` constants become defaults.~~ **DONE** (T14, `app/settings.py` + `app/paths.py`)
 - Packaging decision: see `docs/adr/0001-app-shell-and-packaging.md` (T22).
   Evaluated with measured startup cost, installed footprint, and dependency
   reality rather than estimates; proposes the Python bundle (option A) as a
@@ -129,16 +132,20 @@ Acceptance: each gesture has a trace-replay test and a measured FP rate.
   lists (a real 5-minute session trace, and the cost of losing MediaPipe's
   3D world landmarks that the fist-veto and pinch-support signals consume).
   Status: proposed, awaiting the project owner's confirmation.
-- Code signing, notarization, crash-free logging with rotation.
+- Code signing, notarization, crash-free logging with rotation. **Not
+  started**, same reason as the menu-bar app above: this is packaging work
+  downstream of ADR 0001's still-`proposed` status. Structured JSONL logging
+  itself (T25) is already done and reused everywhere; what's missing here is
+  specifically file rotation and a signed/notarized build.
 
 Acceptance: a friend installs a `.dmg`, grants permissions from the wizard, and controls Finder within five minutes without reading docs.
 
-### M5 — Jarvis layer: face, context, assistant (research track, parallel)
+### M5 — Jarvis layer: face, context, assistant (research track, parallel) — **PARTIALLY DONE**
 
-- Face Landmarker (MediaPipe, local) for 52 blendshapes: attention, fatigue, surprise, smile. Same privacy rule: numbers only, opt-in, never stored.
-- Context model: "user looked away for 20 s", "frustration spike after three failed double-clicks" -> HUD hint or assistant message.
-- Assistant integration (optional, opt-in): text-only events to a Claude model, with a local rule engine as the default; voice in/out later.
-- Explicitly not in scope until M2–M4 are done; prototype in a separate `experiments/` package so it cannot destabilize the input path.
+- ~~Face Landmarker (MediaPipe, local) for 52 blendshapes: attention, fatigue, surprise, smile. Same privacy rule: numbers only, opt-in, never stored.~~ **DONE** (T29, `vision/face_tracker.py`; ran ahead of M2's own real-camera validation because the prompt pack sequenced it independently — see `docs/prompts/README.md`'s Faz 4)
+- ~~Context model: "user looked away for 20 s", "frustration spike after three failed double-clicks" -> HUD hint or assistant message.~~ **PARTLY DONE** (T30, `context.py`: attention/fatigue/expression signals and events exist and are surfaced on the web Context panel; there is no assistant-message hook, since that is the still-deferred bullet below)
+- Assistant integration (optional, opt-in): text-only events to a Claude model, with a local rule engine as the default; voice in/out later. **Not started, deliberately** — seeking Claude access from this pipeline is a new scope decision (see decision 5 below), not something to infer from "complete the roadmap."
+- Explicitly not in scope until M2–M4 are done; prototype in a separate `experiments/` package so it cannot destabilize the input path. (T29/T30 shipped as ordinary modules, not `experiments/`, because by the time they landed the isolation this bullet worried about was already provided by `Capability.FACE_TRACKING`'s off-by-default gate and the structural import-ban tests in `test_context.py` — the goal this bullet names was met a different way.)
 
 ### M6 — Beyond the desktop
 
@@ -151,9 +158,22 @@ Acceptance: a friend installs a `.dmg`, grants permissions from the wizard, and 
    ADR 0001 (packaging), since the two decisions share the same evidence.
 2. Packaging: Python bundle vs Swift shell vs native port. **Recorded**:
    `docs/adr/0001-app-shell-and-packaging.md` (proposed, T22).
-3. Double-click strategy if `clickState=2` is not honored.
-4. Scroll gesture choice and event type.
+3. Double-click strategy if `clickState=2` is not honored. Not recorded as
+   an ADR: `clickState=2` is what T07–T11 implemented and it has never been
+   invalidated, because it has never been run against a real camera either
+   (see M2's acceptance note). There is nothing to decide between until that
+   real-camera measurement exists — manual-validation-only, not an open
+   engineering decision.
+4. Scroll gesture choice and event type. Decided and implemented without a
+   dedicated ADR: thumb-to-ring pinch drives a capped, per-frame
+   `kCGEventCreateScrollWheelEvent` post (T20, see `platform/scroll.py` and
+   `platform/macos_cursor.py`). Low-stakes and already reversible in code
+   (config-gated, kill-switched by `config.SCROLL_ENABLED`), so it did not
+   warrant a standalone ADR; recorded here instead.
 5. Assistant integration boundary (what data may leave the machine, if any).
+   Still open, and deliberately so: M5 explicitly defers assistant
+   integration until M2–M4 are done (see M5 above), so writing this ADR now
+   would be deciding a boundary for a feature that has not been scoped yet.
 
 ## 5. Quality bar
 
@@ -165,20 +185,42 @@ Acceptance: a friend installs a `.dmg`, grants permissions from the wizard, and 
 
 ## 6. Execution: the prompt pack
 
-M0 through M2 are already written out as twenty-two ready-to-run implementation prompts in `docs/prompts/`, one task per file, in dependency order. Each carries the exact code, the tests to add, the verification commands and a camera retest checklist. See `docs/prompts/README.md` for how to run them.
+`docs/prompts/` holds thirty ready-to-run implementation prompts (T01–T30,
+`docs/prompts/README.md`'s Faz 0 through Faz 6), one task per file, in
+dependency order. Each carries the exact code, the tests to add, the
+verification commands and a camera retest checklist where one applies.
+**All thirty are implemented and committed**; `docs/prompts/README.md`'s
+own per-task status table previously still read "bekliyor" (pending) for
+T13–T30 — that was stale documentation, not an accurate account of the
+code, and has been corrected alongside this pass.
 
 | Milestone | Prompts |
 |-----------|---------|
 | M0 consolidate | T01 commit, T02 overlay bugfix, T03 docs, T04 lint/types/CI |
-| M1 observability | T05 trace recorder, T06 replay, T12 `Session`, T13 metrics |
+| M1 observability | T05 trace recorder, T06 replay, T12 `Session`, T13 metrics, T14 settings/profiles |
 | M2 click quality | T07 reasons, T08 pinch lock + drag slop, T09 snap, T10 priming, T11 calibration noise |
-| M1 remaining | T13 session metrics, T14 settings and profiles |
+| Faz 2 digital testing | T23 frame sources (video/image-dir input), T24 scenario harness |
+| Faz 3 control plane | T25 structured logging, T26 capability router, T27 control server, T28 web UI |
+| Faz 4 face | T29 face perception, T30 face context (attention/fatigue/expression) |
 | M3 gesture vocabulary | T17 engage/disengage, T18 pose calibration, T19 right click, T20 scroll |
 | M4 groundwork | T21 headless & HUD, T22 ADR & app shell |
 
-The ordering deliberately puts the big `main.py` refactor (T12) *after* the replay harness exists, so a golden replay output proves the refactor changed nothing.
+The ordering deliberately puts the big `main.py` refactor (T12) *after* the
+replay harness exists, so a golden replay output proves the refactor
+changed nothing; T29/T30 (face) deliberately come after T27/T28 (control
+plane) because the capability on/off switch they need to live behind is
+built there, not because M5 needed to start early — the prompt pack's own
+phase order is independent of the M-numbered milestones above it, which is
+why T29/T30's checkboxes in M5 are already ticked while M4's menu-bar app
+is not.
 
-M3 (gesture vocabulary), the rest of M4 (menu-bar app), M5 (face) and M6 (beyond the desktop) have no prompts yet beyond T17–T22. Write them after M2 lands and the measured double-click success rate is above 90%.
+What remains beyond these thirty is exactly what section 3 above marks as
+not started: the M4 menu-bar shell and code-signed packaging (blocked on
+the project owner accepting ADR 0001), and M5's assistant integration
+(deliberately unscoped, decision 5 below). Both need new prompt files
+written when they are actually greenlit — writing that scope now, without
+either the ADR acceptance or an assistant-boundary decision, would be
+inventing product features rather than completing planned ones.
 
 ## 7. How a session works
 

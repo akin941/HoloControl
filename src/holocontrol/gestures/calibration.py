@@ -32,6 +32,7 @@ from itertools import pairwise
 
 from holocontrol import config
 from holocontrol.gestures.types import CalibrationProfile
+from holocontrol.stage_collector import BaseStageCollector
 
 # ------------------------------------------------------------------ #
 # Value types
@@ -552,7 +553,7 @@ def make_count_report(
     return "\n".join(lines) if lines else "      (no samples)"
 
 
-class StageCollector:
+class StageCollector(BaseStageCollector):
     """Accumulates validated calibration samples for one pose.
 
     Encapsulates the two Phase 2.5 sampling rules:
@@ -572,26 +573,9 @@ class StageCollector:
         sample_frames: int,
         warmup_frames: int,
     ) -> None:
-        self.stage = stage
-        self.sample_frames = sample_frames
-        self.warmup_frames = warmup_frames
+        super().__init__(stage, sample_frames, warmup_frames)
         self.samples: list[float] = []
         self.local_samples: list[float] = []
-        self.rejected: dict[str, int] = {}
-        self._frames_observed = 0
-
-    @property
-    def is_done(self) -> bool:
-        return len(self.samples) >= self.sample_frames
-
-    @property
-    def in_warmup(self) -> bool:
-        """True for the first `warmup_frames` observed frames."""
-        return self._frames_observed <= self.warmup_frames
-
-    @property
-    def frames_observed(self) -> int:
-        return self._frames_observed
 
     def observe_frame(
         self,
@@ -612,15 +596,11 @@ class StageCollector:
         Warm-up frames are counted toward `rejected["warmup"]` and never
         sampled, so stage-transition frames cannot contaminate stats.
         """
-        self._frames_observed += 1
-        if self.in_warmup:
-            self.rejected["warmup"] = self.rejected.get("warmup", 0) + 1
-            return False
-        if not ok:
-            self.rejected[reason] = self.rejected.get(reason, 0) + 1
+        if not self._advance(ok, reason):
             return False
         self.samples.append(float(value))  # type: ignore[arg-type]
         self.local_samples.append(float(local))  # type: ignore[arg-type]
+        self._mark_accepted()
         return True
 
 
@@ -671,7 +651,7 @@ class PoseSample:
         return max(self.scores.values()) if self.scores else 0.0
 
 
-class PoseStageCollector:
+class PoseStageCollector(BaseStageCollector):
     """Accumulates validated pose samples for one held pose (T18).
 
     Mirrors ``StageCollector``: the first ``warmup_frames`` are transition
@@ -682,24 +662,8 @@ class PoseStageCollector:
     """
 
     def __init__(self, stage: str, sample_frames: int, warmup_frames: int) -> None:
-        self.stage = stage
-        self.sample_frames = sample_frames
-        self.warmup_frames = warmup_frames
+        super().__init__(stage, sample_frames, warmup_frames)
         self.samples: list[PoseSample] = []
-        self.rejected: dict[str, int] = {}
-        self._frames_observed = 0
-
-    @property
-    def is_done(self) -> bool:
-        return len(self.samples) >= self.sample_frames
-
-    @property
-    def in_warmup(self) -> bool:
-        return self._frames_observed <= self.warmup_frames
-
-    @property
-    def frames_observed(self) -> int:
-        return self._frames_observed
 
     def observe_frame(
         self,
@@ -710,16 +674,12 @@ class PoseStageCollector:
         margin: float | None,
     ) -> bool:
         """Advance one frame; returns True when it produced an accepted sample."""
-        self._frames_observed += 1
-        if self.in_warmup:
-            self.rejected["warmup"] = self.rejected.get("warmup", 0) + 1
-            return False
-        if not ok:
-            self.rejected[reason] = self.rejected.get(reason, 0) + 1
+        if not self._advance(ok, reason):
             return False
         self.samples.append(
             PoseSample(scores=dict(scores or {}), classified=classified or "UNKNOWN", margin=margin or 0.0)
         )
+        self._mark_accepted()
         return True
 
 
