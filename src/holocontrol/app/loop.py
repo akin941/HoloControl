@@ -31,7 +31,6 @@ from holocontrol.trace import TraceWriter, build_frame_record
 from holocontrol.vision.camera import Camera, CameraError
 from holocontrol.vision.debug_view import DebugView
 from holocontrol.vision.hand_tracker import HandTracker
-from holocontrol.vision.landmarks import Hand, mirror_x
 
 logger = logging.getLogger(__name__)
 
@@ -46,6 +45,8 @@ def run_loop(
     real_cursor_dry_run: bool = False,
     real_left_click: bool = False,
     trace_path: str | None = None,
+    control_gate_enabled: bool = True,
+    engage_on_start: bool = False,
 ) -> int:
     """Blocking main loop. Returns a process exit code."""
     try:
@@ -83,9 +84,25 @@ def run_loop(
 
     # -- Phase 4.0 real cursor output (movement only) ----------------------
     real_driver = None
-    session = Session(profile=profile, mirror=mirror_preview, button_enabled=real_left_click)
     real_backend = None
     real_mode_active = real_cursor or real_cursor_dry_run
+
+    # T17: the control gate is only meaningful when real output could ever
+    # be posted -- a virtual-only debug session has no mouse to hand over,
+    # so it never gates anything and the banner never draws.
+    gate = None
+    gate_active = control_gate_enabled and real_mode_active
+    if gate_active:
+        from holocontrol.control_gate import ControlGate
+
+        gate = ControlGate(engaged=engage_on_start)
+
+    session = Session(
+        profile=profile,
+        mirror=mirror_preview,
+        button_enabled=real_left_click,
+        gate=gate,
+    )
     if real_mode_active:
         try:
             from holocontrol.platform.macos_cursor import create_output
@@ -245,20 +262,27 @@ def run_loop(
             )
             metrics.observe(sf)
             readings = sf.readings
+            # session.step() runs the gesture engine, the cursor controller,
+            # and the button/click decisions in one call, so this timing
+            # covers all three -- there is no separate "cursor" phase to
+            # measure any more (see cursor_duration_ms below).
             gesture_duration_ms = (time.perf_counter() - gesture_start) * 1000.0
 
-            display_hands = [
-                Hand(mirror_x(h.points), h.handedness, h.score, h.world_landmarks)
-                if mirror_preview else h
-                for h in hands
-            ]
+            # display_hands / cursor_snapshot are exactly what session.step()
+            # already computed internally.  A previous version of this loop
+            # recomputed the mirrored hands and called
+            # CursorController.update() a second time with them -- the same
+            # stateful controller, same dt, same camera frame -- which
+            # silently double-advanced its One Euro filters, dead zone and
+            # outlier/hand-switch counters every single frame.  Reuse the
+            # values Session already produced instead.
+            display_hands = session.last_display_hands
             display_frame = (
                 np.ascontiguousarray(frame[:, ::-1, :]) if mirror_preview else frame
             )
 
-            cursor_start = time.perf_counter()
-            cursor_snapshot = session.controller.update(display_hands, sf.readings, dt)
-            cursor_duration_ms = (time.perf_counter() - cursor_start) * 1000.0
+            cursor_duration_ms = 0.0
+            cursor_snapshot = sf.cursor
             # The drag/target actions follow the CONTROL hand (Phase 3.2),
             # not a hard-coded RIGHT, and hand loss fails the drag open.
             control = cursor_snapshot.control_hand or "RIGHT"
@@ -318,8 +342,8 @@ def run_loop(
 
             # Refresh display state each frame from SessionFrame
             button_state_label = sf.button_state
-            button_down_age_ms = 0.0  # Not directly exposed, use button_frame
-            button_drag_dist = 0.0
+            button_down_age_ms = sf.down_age_ms
+            button_drag_dist = sf.drag_distance_points
             current_click_state = sf.click_state
             dbl_reason = sf.double_click_reason
             dbl_age_ms = sf.double_click_age_ms
@@ -327,7 +351,11 @@ def run_loop(
             drag_gate_engaged = drag_gate.engaged if drag_gate else False
             drag_suppressed = real_output.drag_suppressed
             snap_count = int(sf.snapped)  # Only 0 or 1 per frame
-            primed = sf.emergency != ""  # Not exactly, but close
+            primed = (
+                session.clicks.pending_within_window(t)
+                if session.clicks is not None
+                else False
+            )
             click_seq_label = "NONE"
             click_last_clean_age_ms = 0.0
             button_down_count = 0
@@ -397,6 +425,16 @@ def run_loop(
                             if session.button is not None
                             else None
                         ),
+                        gate=(
+                            {
+                                "state": sf.control_state,
+                                "output_allowed": sf.output_allowed,
+                                "progress": sf.gate_progress,
+                                "hint": sf.gate_hint,
+                            }
+                            if gate_active
+                            else None
+                        ),
                     )
                 )
 
@@ -436,6 +474,11 @@ def run_loop(
                 dbl_reason=dbl_reason,
                 dbl_age_ms=dbl_age_ms,
                 dbl_distance=dbl_distance,
+                gate_active=gate_active,
+                control_state=sf.control_state,
+                gate_output_allowed=sf.output_allowed,
+                gate_progress=sf.gate_progress,
+                gate_hint=sf.gate_hint,
             )
             cv2.imshow(config.WINDOW_NAME, annotated)
             key = cv2.waitKey(1) & 0xFF
@@ -450,13 +493,20 @@ def run_loop(
             elif key == ord("3"):
                 session.controller.set_anchor_mode("INDEX_MCP_HYBRID")
                 logger.info("anchor mode -> HYBRID")
+            elif key == ord(" ") and gate is not None:
+                gate.toggle()
+                logger.info("control gate toggled -> engaged=%s", gate.engaged)
     except KeyboardInterrupt:
         logger.info("interrupted by user")
     except Exception:
         logger.exception("unexpected error in vision loop")
         exit_code = 1
     finally:
-        # Safety: never leave the OS mouse button held on exit (any reason).
+        # Safety: never leave the OS mouse button held on exit (any reason),
+        # and never leave the gate reporting engaged once the process is
+        # tearing down.
+        if gate is not None:
+            gate.disengage()
         if session.button is not None and session.button.is_down:
             real_output.force_release(current_click_state)
             session.button.force_up()

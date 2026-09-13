@@ -11,6 +11,7 @@ from __future__ import annotations
 from pathlib import Path
 
 from holocontrol.app.session import Session
+from holocontrol.control_gate import ControlGate
 from tests.hand_factory import FingerStates, make_hand
 
 
@@ -155,3 +156,65 @@ def test_last_display_hands_reflects_the_mirror_setting():
     session2 = Session(mirror=False)
     session2.step([hand], 0.0, 1.0 / 30.0, 0)
     assert session2.last_display_hands[0].points == hand.points
+
+
+# ------------------------------------------------------------------ #
+# T17: control gate integration
+# ------------------------------------------------------------------ #
+
+def test_disengaged_session_reports_output_not_allowed():
+    session = Session(gate=ControlGate(engaged=False))
+    frame = session.step([_far_hand()], 0.0, 1.0 / 30.0, 0)
+    assert frame.output_allowed is False
+    assert frame.control_state == "DISENGAGED"
+
+
+def test_virtual_cursor_still_updates_while_disengaged():
+    session = Session(gate=ControlGate(engaged=False))
+    f1 = session.step([_far_hand()], 0.0, 1.0 / 30.0, 0)
+    f2 = session.step([_far_hand()], 1.0 / 30.0, 1.0 / 30.0, 1)
+    # The gate blocks OS output, not the internal virtual cursor: it must
+    # still be tracking (active) even though output_allowed is False.
+    assert f1.output_allowed is False
+    assert f2.cursor.active is True
+
+
+def test_disengaging_while_the_button_is_down_releases_it():
+    session = Session(button_enabled=True, gate=ControlGate(engaged=True, disengage_seconds=0.1))
+    t = 0.0
+    dt = 1.0 / 30.0
+
+    def far_hand():
+        return make_hand(FingerStates(True, True, True, True), thumb_gap=0.7)
+
+    def closed_hand():
+        return make_hand(
+            FingerStates(True, False, False, False), thumb_gap=0.04, thumb_anchor="index"
+        )
+
+    for hand in [far_hand()] * 6 + [closed_hand()] * 12:
+        f = session.step([hand], t, dt, 0, cursor_position=(500.0, 500.0))
+        t += dt
+    assert session.button.is_down
+
+    # Hold a fist long enough to disengage while the button is still down.
+    # A fist pose is not physically simultaneous with a real pinch, but the
+    # safety net must hold even if it happens.
+    fist_hand = make_hand(FingerStates(False, False, False, False))
+    disengaged = False
+    for _ in range(10):
+        f = session.step([fist_hand], t, dt, 0, cursor_position=(500.0, 500.0))
+        t += dt
+        if f.output_allowed is False:
+            disengaged = True
+            break
+    assert disengaged, "expected the gate to disengage within 10 fist frames"
+    assert session.button.is_down is False
+
+
+def test_gate_none_by_default_never_restricts_output():
+    session = Session(button_enabled=True)
+    assert session.gate is None
+    frame = session.step([], 0.0, 1.0 / 30.0, 0)
+    assert frame.output_allowed is True
+    assert frame.control_state == "ENGAGED"

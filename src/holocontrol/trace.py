@@ -149,6 +149,7 @@ def build_frame_record(
     cursor,
     real_frame=None,
     button=None,
+    gate=None,
 ) -> dict[str, Any]:
     """Assemble one frame record from the pipeline objects.
 
@@ -215,5 +216,7 @@ def build_frame_record(
         }
     if button is not None:
         record["button"] = button
+    if gate is not None:
+        record["gate"] = gate
 
     return record

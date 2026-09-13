@@ -251,9 +251,16 @@ class RealOutput:
         button edge.  The order is load-bearing: the button backend reads the
         cursor position at emission time, so the snap must happen before the
         press.
+
+        ``frame.output_allowed`` (the control gate, T17) gates movement here:
+        the virtual cursor in ``frame.cursor`` keeps updating regardless, but
+        no delta reaches the real backend while the gate is closed.  Button
+        events and the snap are already suppressed at the source -- Session
+        never emits them while the gate is closed -- so only movement needs
+        the check here.
         """
         # 1. Movement (through drag gate when button is down)
-        if frame.cursor.movement_state == "MOVING":
+        if frame.output_allowed and frame.cursor.movement_state == "MOVING":
             dragged = frame.button_state == "DOWN"
             if real_frame is not None and real_frame.emit:
                 self.move(real_frame.delta_points, dragged=dragged)

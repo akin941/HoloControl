@@ -111,8 +111,17 @@ class DebugView:
         dbl_reason: str = "FIRST_CLICK",
         dbl_age_ms: float = 0.0,
         dbl_distance: float = 0.0,
+        gate_active: bool = False,
+        control_state: str = "ENGAGED",
+        gate_output_allowed: bool = True,
+        gate_progress: float = 0.0,
+        gate_hint: str = "",
     ) -> np.ndarray:
         annotated = self._draw_hands(frame, hands, readings)
+        if gate_active:
+            annotated = self._draw_control_banner(
+                annotated, control_state, gate_output_allowed, gate_progress, gate_hint
+            )
         self._note_gesture_change(readings)
         annotated = self._draw_cursor(
             annotated, hands, cursor, readings, cursor_debug, cursor_latency_ms,
@@ -143,6 +152,34 @@ class DebugView:
         )
 
     # ------------------------------------------------------------------ #
+
+    def _draw_control_banner(
+        self,
+        frame: np.ndarray,
+        control_state: str,
+        output_allowed: bool,
+        progress: float,
+        hint: str,
+    ) -> np.ndarray:
+        """A full-width banner naming the engage/disengage state.
+
+        This is the one indicator that must be unmissable: real OS output
+        (T17) is only ever active while it reads ENGAGED, and the whole
+        point of the gate is that the user always knows which state they are
+        in without having to infer it from cursor behavior.
+        """
+        _, width = frame.shape[:2]
+        bar_h = 34
+        color = (60, 180, 60) if output_allowed else (60, 60, 200)
+        cv2.rectangle(frame, (0, 0), (width, bar_h), color, -1)
+        label = f"{control_state}"
+        if hint:
+            label += f"  -  {hint}"
+        cv2.putText(frame, label, (10, 24), _FONT, 0.65, (255, 255, 255), 2, cv2.LINE_AA)
+        if 0.0 < progress < 1.0:
+            bar_w = int(width * progress)
+            cv2.rectangle(frame, (0, bar_h - 4), (bar_w, bar_h), (255, 255, 255), -1)
+        return frame
 
     def _draw_hands(
         self,

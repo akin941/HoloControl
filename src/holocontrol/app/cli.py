@@ -172,6 +172,18 @@ def main(argv: list[str] | None = None) -> int:
         metavar=("PATH", "NAME"),
         help="import an existing JSON profile into the profiles directory under NAME",
     )
+    parser.add_argument(
+        "--engage-on-start",
+        action="store_true",
+        help="start ENGAGED instead of waiting for the open-palm engage gesture "
+        "(only meaningful with --real-cursor / --real-cursor-dry-run)",
+    )
+    parser.add_argument(
+        "--no-control-gate",
+        action="store_true",
+        help="disable the engage/disengage gate entirely: real output is active "
+        "the moment tracking arms, exactly like before T17. Discouraged.",
+    )
 
     args = parser.parse_args(argv)
 
@@ -298,6 +310,8 @@ def main(argv: list[str] | None = None) -> int:
             real_cursor_dry_run=args.real_cursor_dry_run,
             real_left_click=args.real_left_click,
             trace_path=args.trace,
+            control_gate_enabled=not args.no_control_gate,
+            engage_on_start=args.engage_on_start,
         )
     )
 

@@ -17,10 +17,11 @@ from __future__ import annotations
 from dataclasses import dataclass
 
 from holocontrol import config
+from holocontrol.control_gate import ControlGate
 from holocontrol.cursor.controller import CursorController
 from holocontrol.cursor.types import CursorSnapshot
 from holocontrol.gestures.state_machine import GestureEngine
-from holocontrol.gestures.types import Action, CalibrationProfile, GestureReading
+from holocontrol.gestures.types import Action, CalibrationProfile, GestureReading, Pose
 from holocontrol.platform import (
     ButtonController,
     ButtonDecision,
@@ -63,6 +64,16 @@ class SessionFrame:
     total travel of an interaction directly off the frame that carries its
     LEFT_UP, rather than re-deriving it.
     """
+    down_age_ms: float = 0.0
+    """Milliseconds since the button went down; 0.0 while up."""
+    control_state: str = "ENGAGED"
+    """ControlState value: DISENGAGED / ENGAGING / ENGAGED / DISENGAGING."""
+    output_allowed: bool = True
+    """Whether the control gate currently permits real OS output."""
+    gate_progress: float = 0.0
+    """0..1 while an engage/disengage hold is in progress."""
+    gate_hint: str = ""
+    """Short text for the overlay/HUD describing what to do next."""
 
 
 class Session:
@@ -80,6 +91,8 @@ class Session:
         profile: CalibrationProfile | None = None,
         mirror: bool = True,
         button_enabled: bool = False,
+        gate_enabled: bool = False,
+        gate: ControlGate | None = None,
     ) -> None:
         self._mirror = bool(mirror)
         self._engine = GestureEngine(profile=profile)
@@ -94,6 +107,13 @@ class Session:
             )
             if button_enabled
             else None
+        )
+        # A caller may pass an already-constructed gate (e.g. the loop, so it
+        # can toggle it from a key press); otherwise one is built only when
+        # asked for, so sessions that never touch real output (most tests,
+        # calibration) pay nothing and are never gated.
+        self._gate: ControlGate | None = (
+            gate if gate is not None else (ControlGate() if gate_enabled else None)
         )
         self._last_display_hands: list[Hand] = []
 
@@ -112,6 +132,10 @@ class Session:
     @property
     def clicks(self) -> ClickSequenceTracker | None:
         return self._clicks
+
+    @property
+    def gate(self) -> ControlGate | None:
+        return self._gate
 
     @property
     def last_display_hands(self) -> list[Hand]:
@@ -151,13 +175,31 @@ class Session:
 
         cursor = self._controller.update(display_hands, readings, dt)
 
-        # Control-hand selection and action.
+        # Control-hand selection, action and pose.
         control = cursor.control_hand or "RIGHT"
         reading = readings.get(control)
         if reading is not None:
             action: Action = reading.action
+            pose: Pose = reading.pose
         else:
             action = Action.NONE
+            pose = Pose.NONE
+
+        # --- Control gate: explicit engage / disengage for real output ----
+        # The virtual cursor above keeps updating regardless of this: only
+        # whether OS output is permitted depends on it.
+        control_state = "ENGAGED"
+        output_allowed = True
+        gate_progress = 0.0
+        gate_hint = ""
+        if self._gate is not None:
+            gate_status = self._gate.update(
+                pose, cursor.velocity, dt, hand_present=cursor.active
+            )
+            control_state = gate_status.state.value
+            output_allowed = gate_status.output_allowed
+            gate_progress = gate_status.progress
+            gate_hint = gate_status.hint
 
         # --- Button and click decisions (moved from loop.py / replay.py) ---
         button_event = "NONE"
@@ -171,8 +213,26 @@ class Session:
         drag_suppressed = False
         snap_to: tuple[float, float] | None = None
         drag_distance_points = 0.0
+        down_age_ms = 0.0
 
-        if self._button is not None and self._clicks is not None:
+        if self._button is not None and not output_allowed:
+            # The gate has closed (or is still closed).  Run no button logic
+            # at all -- a pinch made while disengaged must not perturb the
+            # button state machine or the double-click history, so a later
+            # re-engage starts clean.  The one exception is safety: a button
+            # already held when the gate closes is released immediately,
+            # exactly like any other emergency, so a disengage gesture (or a
+            # capability being revoked) can never leave a click or a drag
+            # stuck.  This also covers the ordinary case where the button was
+            # already up and stays up.
+            if self._button.is_down:
+                self._button.force_up()
+                if self._clicks is not None:
+                    self._clicks.invalidate(DoubleClickReason.CLEARED_ABORT)
+                emergency = "disengaged"
+            button_state = self._button.state.value
+
+        elif self._button is not None and self._clicks is not None:
             # Ask the button controller for its decision based on the action.
             # cursor_position is in logical points (real cursor space).
             button_frame: ButtonDecision = self._button.on_action(
@@ -181,6 +241,7 @@ class Session:
             button_event = button_frame.event.value
             button_state = button_frame.state.value
             drag_distance_points = button_frame.drag_dist_points
+            down_age_ms = button_frame.down_age_ms
 
             # Emergency-UP precedence: safety must never leave the button
             # stuck. Hand-loss / genuine ownership switch / mapping or
@@ -248,4 +309,9 @@ class Session:
             drag_suppressed=drag_suppressed,
             snap_to=snap_to,
             drag_distance_points=drag_distance_points,
+            down_age_ms=down_age_ms,
+            control_state=control_state,
+            output_allowed=output_allowed,
+            gate_progress=gate_progress,
+            gate_hint=gate_hint,
         )

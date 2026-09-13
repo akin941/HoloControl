@@ -481,3 +481,27 @@ PINCH_PRIMED_CONFIRM_FRAMES: int = 2
 # Whether priming is enabled at all (a single switch to turn the behaviour
 # off if it ever produces a false click).
 PINCH_PRIMING_ENABLED: bool = True
+
+# ------------------------------------------------------------------ #
+# T17: Control gate -- explicit engage / disengage for real OS output
+# ------------------------------------------------------------------ #
+
+# When real output is enabled the session starts DISENGAGED and the user
+# must engage deliberately.  Without this the mouse is taken over the
+# moment tracking arms, and once the user clicks into another application
+# the HoloControl window loses focus, so the quit key no longer works and
+# only Ctrl-C in the terminal remains.
+CONTROL_GATE_ENABLED: bool = True
+
+# Engage: an open palm held nearly still.  Stillness is required because
+# normal cursor control moves an open hand constantly, so a moving open
+# palm must never engage by accident.
+CONTROL_ENGAGE_HOLD_SECONDS: float = 1.5
+CONTROL_ENGAGE_MAX_SPEED: float = 0.15  # normalized units/sec, CursorSnapshot.velocity
+
+# Disengage: a fist held for this long.  Deliberately does NOT require
+# stillness -- turning control off must always be the easier direction, so
+# a fist disengages even while the hand is moving.  A brief fist is already
+# the cursor clutch (CURSOR_FIST_CLUTCH_CONFIRM_FRAMES), so holding one this
+# long is an escalation of a gesture the user already knows, not a new one.
+CONTROL_DISENGAGE_HOLD_SECONDS: float = 1.5
