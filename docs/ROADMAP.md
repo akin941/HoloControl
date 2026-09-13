@@ -121,7 +121,14 @@ Acceptance: each gesture has a trace-replay test and a measured FP rate.
 
 - Menu-bar app: start/stop, camera picker, profile picker, calibration wizard, permission onboarding (Camera, Accessibility with the correct responsible app), launch at login.
 - Settings as a typed `Settings` dataclass loaded from `~/Library/Application Support/HoloControl/config.toml`; `config.py` constants become defaults.
-- Packaging decision (ADR): (a) Python app bundle via `briefcase`/`py2app`, or (b) Swift/SwiftUI shell that runs the Python core as an XPC/local-socket service, or (c) native port using Apple's Vision framework hand-pose (Neural Engine, no MediaPipe, no telemetry question). Recommendation: keep Python core for research, ship (b) first, evaluate (c) with a side-by-side latency/accuracy trace.
+- Packaging decision: see `docs/adr/0001-app-shell-and-packaging.md` (T22).
+  Evaluated with measured startup cost, installed footprint, and dependency
+  reality rather than estimates; proposes the Python bundle (option A) as a
+  first shippable step, with the native Vision-framework port (option C)
+  named as a candidate second phase pending the open questions the ADR
+  lists (a real 5-minute session trace, and the cost of losing MediaPipe's
+  3D world landmarks that the fist-veto and pinch-support signals consume).
+  Status: proposed, awaiting the project owner's confirmation.
 - Code signing, notarization, crash-free logging with rotation.
 
 Acceptance: a friend installs a `.dmg`, grants permissions from the wizard, and controls Finder within five minutes without reading docs.
@@ -140,8 +147,10 @@ Acceptance: a friend installs a `.dmg`, grants permissions from the wizard, and 
 
 ## 4. Decisions to record as ADRs (`docs/adr/`)
 
-1. Python + MediaPipe vs Apple Vision framework for landmarks.
-2. Packaging: Python bundle vs Swift shell vs native port.
+1. Python + MediaPipe vs Apple Vision framework for landmarks. Folded into
+   ADR 0001 (packaging), since the two decisions share the same evidence.
+2. Packaging: Python bundle vs Swift shell vs native port. **Recorded**:
+   `docs/adr/0001-app-shell-and-packaging.md` (proposed, T22).
 3. Double-click strategy if `clickState=2` is not honored.
 4. Scroll gesture choice and event type.
 5. Assistant integration boundary (what data may leave the machine, if any).
