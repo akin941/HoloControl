@@ -336,7 +336,7 @@ def run_loop(
                 target=control_httpd.serve_forever, daemon=True, name="holocontrol-control"
             )
             control_thread.start()
-            url = f"http://{cfg.host}:{cfg.port}/api/state?token={cfg.token}"
+            url = f"http://{cfg.host}:{cfg.port}/?token={cfg.token}"
             print(f"CONTROL SERVER -> {url}")
             print(f"  token also written to {token_path} (mode 600)")
             log_event("server", "control server started", host=cfg.host, port=cfg.port)

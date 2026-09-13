@@ -1,0 +1,430 @@
+"""The debug and settings page (T28).
+
+One dependency-free HTML file: no build step, no framework, no CDN. A page
+that can enable mouse control should be auditable end to end by reading it,
+which is why everything is inlined here rather than bundled or fetched.
+
+The token travels from the printed startup URL's query string into a JS
+variable held only in memory -- never localStorage, never a cookie -- and is
+attached to every request from there.  Engagement (the T17 gate) is shown
+but is never a control on this page: taking the mouse must stay a physical
+gesture, not something a web page can trigger.
+"""
+
+from __future__ import annotations
+
+PAGE_HTML = """<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>HoloControl</title>
+<style>
+:root {
+  --bg: #f5f5f7; --panel: #ffffff; --text: #1c1c1e; --dim: #6e6e73;
+  --border: #d8d8dc; --accent: #0a7cff; --green: #1f9d55; --red: #d64545;
+  --warn: #c9820a; --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #131316; --panel: #1c1c1f; --text: #f0f0f2; --dim: #9a9aa2;
+    --border: #333338; --accent: #4da3ff; --green: #34c759; --red: #ff6b6b;
+    --warn: #e0a72e;
+  }
+}
+* { box-sizing: border-box; }
+body {
+  margin: 0; background: var(--bg); color: var(--text);
+  font: 14px/1.5 -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+}
+header {
+  padding: 14px 20px; font-weight: 600; font-size: 15px;
+  border-bottom: 1px solid var(--border); display: flex; align-items: center;
+  gap: 12px;
+}
+header .dot { width: 9px; height: 9px; border-radius: 50%; background: var(--dim); }
+header .dot.ok { background: var(--green); }
+header .dot.bad { background: var(--red); }
+main { padding: 16px; display: grid; gap: 16px; grid-template-columns: 1fr 1fr; max-width: 1100px; margin: 0 auto; }
+@media (max-width: 760px) { main { grid-template-columns: 1fr; } }
+section.panel {
+  background: var(--panel); border: 1px solid var(--border); border-radius: 10px;
+  padding: 14px 16px;
+}
+section.panel h2 {
+  margin: 0 0 10px; font-size: 12px; text-transform: uppercase; letter-spacing: .04em;
+  color: var(--dim); font-weight: 600;
+}
+.banner {
+  border-radius: 8px; padding: 12px 14px; font-weight: 600; margin-bottom: 12px;
+  display: flex; flex-direction: column; gap: 6px; color: #fff;
+}
+.banner.engaged { background: var(--green); }
+.banner.disengaged { background: var(--dim); }
+.banner .hint { font-weight: 400; font-size: 12.5px; opacity: .92; }
+.banner .bar { height: 4px; background: rgba(255,255,255,.35); border-radius: 2px; overflow: hidden; }
+.banner .bar > div { height: 100%; background: #fff; transition: width .1s linear; }
+.note { font-size: 12px; color: var(--dim); margin-top: 10px; line-height: 1.5; }
+table.kv { width: 100%; border-collapse: collapse; font-size: 13px; }
+table.kv td { padding: 4px 0; border-bottom: 1px solid var(--border); }
+table.kv td:first-child { color: var(--dim); width: 46%; }
+table.kv td:last-child { font-family: var(--mono); text-align: right; }
+.cap-row {
+  display: flex; align-items: center; justify-content: space-between;
+  padding: 8px 0; border-bottom: 1px solid var(--border); gap: 10px;
+}
+.cap-row:last-child { border-bottom: none; }
+.cap-name { font-weight: 500; }
+.cap-reason { font-size: 11.5px; color: var(--warn); display: block; margin-top: 2px; }
+.switch {
+  appearance: none; width: 40px; height: 22px; border-radius: 11px;
+  background: var(--border); position: relative; cursor: pointer; outline: none;
+  flex: none; transition: background .15s;
+}
+.switch:checked { background: var(--accent); }
+.switch::after {
+  content: ""; position: absolute; top: 2px; left: 2px; width: 18px; height: 18px;
+  border-radius: 50%; background: #fff; transition: left .15s;
+}
+.switch:checked::after { left: 20px; }
+.switch:disabled { opacity: .45; cursor: not-allowed; }
+.confirm-row { display: flex; gap: 8px; align-items: center; margin-top: 6px; }
+.confirm-row button {
+  font-size: 12px; padding: 4px 10px; border-radius: 6px; border: 1px solid var(--border);
+  background: var(--panel); color: var(--text); cursor: pointer;
+}
+.confirm-row button.primary { background: var(--accent); color: #fff; border-color: var(--accent); }
+.preview-toggle { display: flex; align-items: center; gap: 8px; margin-bottom: 10px; }
+.preview-frame {
+  width: 100%; border-radius: 8px; border: 1px solid var(--border); display: none;
+  background: #000;
+}
+.preview-frame.on { display: block; }
+.rec { display: none; align-items: center; gap: 6px; font-size: 12px; color: var(--red); font-weight: 600; }
+.rec.on { display: flex; }
+.rec .dot { width: 7px; height: 7px; border-radius: 50%; background: var(--red); animation: pulse 1.2s infinite; }
+@keyframes pulse { 0%,100% { opacity: 1; } 50% { opacity: .25; } }
+.preview-note { font-size: 11.5px; color: var(--dim); margin-top: 8px; }
+.logs { grid-column: 1 / -1; }
+.log-controls { display: flex; gap: 10px; align-items: center; margin-bottom: 10px; flex-wrap: wrap; }
+.log-controls select, .log-controls button {
+  font-size: 12px; padding: 5px 8px; border-radius: 6px; border: 1px solid var(--border);
+  background: var(--panel); color: var(--text);
+}
+.log-view {
+  height: 220px; overflow-y: auto; font-family: var(--mono); font-size: 12px;
+  background: var(--bg); border: 1px solid var(--border); border-radius: 8px; padding: 8px;
+}
+.log-line { padding: 1px 0; white-space: pre-wrap; word-break: break-word; }
+.log-line.WARNING { color: var(--warn); }
+.log-line.ERROR { color: var(--red); }
+.log-line .src { color: var(--dim); }
+</style>
+</head>
+<body>
+<header>
+  <span class="dot" id="connDot"></span>
+  <span>HoloControl control panel</span>
+  <span id="connLabel" style="color: var(--dim); font-weight: 400; font-size: 12.5px;"></span>
+</header>
+<main>
+
+<section class="panel" style="grid-column: 1 / -1;">
+  <div class="banner disengaged" id="banner">
+    <div id="bannerState">DISENGAGED</div>
+    <div class="hint" id="bannerHint">waiting for status&hellip;</div>
+    <div class="bar"><div id="bannerBar" style="width:0%"></div></div>
+  </div>
+  <div class="note">
+    Engagement is a hand gesture (hold an open palm still, or a fist to disengage),
+    never a control on this page &mdash; a page that could take the mouse without a
+    physical gesture would be a page that could be abused.
+  </div>
+</section>
+
+<section class="panel">
+  <h2>Capabilities</h2>
+  <div id="capList"></div>
+</section>
+
+<section class="panel">
+  <h2>Live signals</h2>
+  <table class="kv" id="signals"></table>
+</section>
+
+<section class="panel">
+  <h2>Camera preview</h2>
+  <div class="preview-toggle">
+    <input type="checkbox" class="switch" id="previewToggle">
+    <span>Show camera preview</span>
+    <span class="rec" id="recIndicator"><span class="dot"></span>LIVE</span>
+  </div>
+  <img class="preview-frame" id="previewImg" alt="camera preview">
+  <div class="preview-note">
+    Served only to this page over loopback, never written to disk or a trace.
+    Turns off automatically after two idle minutes.
+  </div>
+</section>
+
+<section class="panel logs">
+  <h2>Logs</h2>
+  <div class="log-controls">
+    <label>Level
+      <select id="logLevel">
+        <option value="DEBUG">DEBUG</option>
+        <option value="INFO" selected>INFO</option>
+        <option value="WARNING">WARNING</option>
+        <option value="ERROR">ERROR</option>
+      </select>
+    </label>
+    <label>Source <input type="text" id="logSource" placeholder="e.g. safety" style="font-size:12px;padding:4px 6px;border-radius:6px;border:1px solid var(--border);background:var(--panel);color:var(--text);"></label>
+    <button id="logClear">Clear</button>
+  </div>
+  <div class="log-view" id="logView"></div>
+</section>
+
+</main>
+
+<script>
+(function () {
+  "use strict";
+  var TOKEN = new URLSearchParams(window.location.search).get("token") || "";
+  var LEVELS = {DEBUG: 0, INFO: 1, WARNING: 2, ERROR: 3};
+  var lastLogSeq = 0;
+  var connected = null;
+  var pendingConfirm = null;
+
+  function api(path, options) {
+    options = options || {};
+    var headers = options.headers || {};
+    headers["X-HoloControl-Token"] = TOKEN;
+    if (options.body) headers["Content-Type"] = "application/json";
+    return fetch(path, {method: options.method || "GET", headers: headers, body: options.body})
+      .then(function (r) {
+        if (!r.ok) throw new Error("HTTP " + r.status);
+        return r.json();
+      });
+  }
+
+  function setConnected(ok) {
+    if (ok === connected) return;
+    connected = ok;
+    document.getElementById("connDot").className = "dot " + (ok ? "ok" : "bad");
+    document.getElementById("connLabel").textContent = ok ? "" : "disconnected — retrying…";
+  }
+
+  // -- banner (state + telemetry) -----------------------------------------
+
+  function renderBanner(t) {
+    var el = document.getElementById("banner");
+    var allowed = !!t.output_allowed;
+    el.className = "banner " + (allowed ? "engaged" : "disengaged");
+    document.getElementById("bannerState").textContent = t.control_state || "—";
+    document.getElementById("bannerHint").textContent = t.gate_hint || (allowed ? "" : "hold an open palm still to engage");
+    var pct = Math.round((t.gate_progress || 0) * 100);
+    document.getElementById("bannerBar").style.width = pct + "%";
+  }
+
+  // -- capabilities ---------------------------------------------------------
+
+  var CONFIRM_NEEDED = {mouse_buttons: true, face_tracking: true};
+  var lastState = {};
+
+  function renderCapabilities(state) {
+    lastState = state;
+    // The 2-second state poll must never wipe out an in-progress confirm
+    // dialog: without this guard, a user (or an automated test) taking
+    // more than 2 seconds to click Confirm would find the dialog silently
+    // replaced out from under their next click, since it rebuilds this
+    // whole list from scratch. Freeze the panel while one is open instead;
+    // showConfirm/onclick below clear pendingConfirm when it resolves.
+    if (pendingConfirm) return;
+    var list = document.getElementById("capList");
+    list.innerHTML = "";
+    Object.keys(state).forEach(function (cap) {
+      var row = document.createElement("div");
+      row.className = "cap-row";
+      var enabled = !!state[cap];
+      row.innerHTML =
+        '<div><span class="cap-name">' + cap + '</span></div>' +
+        '<input type="checkbox" class="switch" data-cap="' + cap + '">';
+      list.appendChild(row);
+      var input = row.querySelector("input");
+      input.checked = enabled;
+      input.addEventListener("change", function () { onCapabilityToggle(cap, input); });
+    });
+  }
+
+  function onCapabilityToggle(cap, input) {
+    var wantsOn = input.checked;
+    if (wantsOn && CONFIRM_NEEDED[cap]) {
+      input.checked = !wantsOn; // revert until confirmed
+      pendingConfirm = cap;
+      showConfirm(cap, input);
+      return;
+    }
+    sendCapabilityChange(cap, wantsOn, false, input);
+  }
+
+  function showConfirm(cap, input) {
+    var row = input.closest(".cap-row");
+    var existing = row.parentNode.querySelector(".confirm-row");
+    if (existing) existing.remove();
+    var box = document.createElement("div");
+    box.className = "confirm-row";
+    box.innerHTML =
+      '<span style="font-size:12px;">Enable ' + cap + '?</span>' +
+      '<button class="primary">Confirm</button>' +
+      '<button>Cancel</button>';
+    row.after(box);
+    box.querySelector(".primary").onclick = function () {
+      box.remove();
+      pendingConfirm = null;
+      sendCapabilityChange(cap, true, true, input);
+    };
+    box.querySelector(":not(.primary)").onclick = function () {
+      box.remove();
+      pendingConfirm = null;
+    };
+  }
+
+  function sendCapabilityChange(cap, value, confirm, input) {
+    var body = {}; body[cap] = value; if (confirm) body.confirm = true;
+    api("/api/capabilities", {method: "POST", body: JSON.stringify(body)})
+      .then(function (result) {
+        if (result.rejected && result.rejected.length) {
+          var reasons = result.rejected.map(function (r) { return r.capability + ": " + r.reason; }).join("; ");
+          flashReason(input, reasons);
+        }
+        refreshState();
+      })
+      .catch(function () { refreshState(); });
+  }
+
+  function flashReason(input, text) {
+    var row = input.closest(".cap-row");
+    var span = row.querySelector(".cap-reason");
+    if (span) span.remove();
+    span = document.createElement("span");
+    span.className = "cap-reason";
+    span.textContent = text;
+    row.querySelector("div").appendChild(span);
+    setTimeout(function () { span.remove(); }, 6000);
+  }
+
+  // -- live signals -----------------------------------------------------
+
+  function renderSignals(t) {
+    var rows = [
+      ["fps", t.fps],
+      ["control hand", t.control_hand || "—"],
+      ["pose", t.pose],
+      ["action", t.action],
+      ["pinch state", t.pinch_state || "—"],
+      ["cursor active", t.cursor_active],
+      ["movement state", t.movement_state],
+      ["button state", t.button_state],
+      ["click state", t.click_state],
+      ["double-click reason", t.double_click_reason],
+    ];
+    var table = document.getElementById("signals");
+    table.innerHTML = rows.map(function (r) {
+      return "<tr><td>" + r[0] + "</td><td>" + r[1] + "</td></tr>";
+    }).join("");
+  }
+
+  // -- preview ------------------------------------------------------------
+
+  var previewTimer = null;
+  var previewOn = false;
+
+  function setPreview(on) {
+    previewOn = on;
+    api("/api/preview", {method: "POST", body: JSON.stringify({enabled: on})}).catch(function () {});
+    document.getElementById("recIndicator").className = "rec" + (on ? " on" : "");
+    var img = document.getElementById("previewImg");
+    img.className = "preview-frame" + (on ? " on" : "");
+    if (on) {
+      if (previewTimer) clearInterval(previewTimer);
+      previewTimer = setInterval(refreshPreviewFrame, 300);
+      refreshPreviewFrame();
+    } else if (previewTimer) {
+      clearInterval(previewTimer);
+      previewTimer = null;
+    }
+  }
+
+  function refreshPreviewFrame() {
+    if (!previewOn) return;
+    var img = document.getElementById("previewImg");
+    img.src = "/api/preview/frame?token=" + encodeURIComponent(TOKEN) + "&_=" + Date.now();
+  }
+
+  document.getElementById("previewToggle").addEventListener("change", function (e) {
+    setPreview(e.target.checked);
+  });
+
+  // -- logs -----------------------------------------------------------
+
+  function appendLogs(records) {
+    var minLevel = LEVELS[document.getElementById("logLevel").value];
+    var sourceFilter = document.getElementById("logSource").value.trim().toLowerCase();
+    var view = document.getElementById("logView");
+    var atBottom = view.scrollTop + view.clientHeight >= view.scrollHeight - 4;
+    records.forEach(function (r) {
+      lastLogSeq = Math.max(lastLogSeq, r.seq);
+      if (LEVELS[r.level] < minLevel) return;
+      if (sourceFilter && r.src.toLowerCase().indexOf(sourceFilter) === -1) return;
+      var line = document.createElement("div");
+      line.className = "log-line " + r.level;
+      var extra = r.fields ? " " + JSON.stringify(r.fields) : "";
+      line.innerHTML = r.t.slice(11, 19) + ' <span class="src">[' + r.src + "]</span> " + r.msg + extra;
+      view.appendChild(line);
+    });
+    while (view.children.length > 500) view.removeChild(view.firstChild);
+    if (atBottom) view.scrollTop = view.scrollHeight;
+  }
+
+  document.getElementById("logClear").addEventListener("click", function () {
+    document.getElementById("logView").innerHTML = "";
+  });
+
+  // -- polling loops -----------------------------------------------------
+
+  function refreshState() {
+    api("/api/state?token=" + encodeURIComponent(TOKEN)).then(function (state) {
+      setConnected(true);
+      renderCapabilities(state);
+    }).catch(function () { setConnected(false); });
+  }
+
+  function refreshTelemetry() {
+    api("/api/telemetry?token=" + encodeURIComponent(TOKEN)).then(function (t) {
+      setConnected(true);
+      renderBanner(t);
+      renderSignals(t);
+    }).catch(function () { setConnected(false); });
+  }
+
+  function refreshLogs() {
+    api("/api/logs?since=" + lastLogSeq + "&token=" + encodeURIComponent(TOKEN))
+      .then(function (data) { appendLogs(data.records || []); })
+      .catch(function () {});
+  }
+
+  if (!TOKEN) {
+    document.getElementById("connLabel").textContent =
+      "no token in URL — reopen the link printed in the terminal";
+  } else {
+    refreshState();
+    refreshTelemetry();
+    refreshLogs();
+    setInterval(refreshState, 2000);
+    setInterval(refreshTelemetry, 300);
+    setInterval(refreshLogs, 1000);
+  }
+})();
+</script>
+</body>
+</html>
+"""

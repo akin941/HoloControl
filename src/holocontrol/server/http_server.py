@@ -194,7 +194,9 @@ def make_handler(
             parsed = urlparse(self.path)
             if not self._guard():
                 return
-            if parsed.path == "/api/state":
+            if parsed.path == "/":
+                self._handle_page()
+            elif parsed.path == "/api/state":
                 self._json(200, bridge.state())
             elif parsed.path == "/api/telemetry":
                 self._json(200, bridge.telemetry())
@@ -206,6 +208,32 @@ def make_handler(
                 self._handle_preview_frame()
             else:
                 self._reject(404, "not found")
+
+        def _handle_page(self) -> None:
+            from holocontrol.server.page import PAGE_HTML
+
+            body = PAGE_HTML.encode("utf-8")
+            self.send_response(200)
+            self.send_header("Content-Type", "text/html; charset=utf-8")
+            self.send_header("Content-Length", str(len(body)))
+            # No external resource is ever legitimate on this page: it can
+            # enable mouse control, so script/style/image/fetch are all
+            # restricted to this same origin, and nothing may be loaded from
+            # elsewhere.  'unsafe-inline' is scoped to script-src/style-src
+            # only, to allow this file's own inline <style>/<script>/style=
+            # attributes -- there is no bundler here to split them out, and
+            # this is still a real restriction: it does not permit loading
+            # ANY script, style, image or fetch target from another origin.
+            self.send_header(
+                "Content-Security-Policy",
+                "default-src 'self'; "
+                "script-src 'self' 'unsafe-inline'; "
+                "style-src 'self' 'unsafe-inline'; "
+                "img-src 'self'; "
+                "connect-src 'self'",
+            )
+            self.end_headers()
+            self.wfile.write(body)
 
         def do_POST(self) -> None:
             from urllib.parse import urlparse
