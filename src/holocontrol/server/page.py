@@ -62,6 +62,8 @@ section.panel h2 {
 .banner.engaged { background: var(--green); }
 .banner.disengaged { background: var(--dim); }
 .banner .hint { font-weight: 400; font-size: 12.5px; opacity: .92; }
+.panel .hint { font-size: 12px; color: var(--dim); margin-top: 8px; line-height: 1.5; }
+.panel .hint code { font-family: var(--mono); font-size: 11.5px; }
 .banner .bar { height: 4px; background: rgba(255,255,255,.35); border-radius: 2px; overflow: hidden; }
 .banner .bar > div { height: 100%; background: #fff; transition: width .1s linear; }
 .note { font-size: 12px; color: var(--dim); margin-top: 10px; line-height: 1.5; }
@@ -139,6 +141,17 @@ table.kv td:last-child { font-family: var(--mono); text-align: right; }
     Engagement is a hand gesture (hold an open palm still, or a fist to disengage),
     never a control on this page &mdash; a page that could take the mouse without a
     physical gesture would be a page that could be abused.
+  </div>
+</section>
+
+<section class="panel">
+  <h2>Calibration</h2>
+  <table class="kv" id="calibrationTable"></table>
+  <div class="hint">
+    Recalibrate from the terminal: <code>--pinch-calibrate</code>,
+    <code>--pose-calibrate</code>, or <code>--calibrate-all</code> to redo both
+    in one session. There is no in-browser recalibration: it needs the
+    physical hand-pose stages, which this page does not drive.
   </div>
 </section>
 
@@ -398,6 +411,31 @@ table.kv td:last-child { font-family: var(--mono); text-align: right; }
     }).catch(function () { setConnected(false); });
   }
 
+  function renderCalibration(c) {
+    var rows = [
+      ["Pinch (click) calibrated", c.pinch_calibrated ? "yes" : "no (config defaults)"],
+      ["Pose calibrated", c.pose_calibrated ? "yes" : "no (config defaults)"],
+      ["Right click calibrated", c.right_click_calibrated ? "yes" : "no (disabled)"],
+    ];
+    if (c.pose_calibrated) {
+      rows.push(["min_pose_score", Number(c.min_pose_score).toFixed(3)]);
+      rows.push(["pose_min_margin", Number(c.pose_min_margin).toFixed(3)]);
+    }
+    var table = document.getElementById("calibrationTable");
+    table.innerHTML = rows.map(function (r) {
+      return "<tr><td>" + r[0] + "</td><td>" + r[1] + "</td></tr>";
+    }).join("");
+  }
+
+  function refreshCalibration() {
+    // Calibration is a startup-time property of the loaded profile (there
+    // is no in-loop recalibration flow), so this is fetched once rather
+    // than on the 2s/300ms polling loops below.
+    api("/api/calibration?token=" + encodeURIComponent(TOKEN))
+      .then(function (c) { renderCalibration(c); })
+      .catch(function () {});
+  }
+
   function refreshTelemetry() {
     api("/api/telemetry?token=" + encodeURIComponent(TOKEN)).then(function (t) {
       setConnected(true);
@@ -417,6 +455,7 @@ table.kv td:last-child { font-family: var(--mono); text-align: right; }
       "no token in URL — reopen the link printed in the terminal";
   } else {
     refreshState();
+    refreshCalibration();
     refreshTelemetry();
     refreshLogs();
     setInterval(refreshState, 2000);

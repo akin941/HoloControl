@@ -104,6 +104,21 @@ def test_valid_token_in_query_is_accepted(server):
     assert status == 200
 
 
+def test_calibration_endpoint_returns_the_published_snapshot(server):
+    _httpd, cfg, bridge, _ring = server
+    bridge.publish_calibration({"pose_calibrated": True, "min_pose_score": 0.22})
+    status, body, _ = _get(cfg, "/api/calibration", token=cfg.token)
+    assert status == 200
+    assert body == {"pose_calibrated": True, "min_pose_score": 0.22}
+
+
+def test_calibration_endpoint_defaults_to_empty_before_anything_is_published(server):
+    _httpd, cfg, _bridge, _ring = server
+    status, body, _ = _get(cfg, "/api/calibration", token=cfg.token)
+    assert status == 200
+    assert body == {}
+
+
 def test_foreign_origin_is_rejected(server):
     _httpd, cfg, _bridge, _ring = server
     status, _body, _ = _get(

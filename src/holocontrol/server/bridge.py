@@ -37,6 +37,7 @@ class ControlBridge:
     def __init__(self, *, max_results: int = 200) -> None:
         self._lock = threading.Lock()
         self._state: dict[str, Any] = {}
+        self._calibration: dict[str, Any] = {}
         self._telemetry: dict[str, Any] = {}
         self._preview: bytes | None = None
         self._preview_enabled = False
@@ -56,6 +57,21 @@ class ControlBridge:
     def state(self) -> dict[str, Any]:
         with self._lock:
             return dict(self._state)
+
+    def publish_calibration(self, snapshot: dict[str, Any]) -> None:
+        """Static-ish snapshot of what the loaded profile has calibrated.
+
+        Published once at startup (the profile never changes at runtime),
+        kept separate from ``state()`` (capabilities) so the page's
+        "every key is a capability toggle" rendering of ``/api/state``
+        never has to special-case a non-capability key.
+        """
+        with self._lock:
+            self._calibration = dict(snapshot)
+
+    def calibration(self) -> dict[str, Any]:
+        with self._lock:
+            return dict(self._calibration)
 
     def publish_telemetry(self, snapshot: dict[str, Any]) -> None:
         with self._lock:

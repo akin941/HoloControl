@@ -16,6 +16,7 @@ from holocontrol import config
 from holocontrol.app.calibration_cli import (
     run_cursor_calibrate,
     run_pinch_calibrate,
+    run_pose_calibrate,
 )
 from holocontrol.app.loop import run_loop
 from holocontrol.app.settings import (
@@ -119,6 +120,20 @@ def main(argv: list[str] | None = None) -> int:
         "--cursor-calibrate",
         action="store_true",
         help="run cursor motion calibration mode (dead zone / acceleration)",
+    )
+    parser.add_argument(
+        "--pose-calibrate",
+        action="store_true",
+        help="run pose calibration mode: collect a confusion matrix for "
+        "OPEN_PALM/FIST/POINT/TWO_FINGER and derive min_pose_score / "
+        "pose_min_margin from it. Combine with --pinch-profile to extend an "
+        "existing profile instead of starting a fresh one.",
+    )
+    parser.add_argument(
+        "--calibrate-all",
+        action="store_true",
+        help="with --pinch-calibrate, also run the pose stages in the same "
+        "session and save one combined profile",
     )
     parser.add_argument(
         "--trace",
@@ -381,11 +396,22 @@ def main(argv: list[str] | None = None) -> int:
                 # It's a bare name, save to profiles dir
                 from holocontrol.app.paths import profiles_dir
                 save_to = str(profiles_dir() / f"{save_to}.json")
-            sys.exit(run_pinch_calibrate(args.device, save_profile=save_to))
-        sys.exit(run_pinch_calibrate(args.device))
+            sys.exit(run_pinch_calibrate(args.device, save_profile=save_to, calibrate_all=args.calibrate_all))
+        sys.exit(run_pinch_calibrate(args.device, calibrate_all=args.calibrate_all))
 
     if args.cursor_calibrate:
         sys.exit(run_cursor_calibrate(args.device))
+
+    if args.pose_calibrate:
+        base_profile, _source = _resolve_profile(args, settings)
+        save_to = None
+        if args.save_profile:
+            save_to = args.save_profile
+            if not ("/" in save_to or "\\" in save_to or save_to.endswith(".json")):
+                from holocontrol.app.paths import profiles_dir
+
+                save_to = str(profiles_dir() / f"{save_to}.json")
+        sys.exit(run_pose_calibrate(args.device, save_profile=save_to, base_profile=base_profile))
 
     # Resolve calibration profile
     profile, profile_source = _resolve_profile(args, settings)

@@ -340,6 +340,21 @@ def run_loop(
             print(f"CONTROL SERVER -> {url}")
             print(f"  token also written to {token_path} (mode 600)")
             log_event("server", "control server started", host=cfg.host, port=cfg.port)
+
+            # T18: calibration is a startup-time property of the loaded
+            # profile (there is no in-loop recalibration flow), so this is
+            # published once rather than every frame like telemetry.
+            control_bridge.publish_calibration(
+                {
+                    "pinch_calibrated": profile is not None,
+                    "pose_calibrated": profile is not None and profile.min_pose_score is not None,
+                    "right_click_calibrated": (
+                        profile is not None and profile.middle_contact_enter_2d is not None
+                    ),
+                    "min_pose_score": profile.min_pose_score if profile is not None else None,
+                    "pose_min_margin": profile.pose_min_margin if profile is not None else None,
+                }
+            )
         except Exception as exc:
             print(f"control server unavailable: {exc}", file=sys.stderr)
             log_event("server", f"control server failed to start: {exc}", level=logging.ERROR)

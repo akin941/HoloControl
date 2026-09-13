@@ -15,6 +15,19 @@ def test_state_round_trips_a_copy_not_a_live_reference():
     assert bridge.state() == {"hand_tracking": True}
 
 
+def test_calibration_round_trips_a_copy_not_a_live_reference():
+    bridge = ControlBridge()
+    original = {"pose_calibrated": True}
+    bridge.publish_calibration(original)
+    original["pose_calibrated"] = False
+    assert bridge.calibration() == {"pose_calibrated": True}
+
+
+def test_calibration_defaults_to_empty_dict():
+    bridge = ControlBridge()
+    assert bridge.calibration() == {}
+
+
 def test_telemetry_round_trips():
     bridge = ControlBridge()
     bridge.publish_telemetry({"fps": 30.0})

@@ -111,6 +111,12 @@ def test_engage_disengage_is_not_a_control_on_the_page():
     assert "<button" not in banner_section
 
 
+def test_calibration_status_is_fetched_and_rendered():
+    assert "/api/calibration" in PAGE_HTML
+    assert "renderCalibration" in PAGE_HTML
+    assert 'id="calibrationTable"' in PAGE_HTML
+
+
 def test_capability_poll_does_not_stomp_an_in_progress_confirm_dialog():
     """Regression: renderCapabilities() used to unconditionally rebuild the
     whole panel on every 2s state poll, silently deleting an in-progress

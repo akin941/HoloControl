@@ -643,23 +643,311 @@ def build_profile(
     )
 
 
-def profile_to_json(profile: CalibrationProfile) -> str:
-    """Serialize a profile as a compact JSON document (numeric only)."""
-    return json.dumps(
-        {
-            "contact_enter_2d": profile.contact_enter_2d,
-            "contact_exit_2d": profile.contact_exit_2d,
-            "local_gap_enter": profile.local_gap_enter,
-        },
-        indent=2,
+POSE_NAMES: tuple[str, ...] = ("OPEN_PALM", "FIST", "POINT", "TWO_FINGER")
+_POSE_VERDICT_RELIABLE = "RELIABLE"
+_POSE_VERDICT_USABLE = "USABLE"
+_POSE_VERDICT_UNRELIABLE = "UNRELIABLE"
+
+# Small safety margins so the derived thresholds do not sit exactly on the
+# observed edge of the user's own data.
+_MIN_POSE_SCORE_MARGIN: float = 0.05
+_MIN_POSE_SCORE_FLOOR: float = 0.15
+_POSE_MIN_MARGIN_MARGIN: float = 0.05
+
+_VERDICT_RELIABLE_THRESHOLD: float = 0.95
+_VERDICT_USABLE_THRESHOLD: float = 0.85
+
+
+@dataclass
+class PoseSample:
+    """One classified frame collected while the user held a known pose."""
+
+    scores: dict[str, float]
+    classified: str
+    margin: float
+
+    @property
+    def winner_score(self) -> float:
+        return max(self.scores.values()) if self.scores else 0.0
+
+
+class PoseStageCollector:
+    """Accumulates validated pose samples for one held pose (T18).
+
+    Mirrors ``StageCollector``: the first ``warmup_frames`` are transition
+    frames and are never sampled, then up to ``sample_frames`` validated
+    samples are collected. Each sample carries the whole score vector (not
+    just the winner) so thresholds can be derived from the true distribution
+    rather than only the classifier's own decision.
+    """
+
+    def __init__(self, stage: str, sample_frames: int, warmup_frames: int) -> None:
+        self.stage = stage
+        self.sample_frames = sample_frames
+        self.warmup_frames = warmup_frames
+        self.samples: list[PoseSample] = []
+        self.rejected: dict[str, int] = {}
+        self._frames_observed = 0
+
+    @property
+    def is_done(self) -> bool:
+        return len(self.samples) >= self.sample_frames
+
+    @property
+    def in_warmup(self) -> bool:
+        return self._frames_observed <= self.warmup_frames
+
+    @property
+    def frames_observed(self) -> int:
+        return self._frames_observed
+
+    def observe_frame(
+        self,
+        ok: bool,
+        reason: str,
+        scores: dict[str, float] | None,
+        classified: str | None,
+        margin: float | None,
+    ) -> bool:
+        """Advance one frame; returns True when it produced an accepted sample."""
+        self._frames_observed += 1
+        if self.in_warmup:
+            self.rejected["warmup"] = self.rejected.get("warmup", 0) + 1
+            return False
+        if not ok:
+            self.rejected[reason] = self.rejected.get(reason, 0) + 1
+            return False
+        self.samples.append(
+            PoseSample(scores=dict(scores or {}), classified=classified or "UNKNOWN", margin=margin or 0.0)
+        )
+        return True
+
+
+@dataclass
+class PoseVerdict:
+    pose: str
+    correct: int
+    total: int
+    accuracy: float
+    verdict: str
+    most_confused_with: str | None
+
+
+@dataclass
+class PoseCalibrationResult:
+    """Derived pose thresholds and diagnostic confusion matrix."""
+
+    confusion: dict[str, dict[str, int]] = field(default_factory=dict)
+    min_pose_score: float = config.MIN_GESTURE_SCORE
+    min_pose_score_stage: str = ""
+    pose_min_margin: float = config.POSE_MIN_MARGIN
+    pose_min_margin_from_default: bool = True
+    n_misclassified: int = 0
+    verdicts: dict[str, PoseVerdict] = field(default_factory=dict)
+    reason: str = ""
+
+
+def calibrate_poses(stages: dict[str, PoseStageCollector]) -> PoseCalibrationResult:
+    """Derive pose score thresholds and a confusion matrix from real samples.
+
+    MIN_GESTURE_SCORE is set below the weakest true-pose score the user
+    actually produces, so a genuine pose is not thrown away as UNKNOWN.
+    POSE_MIN_MARGIN is set above the margin observed on misclassified frames,
+    so an ambiguous frame becomes UNKNOWN instead of a wrong pose. Producing
+    UNKNOWN is cheap; producing the wrong pose triggers the wrong action.
+    """
+    result = PoseCalibrationResult()
+
+    # -- min_pose_score: 10th percentile of the per-frame winning raw score,
+    # pooled across every stage, minus a small margin, floor-clamped.
+    per_stage_winner_p10: dict[str, float] = {}
+    pooled_winners: list[float] = []
+    for stage_name, collector in stages.items():
+        winners = [s.winner_score for s in collector.samples]
+        if winners:
+            per_stage_winner_p10[stage_name] = percentile(winners, 10)
+            pooled_winners.extend(winners)
+
+    if pooled_winners:
+        candidate = percentile(pooled_winners, 10) - _MIN_POSE_SCORE_MARGIN
+        result.min_pose_score = max(_MIN_POSE_SCORE_FLOOR, candidate)
+        if per_stage_winner_p10:
+            result.min_pose_score_stage = min(per_stage_winner_p10, key=per_stage_winner_p10.get)  # type: ignore[arg-type]
+    else:
+        result.min_pose_score = max(_MIN_POSE_SCORE_FLOOR, config.MIN_GESTURE_SCORE)
+
+    # -- confusion matrix + misclassified-frame margins.
+    confusion: dict[str, dict[str, int]] = {}
+    misclassified_margins: list[float] = []
+    for stage_name, collector in stages.items():
+        row: dict[str, int] = {name: 0 for name in (*POSE_NAMES, "UNKNOWN")}
+        for sample in collector.samples:
+            row[sample.classified] = row.get(sample.classified, 0) + 1
+            if sample.classified != stage_name and sample.classified != "UNKNOWN":
+                misclassified_margins.append(sample.margin)
+        confusion[stage_name] = row
+    result.confusion = confusion
+
+    if misclassified_margins:
+        result.pose_min_margin = percentile(misclassified_margins, 90) + _POSE_MIN_MARGIN_MARGIN
+        result.pose_min_margin_from_default = False
+        result.n_misclassified = len(misclassified_margins)
+    else:
+        result.pose_min_margin = config.POSE_MIN_MARGIN
+        result.pose_min_margin_from_default = True
+
+    # -- per-pose verdicts.
+    for stage_name, row in confusion.items():
+        total = sum(row.values())
+        correct = row.get(stage_name, 0)
+        accuracy = correct / total if total else 0.0
+        if accuracy >= _VERDICT_RELIABLE_THRESHOLD:
+            verdict = _POSE_VERDICT_RELIABLE
+        elif accuracy >= _VERDICT_USABLE_THRESHOLD:
+            verdict = _POSE_VERDICT_USABLE
+        else:
+            verdict = _POSE_VERDICT_UNRELIABLE
+
+        confusions = {k: v for k, v in row.items() if k != stage_name and v > 0}
+        most_confused_with = max(confusions, key=confusions.get) if confusions else None  # type: ignore[arg-type]
+
+        result.verdicts[stage_name] = PoseVerdict(
+            pose=stage_name,
+            correct=correct,
+            total=total,
+            accuracy=accuracy,
+            verdict=verdict,
+            most_confused_with=most_confused_with,
+        )
+
+    unreliable = [v for v in result.verdicts.values() if v.verdict != _POSE_VERDICT_RELIABLE]
+    lines = [
+        f"min_pose_score = {result.min_pose_score:.3f} "
+        f"(weakest stage: {result.min_pose_score_stage or 'n/a'})",
+    ]
+    if result.pose_min_margin_from_default:
+        lines.append(
+            f"pose_min_margin = {result.pose_min_margin:.3f} "
+            "(no misclassified frames; kept the config default)"
+        )
+    else:
+        lines.append(
+            f"pose_min_margin = {result.pose_min_margin:.3f} "
+            f"(from the p90 margin of {result.n_misclassified} misclassified frames)"
+        )
+    for v in unreliable:
+        if v.verdict == _POSE_VERDICT_UNRELIABLE:
+            confusion_note = (
+                f", most often confused with {v.most_confused_with}"
+                if v.most_confused_with
+                else ""
+            )
+            lines.append(
+                f"{v.pose} is UNRELIABLE ({v.accuracy:.0%} correct{confusion_note}). "
+                "Do not build a gesture on it until this improves."
+            )
+        elif v.verdict == _POSE_VERDICT_USABLE and v.most_confused_with:
+            lines.append(
+                f"{v.pose} is USABLE ({v.accuracy:.0%} correct), most often "
+                f"confused with {v.most_confused_with}."
+            )
+    result.reason = " ".join(lines)
+    return result
+
+
+def render_pose_calibration_report(result: PoseCalibrationResult) -> str:
+    """Render the confusion matrix and verdicts as plain text (T18)."""
+    lines = ["=== POSE CALIBRATION ===", ""]
+    columns = (*POSE_NAMES, "UNKNOWN")
+    header = f"  {'held \\ classified':<20}" + "".join(f"{c:>12}" for c in columns) + f"{'verdict':>14}"
+    lines.append(header)
+    for stage in POSE_NAMES:
+        row = result.confusion.get(stage, {})
+        verdict = result.verdicts.get(stage)
+        cells = "".join(f"{row.get(c, 0):>12}" for c in columns)
+        verdict_label = verdict.verdict if verdict else "N/A"
+        lines.append(f"  {stage:<20}{cells}{verdict_label:>14}")
+    lines.append("")
+    lines.append(
+        f"  min_pose_score   = {result.min_pose_score:.3f}   "
+        f"(weakest stage: {result.min_pose_score_stage or 'n/a'})"
     )
+    if result.pose_min_margin_from_default:
+        lines.append(f"  pose_min_margin  = {result.pose_min_margin:.3f}   (no misclassified frames; kept default)")
+    else:
+        lines.append(
+            f"  pose_min_margin  = {result.pose_min_margin:.3f}   "
+            f"(from the p90 margin of {result.n_misclassified} misclassified frames)"
+        )
+    lines.append("")
+    for stage in POSE_NAMES:
+        verdict = result.verdicts.get(stage)
+        if verdict and verdict.verdict != _POSE_VERDICT_RELIABLE:
+            note = f", most often confused with {verdict.most_confused_with}" if verdict.most_confused_with else ""
+            lines.append(f"  {stage} is {verdict.verdict} ({verdict.accuracy:.0%} correct{note}).")
+            if verdict.verdict == _POSE_VERDICT_UNRELIABLE:
+                lines.append("  Do not build a gesture on it until this improves.")
+    return "\n".join(lines)
+
+
+def profile_to_json(profile: CalibrationProfile) -> str:
+    """Serialize a profile as a compact JSON document (numeric only).
+
+    Pose fields (T18) are omitted entirely when absent, so a profile written
+    without pose calibration round-trips byte-for-byte like the pre-T18
+    format.
+    """
+    data: dict = {
+        "contact_enter_2d": profile.contact_enter_2d,
+        "contact_exit_2d": profile.contact_exit_2d,
+        "local_gap_enter": profile.local_gap_enter,
+    }
+    if profile.min_pose_score is not None:
+        data["min_pose_score"] = profile.min_pose_score
+    if profile.pose_min_margin is not None:
+        data["pose_min_margin"] = profile.pose_min_margin
+    if profile.pose_confusion is not None:
+        data["pose_confusion"] = profile.pose_confusion
+    if profile.middle_contact_enter_2d is not None:
+        data["middle_contact_enter_2d"] = profile.middle_contact_enter_2d
+    if profile.middle_contact_exit_2d is not None:
+        data["middle_contact_exit_2d"] = profile.middle_contact_exit_2d
+    if profile.middle_local_gap_enter is not None:
+        data["middle_local_gap_enter"] = profile.middle_local_gap_enter
+    return json.dumps(data, indent=2)
 
 
 def profile_from_json(text: str) -> CalibrationProfile:
-    """Parse a profile JSON document."""
+    """Parse a profile JSON document.
+
+    Every field beyond the original three (T18 pose fields, T19 middle-pinch
+    fields) is optional so a profile written by older code keeps loading.
+    """
     data = json.loads(text)
     return CalibrationProfile(
         contact_enter_2d=float(data["contact_enter_2d"]),
         contact_exit_2d=float(data["contact_exit_2d"]),
         local_gap_enter=float(data.get("local_gap_enter", config.PINCH_LOCAL_GAP_ENTER_DEFAULT)),
+        min_pose_score=(
+            float(data["min_pose_score"]) if data.get("min_pose_score") is not None else None
+        ),
+        pose_min_margin=(
+            float(data["pose_min_margin"]) if data.get("pose_min_margin") is not None else None
+        ),
+        pose_confusion=data.get("pose_confusion"),
+        middle_contact_enter_2d=(
+            float(data["middle_contact_enter_2d"])
+            if data.get("middle_contact_enter_2d") is not None
+            else None
+        ),
+        middle_contact_exit_2d=(
+            float(data["middle_contact_exit_2d"])
+            if data.get("middle_contact_exit_2d") is not None
+            else None
+        ),
+        middle_local_gap_enter=(
+            float(data["middle_local_gap_enter"])
+            if data.get("middle_local_gap_enter") is not None
+            else None
+        ),
     )

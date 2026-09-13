@@ -256,6 +256,7 @@ class HandGestureTracker:
     """Full per-hand pipeline: features -> pose EMA + pinch action -> reading."""
 
     def __init__(self, profile: CalibrationProfile | None = None) -> None:
+        self._profile = profile or CalibrationProfile()
         self._pinch_sm = _PinchStateMachine(profile=profile)
         self._smoothed: dict[Gesture, float] = {g: 0.0 for g in Gesture}
         self._has_history = False
@@ -369,9 +370,19 @@ class HandGestureTracker:
         second_score = sorted_scores[1][1] if len(sorted_scores) > 1 else 0.0
         margin = winner_score - second_score
 
-        if winner_score < config.MIN_GESTURE_SCORE:
+        min_score = (
+            self._profile.min_pose_score
+            if self._profile.min_pose_score is not None
+            else config.MIN_GESTURE_SCORE
+        )
+        min_margin = (
+            self._profile.pose_min_margin
+            if self._profile.pose_min_margin is not None
+            else config.POSE_MIN_MARGIN
+        )
+        if winner_score < min_score:
             return Pose.UNKNOWN
-        if margin < config.POSE_MIN_MARGIN:
+        if margin < min_margin:
             return Pose.UNKNOWN
         return winner_pose
 

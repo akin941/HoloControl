@@ -6,6 +6,7 @@ inside the functions (the camera is opened here), no UI, no OS input.
 
 from __future__ import annotations
 
+import dataclasses
 import logging
 import sys
 
@@ -18,12 +19,17 @@ from holocontrol.cursor.calibration import (
     calibrate_cursor_motion,
 )
 from holocontrol.gestures.calibration import (
+    PoseStageCollector,
     StageCollector,
     calibrate,
+    calibrate_poses,
     profile_to_json,
+    render_pose_calibration_report,
     validate_sample,
 )
+from holocontrol.gestures.detector import compute_gesture_scores
 from holocontrol.gestures.geometry import compute_features, hand_scale
+from holocontrol.gestures.types import CalibrationProfile, Gesture, Pose
 from holocontrol.vision.camera import Camera, CameraError
 from holocontrol.vision.hand_tracker import HandTracker
 from holocontrol.vision.landmarks import THUMB_TIP, Hand, Point3D, mirror_x
@@ -47,7 +53,228 @@ def _wait_for_new_frame(camera, last_sequence):
 
 
 
-def run_pinch_calibrate(camera_device: int, save_profile: str | None = None) -> int:
+POSE_STAGES = [
+    ("OPEN_PALM", "Open hand, fingers spread, facing the camera"),
+    ("FIST", "Closed fist, thumb outside"),
+    ("POINT", "Index finger extended, other fingers folded"),
+    ("TWO_FINGER", "Index and middle extended, like a peace sign"),
+]
+
+_MOVE_INSTRUCTION = (
+    "Rotate the wrist, change distance, drift across the frame while holding"
+)
+
+
+def _run_pose_stages(camera, tracker, show_message, _wait_for_new_frame_fn, last_sequence: int):
+    """Collect PoseStageCollector samples for the four static poses.
+
+    Reuses the running camera/hand-tracker: the caller decides whether this
+    follows a pinch calibration session (``--calibrate-all``) or runs alone
+    (``--pose-calibrate``). Returns (stages, last_sequence) or (None, seq) on
+    quit.
+
+    ``classified`` per frame comes from a live ``HandGestureTracker`` fed in
+    parallel (so it reflects the same EMA smoothing the real pipeline uses);
+    ``scores``/``margin`` are the raw single-frame values from
+    ``compute_gesture_scores`` -- a diagnostic view of the classifier's
+    unsmoothed opinion, independent of the smoothing window.
+    """
+    from holocontrol.gestures.state_machine import HandGestureTracker
+
+    warmup = config.PINCH_CALIB_WARMUP_FRAMES
+    sample_frames = config.PINCH_CALIB_SAMPLE_FRAMES
+    pose_tracker = HandGestureTracker()
+    stages: dict[str, PoseStageCollector] = {}
+
+    for stage_name, instruction in POSE_STAGES:
+        print(f"--- {stage_name} ---")
+        print(f"  {instruction}")
+        print(f"  {_MOVE_INSTRUCTION} {stage_name.replace('_', ' ').lower()}.")
+        print("  Position your hand, then press SPACE/ENTER to start sampling.")
+
+        ready = False
+        while not ready:
+            frame, _t, sequence = _wait_for_new_frame_fn(camera, last_sequence)
+            if frame is None:
+                return None, last_sequence
+            last_sequence = sequence
+            show_message(
+                frame, f"GET READY: {stage_name}",
+                f"{_MOVE_INSTRUCTION} {stage_name}. Press SPACE/ENTER to begin.",
+            )
+            import cv2
+
+            key = cv2.waitKey(1) & 0xFF
+            if key in (ord(" "), 13):
+                ready = True
+
+        print(f"  Sampling {sample_frames} validated frames (after {warmup} warm-up frames)...")
+        collector = PoseStageCollector(stage_name, sample_frames, warmup)
+        prev_point = None
+
+        while not collector.is_done:
+            frame, _t, sequence = _wait_for_new_frame_fn(camera, last_sequence)
+            if frame is None:
+                return None, last_sequence
+            last_sequence = sequence
+
+            hands = tracker.detect(frame, t_ms=int(_t * 1000))
+            if not hands:
+                collector.observe_frame(False, "no_hand", None, None, None)
+                pose_tracker.reset()
+                show_message(
+                    frame, f"SAMPLING: {stage_name}",
+                    f"waiting for hand ({len(collector.samples)}/{sample_frames})",
+                )
+                import cv2
+
+                cv2.waitKey(1)
+                continue
+
+            hand = hands[0]
+            features = compute_features(hand.points, hand.world_landmarks)
+            scale = hand_scale(hand.points)
+
+            jump = 0.0
+            if prev_point is not None:
+                import numpy as np
+
+                jump = float(np.hypot(
+                    hand.points[0].x - prev_point.x,
+                    hand.points[0].y - prev_point.y,
+                ))
+            prev_point = hand.points[0]
+
+            raw_scores = compute_gesture_scores(features)
+            pose_scores = {
+                Pose.OPEN_PALM.value: raw_scores[Gesture.OPEN_PALM],
+                Pose.FIST.value: raw_scores[Gesture.FIST],
+                Pose.POINT.value: raw_scores[Gesture.POINT],
+                Pose.TWO_FINGER.value: raw_scores[Gesture.TWO_FINGER],
+            }
+            sorted_scores = sorted(pose_scores.items(), key=lambda kv: kv[1], reverse=True)
+            winner_score = sorted_scores[0][1]
+            second_score = sorted_scores[1][1] if len(sorted_scores) > 1 else 0.0
+            margin = winner_score - second_score
+
+            reading = pose_tracker.update(hand)
+            classified = reading.pose.value
+
+            ok, reason = validate_sample(
+                has_hand=True,
+                tracking_confidence=hand.score,
+                hand_scale_value=scale,
+                ratio_finite=True,
+                local_finite=True,
+                point_jump=jump,
+            )
+            collector.observe_frame(ok, reason, pose_scores, classified, margin)
+
+            status = (
+                "warming up" if collector.in_warmup else f"{len(collector.samples)}/{sample_frames}"
+            )
+            show_message(
+                frame, f"SAMPLING: {stage_name}",
+                f"classified={classified} winner={winner_score:.2f} margin={margin:.2f} "
+                f"({status}, rejected={sum(collector.rejected.values())})",
+            )
+            import cv2
+
+            cv2.waitKey(1)
+
+        stages[stage_name] = collector
+        print(f"  accepted={len(collector.samples)}\trejected={dict(collector.rejected)}")
+
+    return stages, last_sequence
+
+
+def _print_pose_report(pose_result) -> None:
+    print()
+    print(render_pose_calibration_report(pose_result))
+
+
+def run_pose_calibrate(
+    camera_device: int,
+    save_profile: str | None = None,
+    base_profile: CalibrationProfile | None = None,
+) -> int:
+    """Pose calibration mode: collect a confusion matrix and derive
+    ``min_pose_score`` / ``pose_min_margin`` from real held-pose samples.
+
+    ``base_profile`` lets an existing pinch-calibrated profile be extended
+    with pose thresholds rather than replaced (used by ``--pose-calibrate
+    --pinch-profile EXISTING.json``); when absent a fresh profile with only
+    the pose fields set is produced.
+    """
+    try:
+        import cv2
+    except ImportError:
+        print("opencv-python is not installed. Run: uv sync", file=sys.stderr)
+        return 1
+
+    try:
+        camera = Camera(device=camera_device)
+    except CameraError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 1
+
+    tracker: HandTracker | None = None
+    try:
+        tracker = HandTracker()
+    except Exception as exc:
+        camera.close()
+        print(f"error: hand tracker initialization failed: {exc}", file=sys.stderr)
+        return 1
+
+    def show_message(frame, message, sub=None):
+        import numpy as np
+
+        display = np.ascontiguousarray(frame[:, ::-1, :])
+        cv2.putText(display, message, (20, 30), cv2.FONT_HERSHEY_SIMPLEX, 0.7, (0, 255, 255), 2)
+        if sub:
+            cv2.putText(display, sub, (20, 60), cv2.FONT_HERSHEY_SIMPLEX, 0.6, (255, 255, 255), 1)
+        cv2.imshow(config.WINDOW_NAME, display)
+        return display
+
+    print("\n=== POSE CALIBRATION MODE ===")
+    print("No frames are saved to disk. Only numeric score vectors are used.")
+    print("Press SPACE/ENTER when you are in position for each stage.\n")
+
+    try:
+        stages, _last_sequence = _run_pose_stages(camera, tracker, show_message, _wait_for_new_frame, -1)
+        if stages is None:
+            return 1
+
+        pose_result = calibrate_poses(stages)
+        _print_pose_report(pose_result)
+
+        base = base_profile or CalibrationProfile()
+        merged = dataclasses.replace(
+            base,
+            min_pose_score=round(pose_result.min_pose_score, 4),
+            pose_min_margin=round(pose_result.pose_min_margin, 4),
+            pose_confusion=pose_result.confusion,
+        )
+        if save_profile:
+            with open(save_profile, "w") as fh:
+                fh.write(profile_to_json(merged) + "\n")
+            print(f"\n  Profile saved to {save_profile}")
+
+        print("\nCalibration complete. Press any key to exit.")
+        cv2.waitKey(0)
+    except KeyboardInterrupt:
+        print("\nCalibration interrupted.")
+    finally:
+        camera.close()
+        tracker.close()
+        cv2.destroyAllWindows()
+
+    return 0
+
+
+def run_pinch_calibrate(
+    camera_device: int, save_profile: str | None = None, calibrate_all: bool = False
+) -> int:
     """Pinch calibration mode: collect clean FAR/NEAR/TOUCH samples.
 
     Stage flow per pose:
@@ -260,6 +487,34 @@ def run_pinch_calibrate(camera_device: int, save_profile: str | None = None) -> 
         else:
             print("\n--- NO SAFE THRESHOLD RECOMMENDED ---")
             print(f"  Reason: {result.reason}")
+
+        if calibrate_all:
+            if result.profile is None:
+                print(
+                    "\n--calibrate-all requested pose stages too, but the pinch "
+                    "calibration above was not separable, so no profile exists "
+                    "to attach pose thresholds to. Skipping pose stages."
+                )
+            else:
+                print("\nContinuing with pose stages for --calibrate-all...\n")
+                pose_stages, last_sequence = _run_pose_stages(
+                    camera, tracker, show_message, _wait_for_new_frame, last_sequence
+                )
+                if pose_stages is None:
+                    print("\nCalibration interrupted during pose stages.")
+                    return 1
+                pose_result = calibrate_poses(pose_stages)
+                _print_pose_report(pose_result)
+                merged = dataclasses.replace(
+                    result.profile,
+                    min_pose_score=round(pose_result.min_pose_score, 4),
+                    pose_min_margin=round(pose_result.pose_min_margin, 4),
+                    pose_confusion=pose_result.confusion,
+                )
+                if save_profile:
+                    with open(save_profile, "w") as fh:
+                        fh.write(profile_to_json(merged) + "\n")
+                    print(f"\n  Combined pinch+pose profile saved to {save_profile}")
 
         print("\nCalibration complete. Press any key to exit.")
         cv2.waitKey(0)

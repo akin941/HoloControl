@@ -214,3 +214,19 @@ class CalibrationProfile:
     contact_enter_2d: float = 0.35
     contact_exit_2d: float = 0.50
     local_gap_enter: float = 0.8
+
+    # T18: pose classification thresholds, derived from a real per-user
+    # confusion matrix rather than the fixed config defaults. Optional so an
+    # existing pinch-only profile keeps loading unchanged.
+    min_pose_score: float | None = None
+    pose_min_margin: float | None = None
+    pose_confusion: dict[str, dict[str, int]] | None = None
+    """Rows are the pose the user was asked to hold, columns what was
+    classified. Diagnostic only; the engine never reads it."""
+
+    # T19: middle-finger pinch (right click) thresholds. The middle finger
+    # is longer than the index, so its contact distances need their own
+    # calibration; absent means "not calibrated" and right click stays off.
+    middle_contact_enter_2d: float | None = None
+    middle_contact_exit_2d: float | None = None
+    middle_local_gap_enter: float | None = None

@@ -198,6 +198,8 @@ def make_handler(
                 self._handle_page()
             elif parsed.path == "/api/state":
                 self._json(200, bridge.state())
+            elif parsed.path == "/api/calibration":
+                self._json(200, bridge.calibration())
             elif parsed.path == "/api/telemetry":
                 self._json(200, bridge.telemetry())
             elif parsed.path == "/api/logs":
