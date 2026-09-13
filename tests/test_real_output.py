@@ -1,0 +1,172 @@
+"""Direct unit tests for holocontrol.app.outputs.RealOutput.
+
+RealOutput.apply() is the safety-critical application layer: it is where a
+SessionFrame's decisions actually reach a backend (real or fake). It had no
+direct test file before this one; coverage came only indirectly through the
+live loop and replay.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+
+from holocontrol.app.outputs import DryRunButtonOutput, DryRunCursorOutput, RealOutput
+from holocontrol.logging_setup import RingBufferHandler
+from holocontrol.platform.base import ScreenGeometry
+from holocontrol.platform.button import DragGate
+
+_GEOMETRY = ScreenGeometry(origin_x=0.0, origin_y=0.0, width=1000.0, height=800.0)
+
+
+class _OrderTrackingCursor(DryRunCursorOutput):
+    def __init__(self, geometry, log: list[str]) -> None:
+        super().__init__(geometry)
+        self._log = log
+
+    def warp_to(self, x_points: float, y_points: float) -> None:
+        self._log.append("warp")
+        super().warp_to(x_points, y_points)
+
+    def move_by(self, dx_points: float, dy_points: float, *, dragged: bool = False) -> None:
+        self._log.append("move")
+        super().move_by(dx_points, dy_points, dragged=dragged)
+
+
+class _OrderTrackingButton(DryRunButtonOutput):
+    def __init__(self, log: list[str]) -> None:
+        super().__init__()
+        self._log = log
+
+    def left_down(self, click_state: int = 1) -> None:
+        self._log.append("down")
+        super().left_down(click_state)
+
+    def left_up(self, click_state: int = 1) -> None:
+        self._log.append("up")
+        super().left_up(click_state)
+
+
+class _RaisingButton(DryRunButtonOutput):
+    def left_up(self, click_state: int = 1) -> None:
+        raise RuntimeError("backend gone")
+
+
+@dataclass
+class _CursorSnapshotStub:
+    movement_state: str = "MOVING"
+
+
+@dataclass
+class _FrameStub:
+    """Duck-typed stand-in for SessionFrame: only the fields apply() reads."""
+
+    seq: int = 0
+    output_allowed: bool = True
+    cursor: _CursorSnapshotStub = field(default_factory=_CursorSnapshotStub)
+    button_state: str = "UP"
+    button_event: str = "NONE"
+    click_state: int = 1
+    emergency: str = ""
+    snapped: bool = False
+    snap_to: tuple[float, float] | None = None
+
+
+def _build(*, with_drag_gate: bool = True) -> tuple[RealOutput, list[str]]:
+    log: list[str] = []
+    cursor = _OrderTrackingCursor(_GEOMETRY, log)
+    button = _OrderTrackingButton(log)
+    real = RealOutput(enabled=True, dry_run=True, button_enabled=True)
+    real.install(
+        real_cursor=cursor,
+        real_button=button,
+        drag_gate=DragGate(8.0) if with_drag_gate else None,
+    )
+    return real, log
+
+
+def test_apply_order_snaps_before_pressing():
+    real, log = _build()
+    frame = _FrameStub(
+        cursor=_CursorSnapshotStub(movement_state="STATIC"),
+        button_event="LEFT_DOWN",
+        click_state=2,
+        snapped=True,
+        snap_to=(10.0, 20.0),
+    )
+    real.apply(frame, real_frame=None)
+    assert log == ["warp", "down"]
+
+
+def test_apply_releases_exactly_once_on_emergency():
+    real, log = _build()
+    frame = _FrameStub(emergency="hand lost", click_state=1)
+    real.apply(frame, real_frame=None)
+    assert log.count("up") == 1
+
+
+def test_movement_is_suppressed_when_output_not_allowed():
+    real, log = _build()
+    real_frame = type(
+        "F", (), {"emit": True, "delta_points": (50.0, 50.0)}
+    )()
+    frame = _FrameStub(output_allowed=False, cursor=_CursorSnapshotStub(movement_state="MOVING"))
+    real.apply(frame, real_frame=real_frame)
+    assert "move" not in log
+
+
+def test_movement_is_applied_when_output_allowed_and_emitting():
+    real, log = _build()
+    real_frame = type(
+        "F", (), {"emit": True, "delta_points": (50.0, 50.0)}
+    )()
+    frame = _FrameStub(output_allowed=True, cursor=_CursorSnapshotStub(movement_state="MOVING"))
+    real.apply(frame, real_frame=real_frame)
+    assert "move" in log
+
+
+def test_drag_gate_withholds_small_movement_while_button_is_down():
+    real, log = _build()
+    real_frame = type("F", (), {"emit": True, "delta_points": (1.0, 0.0)})()
+    frame = _FrameStub(button_state="DOWN", cursor=_CursorSnapshotStub(movement_state="MOVING"))
+    real.apply(frame, real_frame=real_frame)
+    # 1.0 point is below the 8.0-point slop: the gate must withhold it.
+    assert "move" not in log
+    assert real.drag_suppressed == 1
+
+
+def test_close_releases_a_held_button_even_if_the_backend_raises():
+    log: list[str] = []
+    cursor = _OrderTrackingCursor(_GEOMETRY, log)
+    button = _RaisingButton()
+    real = RealOutput(enabled=True, dry_run=True, button_enabled=True)
+    real.install(real_cursor=cursor, real_button=button, drag_gate=None)
+    real.close()  # must not raise
+    assert button.disabled is True
+
+
+def test_emergency_release_logs_a_safety_warning():
+    buf = RingBufferHandler()
+    import logging as _logging
+
+    logger = _logging.getLogger("test.real_output.safety")
+    logger.setLevel(_logging.DEBUG)
+    logger.propagate = False
+    logger.handlers = [buf]
+
+    # RealOutput.apply() calls the module-level log_event(), which resolves
+    # its own logger from the source name; patch that resolution by routing
+    # holocontrol.safety through our buffer instead.
+    safety_logger = _logging.getLogger("holocontrol.safety")
+    safety_logger.propagate = False
+    safety_logger.handlers = [buf]
+    safety_logger.setLevel(_logging.DEBUG)
+
+    real, _log = _build()
+    frame = _FrameStub(emergency="ownership switch", click_state=1, seq=42)
+    real.apply(frame, real_frame=None)
+
+    records = buf.records_since(0)
+    warnings = [r for r in records if r["level"] == "WARNING"]
+    assert len(warnings) == 1
+    assert "ownership switch" in warnings[0]["msg"]
+    assert warnings[0]["fields"]["seq"] == 42

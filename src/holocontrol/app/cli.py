@@ -227,13 +227,33 @@ def main(argv: list[str] | None = None) -> int:
         "event. Combine with --source video|frames for a camera-free, "
         "OS-input-free end-to-end run.",
     )
+    parser.add_argument(
+        "--log-level",
+        choices=("DEBUG", "INFO", "WARNING", "ERROR"),
+        default="INFO",
+        help="console and structured-log level (default INFO). DEBUG allows "
+        "bulk landmark data into structured log fields; INFO and above never do.",
+    )
+    parser.add_argument(
+        "--log-file",
+        type=str,
+        default=None,
+        metavar="PATH.jsonl",
+        help="also write structured JSONL log records to PATH (rotated at 5 MB, "
+        "5 backups). The console output is unaffected either way.",
+    )
 
     args = parser.parse_args(argv)
 
     logging.basicConfig(
-        level=logging.INFO,
+        level=args.log_level,
         format="%(asctime)s %(levelname)s %(name)s: %(message)s",
     )
+    from holocontrol.logging_setup import setup as setup_structured_logging
+
+    setup_structured_logging(level=args.log_level, log_file=args.log_file)
+    if args.log_file:
+        print(f"structured log -> {args.log_file}")
 
     # Load settings early so all sub-commands can use them
     settings, warnings = load()

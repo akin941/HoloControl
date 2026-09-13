@@ -10,9 +10,11 @@ class can be driven by the live loop and by the replay harness.
 from __future__ import annotations
 
 import contextlib
+import logging
 import math
 from typing import TYPE_CHECKING
 
+from holocontrol.logging_setup import log_event
 from holocontrol.platform.base import ScreenGeometry
 from holocontrol.platform.button import ButtonEmergency, compute_emergency
 
@@ -267,6 +269,13 @@ class RealOutput:
 
         # 2. Emergency release
         if frame.emergency:
+            log_event(
+                "safety",
+                f"button force-released: {frame.emergency}",
+                level=logging.WARNING,
+                click_state=frame.click_state,
+                seq=frame.seq,
+            )
             self.force_release(frame.click_state)
 
         # 3. Snap (for promoted double-click) - must happen before press

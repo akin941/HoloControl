@@ -20,6 +20,7 @@ from holocontrol.app.metrics import SessionMetrics
 from holocontrol.app.outputs import DryRunButtonOutput, DryRunCursorOutput, RealOutput
 from holocontrol.app.session import Session
 from holocontrol.cursor import TargetPanel, VirtualDragDemo
+from holocontrol.logging_setup import log_event
 from holocontrol.platform import (
     ButtonDebugLatch,
     OutputFailure,
@@ -182,10 +183,17 @@ def run_loop(
             mode_label = "DRY RUN" if real_cursor_dry_run else "REAL"
             print(f"REAL CURSOR MODE [{mode_label}]: "
                   f"screen {geometry.width:.0f}x{geometry.height:.0f} logical pts")
+            log_event(
+                "output", "real cursor initialized",
+                mode=mode_label, screen_w=geometry.width, screen_h=geometry.height,
+            )
         except Exception as exc:
             print(f"real cursor unavailable, continuing VIRTUAL-only: {exc}",
                   file=sys.stderr)
-            logger.error("real cursor initialization failed: %s", exc)
+            log_event(
+                "output", f"real cursor initialization failed: {exc}",
+                level=logging.ERROR,
+            )
             real_driver = None
             real_backend = None
 
@@ -206,10 +214,11 @@ def run_loop(
             )
             print(f"REAL LEFT BUTTON ENABLED"
                   f"{' [DRY RUN]' if real_cursor_dry_run else ''}")
+            log_event("output", "real left button initialized", dry_run=real_cursor_dry_run)
         except Exception as exc:
             print(f"real button unavailable, button output DISABLED: {exc}",
                   file=sys.stderr)
-            logger.error("real button init failed: %s", exc)
+            log_event("output", f"real button init failed: {exc}", level=logging.ERROR)
             button_backend = None
 
     drag_gate: DragGate | None = None
@@ -227,13 +236,12 @@ def run_loop(
         real_button=button_backend,
         drag_gate=drag_gate,
     )
-    if (
-        real_driver is not None
-        and hasattr(real_driver, '_backend')
-        and real_driver._backend
-        and hasattr(real_output, 'set_cursor_geometry')
-        and 'geometry' in locals()
-    ):
+    if real_driver is not None:
+        # real_driver only exists once the try block above succeeded, so
+        # `geometry` is guaranteed to have been assigned (dry-run reads it
+        # from read_screen_geometry(), real mode from the backend).  This
+        # used to be a five-way hasattr()/locals() chain that reduced to
+        # exactly this condition; simplified for the same behavior.
         real_output.set_cursor_geometry(geometry)
 
     # -- T05: optional numeric session trace (one JSON line per frame) -----
@@ -274,6 +282,7 @@ def run_loop(
             },
         )
         print(f"TRACE RECORDING -> {trace_path} (numbers only, no images)")
+        log_event("session", "trace recording started", path=str(trace_path))
 
     logger.info("vision + gesture debug loop started")
     exit_code = 0
@@ -584,6 +593,11 @@ def run_loop(
                     if trace_writer.stopped_reason
                     else ""
                 )
+            )
+            log_event(
+                "session", "trace recording stopped",
+                path=str(trace_path), frames=trace_writer.frames_written,
+                stopped_reason=trace_writer.stopped_reason or "",
             )
         source.close()
         tracker.close()
