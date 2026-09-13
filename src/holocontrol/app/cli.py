@@ -234,6 +234,20 @@ def main(argv: list[str] | None = None) -> int:
         "OS-input-free end-to-end run.",
     )
     parser.add_argument(
+        "--control-server",
+        action="store_true",
+        help="start the localhost control server (off by default; no flag, "
+        "no open port). Loopback only, token-gated; the URL and token print "
+        "once at startup.",
+    )
+    parser.add_argument(
+        "--control-port",
+        type=int,
+        default=8765,
+        help="preferred port for --control-server (default 8765; a free port "
+        "is chosen automatically if it is taken)",
+    )
+    parser.add_argument(
         "--log-level",
         choices=("DEBUG", "INFO", "WARNING", "ERROR"),
         default="INFO",
@@ -411,6 +425,8 @@ def main(argv: list[str] | None = None) -> int:
             source_loop=args.source_loop,
             pace=args.pace,
             fake_output=args.fake_output,
+            control_server=args.control_server,
+            control_port=args.control_port,
         )
     )
 

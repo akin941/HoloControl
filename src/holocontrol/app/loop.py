@@ -11,6 +11,7 @@ from __future__ import annotations
 import contextlib
 import logging
 import sys
+import threading
 import time
 
 import numpy as np
@@ -19,8 +20,9 @@ from holocontrol import config
 from holocontrol.app.metrics import SessionMetrics
 from holocontrol.app.outputs import DryRunButtonOutput, DryRunCursorOutput, RealOutput
 from holocontrol.app.session import Session
+from holocontrol.capabilities import Capability, CapabilitySet
 from holocontrol.cursor import TargetPanel, VirtualDragDemo
-from holocontrol.logging_setup import log_event
+from holocontrol.logging_setup import RingBufferHandler, log_event
 from holocontrol.platform import (
     ButtonDebugLatch,
     OutputFailure,
@@ -54,6 +56,8 @@ def run_loop(
     source_loop: bool = False,
     pace: str | None = None,
     fake_output: bool = False,
+    control_server: bool = False,
+    control_port: int = 8765,
 ) -> int:
     """Blocking main loop. Returns a process exit code.
 
@@ -148,11 +152,21 @@ def run_loop(
 
         gate = ControlGate(engaged=engage_on_start)
 
+    # T26: the capability set is always constructed (cheap, pure) and seeded
+    # from the same flags that used to be the only source of truth, so a run
+    # with no --control-server behaves identically to before this existed.
+    capabilities = CapabilitySet()
+    if real_mode_active:
+        capabilities.request({Capability.CURSOR_MOVE: True})
+        if real_left_click:
+            capabilities.request({Capability.MOUSE_BUTTONS: True}, confirmed=True)
+
     session = Session(
         profile=profile,
         mirror=mirror_preview,
         button_enabled=real_left_click,
         gate=gate,
+        capabilities=capabilities,
     )
     if real_mode_active:
         try:
@@ -236,6 +250,7 @@ def run_loop(
         real_button=button_backend,
         drag_gate=drag_gate,
     )
+    real_output.set_capabilities(capabilities)
     if real_driver is not None:
         # real_driver only exists once the try block above succeeded, so
         # `geometry` is guaranteed to have been assigned (dry-run reads it
@@ -283,6 +298,51 @@ def run_loop(
         )
         print(f"TRACE RECORDING -> {trace_path} (numbers only, no images)")
         log_event("session", "trace recording started", path=str(trace_path))
+
+    # -- T27: optional localhost control server -----------------------------
+    control_httpd = None
+    control_bridge = None
+    control_ring: RingBufferHandler | None = None
+    control_thread: threading.Thread | None = None
+    if control_server:
+        try:
+            from holocontrol.app.paths import control_token_path, support_dir
+            from holocontrol.server import (
+                ControlBridge,
+                ServerConfig,
+                create_server,
+                write_token_file,
+            )
+
+            control_bridge = ControlBridge()
+            control_ring = RingBufferHandler()
+            logging.getLogger().addHandler(control_ring)
+            cfg = ServerConfig(port=control_port)
+            try:
+                control_httpd, cfg = create_server(
+                    bridge=control_bridge, ring=control_ring, config=cfg
+                )
+            except Exception:
+                # Preferred port unavailable: fall back to any free one.
+                cfg = ServerConfig(port=0)
+                control_httpd, cfg = create_server(
+                    bridge=control_bridge, ring=control_ring, config=cfg
+                )
+            support_dir().mkdir(parents=True, exist_ok=True)
+            token_path = control_token_path()
+            write_token_file(token_path, cfg.token)
+            control_thread = threading.Thread(
+                target=control_httpd.serve_forever, daemon=True, name="holocontrol-control"
+            )
+            control_thread.start()
+            url = f"http://{cfg.host}:{cfg.port}/api/state?token={cfg.token}"
+            print(f"CONTROL SERVER -> {url}")
+            print(f"  token also written to {token_path} (mode 600)")
+            log_event("server", "control server started", host=cfg.host, port=cfg.port)
+        except Exception as exc:
+            print(f"control server unavailable: {exc}", file=sys.stderr)
+            log_event("server", f"control server failed to start: {exc}", level=logging.ERROR)
+            control_httpd = None
 
     logger.info("vision + gesture debug loop started")
     exit_code = 0
@@ -335,6 +395,33 @@ def run_loop(
             )
             metrics.observe(sf)
             readings = sf.readings
+
+            # T27: apply any queued capability changes on this thread (never
+            # the HTTP thread), then publish the resulting state.  Draining
+            # runs every frame, so a request completes within one frame under
+            # normal load -- comfortably inside the HTTP handler's poll
+            # window -- without the server ever mutating CapabilitySet itself.
+            if control_bridge is not None:
+                from holocontrol.server import capability_report_to_dict
+
+                for req in control_bridge.drain_requests():
+                    changes = {Capability(k): v for k, v in req.changes.items()}
+                    report = capabilities.request(
+                        changes, by=req.by, confirmed=req.confirmed
+                    )
+                    if any(
+                        c.capability is Capability.MOUSE_BUTTONS and not c.enabled
+                        for c in report.applied
+                    ):
+                        real_output.on_capability_revoked(Capability.MOUSE_BUTTONS)
+                    control_bridge.complete(req.id, capability_report_to_dict(report))
+                    log_event(
+                        "capability", "capability change applied",
+                        by=req.by, changes=req.changes,
+                        applied=[c.capability.value for c in report.applied],
+                        rejected=[c[0].value for c in report.rejected],
+                    )
+                control_bridge.publish_state(capabilities.as_dict())
             # session.step() runs the gesture engine, the cursor controller,
             # and the button/click decisions in one call, so this timing
             # covers all three -- there is no separate "cursor" phase to
@@ -575,6 +662,18 @@ def run_loop(
         logger.exception("unexpected error in vision loop")
         exit_code = 1
     finally:
+        # Stop the control server first: no request should be able to arrive
+        # mid-teardown, after the safety releases below have already run.
+        if control_httpd is not None:
+            with contextlib.suppress(Exception):
+                control_httpd.shutdown()
+                control_httpd.server_close()
+            if control_thread is not None:
+                control_thread.join(timeout=2.0)
+            if control_ring is not None:
+                with contextlib.suppress(Exception):
+                    logging.getLogger().removeHandler(control_ring)
+
         # Safety: never leave the OS mouse button held on exit (any reason),
         # and never leave the gate reporting engaged once the process is
         # tearing down.

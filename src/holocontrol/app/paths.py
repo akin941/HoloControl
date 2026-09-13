@@ -29,6 +29,11 @@ def profiles_dir() -> Path:
     return support_dir() / "profiles"
 
 
+def control_token_path() -> Path:
+    """Where the control server's per-run token is written (T27), mode 600."""
+    return support_dir() / "control-token"
+
+
 def ensure_dirs() -> None:
     """Create the directories if they do not exist.  Safe to call repeatedly."""
     profiles_dir().mkdir(parents=True, exist_ok=True)
