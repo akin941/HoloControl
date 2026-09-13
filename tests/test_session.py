@@ -218,3 +218,40 @@ def test_gate_none_by_default_never_restricts_output():
     frame = session.step([], 0.0, 1.0 / 30.0, 0)
     assert frame.output_allowed is True
     assert frame.control_state == "ENGAGED"
+
+
+# ------------------------------------------------------------------ #
+# Regression: LEFT_UP must carry the SAME clickState as its paired
+# LEFT_DOWN, not the per-call default.
+# ------------------------------------------------------------------ #
+
+def test_left_up_click_state_matches_the_paired_left_down():
+    """A prior bug reset click_state to 1 (the per-call local default) on
+    every LEFT_UP, so a promoted double-click posted LEFT_DOWN(2) then
+    LEFT_UP(1) -- a mismatched pair a real OS may not honor as a double
+    click, and one that silently defeated the 'no triple-click' rule."""
+    session = Session(button_enabled=True)
+    frames1 = _run_pinch(session, t0=0.0, position=(500.0, 500.0))
+    last_t = frames1[-1].t
+    frames2 = _run_pinch(session, t0=last_t + 0.05, position=(500.0, 500.0))
+
+    down = next(f for f in frames2 if f.button_event == "LEFT_DOWN")
+    up = next(f for f in frames2 if f.button_event == "LEFT_UP")
+    assert down.click_state == 2
+    assert up.click_state == 2
+
+
+def test_completed_double_click_does_not_seed_a_third_promotion():
+    session = Session(button_enabled=True)
+    t = 0.0
+    for _ in range(3):
+        frames = _run_pinch(session, t0=t, position=(500.0, 500.0))
+        t = frames[-1].t + 0.05
+    downs = []
+    t2 = 0.0
+    session2 = Session(button_enabled=True)
+    for _ in range(3):
+        frames = _run_pinch(session2, t0=t2, position=(500.0, 500.0))
+        downs.append(next(f for f in frames if f.button_event == "LEFT_DOWN"))
+        t2 = frames[-1].t + 0.05
+    assert [d.click_state for d in downs] == [1, 2, 1]

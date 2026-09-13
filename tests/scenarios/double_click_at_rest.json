@@ -1,0 +1,21 @@
+{
+  "name": "double_click_at_rest",
+  "fps": 30,
+  "hand": "RIGHT",
+  "steps": [
+    {"op": "hold", "pose": "open_palm", "frames": 8},
+    {"op": "pinch", "close_frames": 4, "hold_frames": 6, "open_frames": 8},
+    {"op": "wait", "frames": 4},
+    {"op": "pinch", "close_frames": 4, "hold_frames": 6, "open_frames": 8}
+  ],
+  "expect": [
+    {"event": "LEFT_DOWN", "click_state": 1, "reason": "FIRST_CLICK"},
+    {"event": "PINCH_START"},
+    {"event": "LEFT_UP", "click_state": 1},
+    {"event": "PINCH_RELEASE"},
+    {"event": "LEFT_DOWN", "click_state": 2, "reason": "PROMOTED"},
+    {"event": "PINCH_START"},
+    {"event": "LEFT_UP", "click_state": 2},
+    {"event": "PINCH_RELEASE"}
+  ]
+}

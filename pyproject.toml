@@ -20,6 +20,7 @@ dev = [
 [project.scripts]
 holocontrol = "holocontrol.main:main"
 holocontrol-replay = "holocontrol.replay:main"
+holocontrol-scenario = "holocontrol.scenario_cli:main"
 
 [build-system]
 requires = ["setuptools>=68", "wheel"]

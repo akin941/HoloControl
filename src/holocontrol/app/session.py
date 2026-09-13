@@ -116,6 +116,15 @@ class Session:
             gate if gate is not None else (ControlGate() if gate_enabled else None)
         )
         self._last_display_hands: list[Hand] = []
+        # The clickState decided at the most recent LEFT_DOWN.  Persistent
+        # instance state, not a per-call local: the LEFT_UP that completes
+        # this interaction happens on a LATER call to step(), and it must
+        # carry the SAME clickState so macOS receives a matched DOWN/UP pair
+        # (a promoted double-click posted as clickState=2 then clickState=1
+        # is a mismatched pair the OS may not honor as a double-click), and
+        # so the "a completed clickState=2 pair resets the history" rule on
+        # LEFT_UP can actually see that this pair was the promoted one.
+        self._current_click_state = 1
 
     @property
     def engine(self) -> GestureEngine:
@@ -230,6 +239,7 @@ class Session:
                 if self._clicks is not None:
                     self._clicks.invalidate(DoubleClickReason.CLEARED_ABORT)
                 emergency = "disengaged"
+                self._current_click_state = 1
             button_state = self._button.state.value
 
         elif self._button is not None and self._clicks is not None:
@@ -256,15 +266,20 @@ class Session:
                 self._button.force_up()
                 self._clicks.invalidate(DoubleClickReason.CLEARED_ABORT)
                 emergency = emergency_info.reason
+                self._current_click_state = 1
             else:
                 clean = (
                     button_frame.drag_dist_points
                     <= config.CURSOR_CLICK_CLEAN_MAX_DISTANCE_POINTS
                 )
                 if button_frame.event is ButtonEvent.LEFT_DOWN:
-                    # Determine clickState for this down/up pair now.
+                    # Determine clickState for this down/up pair now, and
+                    # remember it so the LEFT_UP that completes this same
+                    # interaction (a later call to step()) reports the same
+                    # value instead of the per-call default.
                     decision = self._clicks.begin_down(t, cursor_position)
                     click_state = decision.click_state
+                    self._current_click_state = click_state
                     double_click_reason = decision.reason.value
                     double_click_age_ms = decision.age_ms
                     double_click_distance = decision.distance_points
@@ -280,6 +295,10 @@ class Session:
                         snap_to = decision.first_position
                         snapped = True
                 elif button_frame.event is ButtonEvent.LEFT_UP:
+                    # click_state for THIS interaction was decided at its
+                    # LEFT_DOWN, on an earlier call; read it back rather than
+                    # using the per-call default of 1.
+                    click_state = self._current_click_state
                     # Complete the interaction: clean click seeds future
                     # double-click; a drag or failed interaction clears it.
                     if click_state == 2:
@@ -290,6 +309,7 @@ class Session:
                         self._clicks.complete_clean_click(t, cursor_position)
                     else:
                         self._clicks.invalidate(DoubleClickReason.CLEARED_DRAG)
+                    self._current_click_state = 1
 
         return SessionFrame(
             seq=seq,
