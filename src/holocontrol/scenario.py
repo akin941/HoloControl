@@ -227,6 +227,16 @@ class _Generator:
         flip_frames = int(f.get("label_flip_frames", 1))
         other_hand = "LEFT" if self._default_hand == "RIGHT" else "RIGHT"
 
+        # Optional: move while holding the pinch, for drag scenarios.  The
+        # hand stays closed (touch gap) throughout; only the position moves,
+        # linearly from `at`/the current position to `hold_move_to`.
+        hold_move_to = f.get("hold_move_to")
+        hold_target = (
+            (float(hold_move_to[0]), float(hold_move_to[1]))
+            if hold_move_to is not None
+            else pos
+        )
+
         closing_fingers = FingerStates(True, False, False, False)
         out: list[list[Hand]] = []
         for i in range(n_close):
@@ -237,10 +247,18 @@ class _Generator:
             hd = None
             if flip_at is not None and flip_at <= i < flip_at + flip_frames:
                 hd = other_hand
-            out.append([self._hand_at(closing_fingers, _TOUCH_GAP, pos, jitter, handedness=hd)])
+            ht = (i + 1) / n_hold
+            hold_pos = (
+                pos[0] + (hold_target[0] - pos[0]) * ht,
+                pos[1] + (hold_target[1] - pos[1]) * ht,
+            )
+            out.append(
+                [self._hand_at(closing_fingers, _TOUCH_GAP, hold_pos, jitter, handedness=hd)]
+            )
+        self._pos = hold_target
         open_fingers = _pose_fingers("open_palm")
         for _ in range(n_open):
-            out.append([self._hand_at(open_fingers, _FAR_GAP, pos, jitter)])
+            out.append([self._hand_at(open_fingers, _FAR_GAP, hold_target, jitter)])
         return out
 
 

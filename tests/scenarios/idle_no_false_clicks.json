@@ -1,0 +1,9 @@
+{
+  "name": "idle_no_false_clicks",
+  "fps": 30,
+  "hand": "RIGHT",
+  "steps": [
+    {"op": "hold", "pose": "open_palm", "frames": 3600, "jitter": 0.004}
+  ],
+  "expect": []
+}

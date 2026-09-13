@@ -1,0 +1,21 @@
+{
+  "name": "double_click_too_far",
+  "fps": 30,
+  "hand": "RIGHT",
+  "steps": [
+    {"op": "hold", "pose": "open_palm", "at": [0.0, 0.0], "frames": 8},
+    {"op": "pinch", "at": [0.0, 0.0], "close_frames": 4, "hold_frames": 6, "open_frames": 8},
+    {"op": "move", "to": [0.3, 0.0], "frames": 6},
+    {"op": "pinch", "close_frames": 4, "hold_frames": 6, "open_frames": 8}
+  ],
+  "expect": [
+    {"event": "LEFT_DOWN", "click_state": 1, "reason": "FIRST_CLICK"},
+    {"event": "PINCH_START"},
+    {"event": "LEFT_UP", "click_state": 1},
+    {"event": "PINCH_RELEASE"},
+    {"event": "LEFT_DOWN", "click_state": 1, "reason": "REJECTED_DISTANCE"},
+    {"event": "PINCH_START"},
+    {"event": "LEFT_UP", "click_state": 1},
+    {"event": "PINCH_RELEASE"}
+  ]
+}

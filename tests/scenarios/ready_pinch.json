@@ -1,0 +1,9 @@
+{
+  "name": "ready_pinch",
+  "fps": 30,
+  "hand": "RIGHT",
+  "steps": [
+    {"op": "pinch", "close_frames": 0, "hold_frames": 30, "open_frames": 8}
+  ],
+  "expect": []
+}
