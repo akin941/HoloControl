@@ -87,8 +87,8 @@ POSE_MIN_MARGIN: float = 0.15
 # Upper bound on a calibrated POSE_MIN_MARGIN (T18 profiles). The margin is
 # winner minus runner-up, both in [0, 1], so a value >= 1 can never be met and
 # turns every pose into UNKNOWN -- which is what a real calibration produced
-# (1.05) when some frames were CONFIDENTLY misclassified: the engage gesture
-# (OPEN_PALM) and the disengage gesture (FIST) then never registered. A margin
+# (1.05) when some frames were CONFIDENTLY misclassified: OPEN_PALM and FIST
+# then never registered. A margin
 # threshold only resolves ambiguous frames; a confidently wrong one means the
 # classifier cannot tell those poses apart, which calibration reports instead.
 # 0.5 already demands the runner-up score under half the winner's.
@@ -101,8 +101,50 @@ POSE_CALIB_MAX_CORRECT_REJECTION: float = 0.10
 PINCH_CONTACT_ENTER_2D: float = 0.35
 PINCH_CONTACT_EXIT_2D: float = 0.50
 
-# Frames to hold contact before arming PINCH action.
+# Frames to hold contact before arming PINCH action -- used as-is by the
+# middle (right-click) and ring (scroll) channels, whose contact noise has not
+# been measured; the index channel uses the PINCH_INDEX_* counts below.
 PINCH_ACTION_CONFIRM_FRAMES: int = 3
+
+# Index (left button) pinch timing (docs/analysis/INTERACTION_MODEL.md).
+# A pinch is a mouse button: contact -> mouseDown, open -> mouseUp, so a fast
+# double pinch must become two DOWN/UP cycles. The old 3 + 3 contact frames
+# before PINCH_START and 2 + 3 open frames before PINCH_RELEASE made that
+# impossible: replaying the owner's real landmarks at 30 fps, any pinch with
+# under 200 ms of contact produced no click at all, and a 67 ms opening merged
+# two pinches into one (at 15 fps even a 267 ms pinch never clicked).
+#
+# Onset: FAR_ARMED -> CLOSING on the first contact frame, PINCH_START on the
+# second consecutive one. Measured basis: in 840 real non-pinch frames (the
+# 4 x 110-frame pose calibration + a 23 s live session) a frame that passes
+# the calibrated contact test outside a real pinch only ever happened inside
+# a fist, in runs of at most ONE frame when not blocked -- and a fist now
+# blocks arming on the frame it is seen (GestureReading.fist_now). Two
+# consecutive frames therefore keep a 2x margin over the longest false run.
+PINCH_INDEX_ARM_FRAMES: int = 1
+PINCH_INDEX_CONFIRM_FRAMES: int = 1
+# Release of a pinch that has NOT become a drag: RELEASING on the first frame
+# that is neither 2D- nor 3D-held, PINCH_RELEASE on the second. In the same
+# real session no held pinch ever produced a single not-held frame before the
+# fingers really opened, and a real opening reads fully open (contact 1.0,
+# 3D contact >= 0.78 vs <= 0.49 held) within one or two frames.
+PINCH_INDEX_CLICK_EXIT_FRAMES: int = 1
+PINCH_INDEX_CLICK_RELEASE_FRAMES: int = 1
+# Once the held pinch has become a DRAG -- the cursor has travelled more than
+# a clean click may (CURSOR_CLICK_CLEAN_MAX_DISTANCE_POINTS, the same line the
+# double-click logic draws between a click and a drag) -- release keeps the
+# unchanged drag-grade confirmation: PINCH_HOLD_EXIT_CONFIRM_FRAMES in HOLD,
+# then PINCH_ACTION_CONFIRM_FRAMES in RELEASING. A moving hand is where
+# tracking noise lives, and a dropped drag is the failure the owner reported
+# first (docs/analysis/DRAG_RELIABILITY.md), so drags are not made faster.
+#
+# A pinch held longer than this also counts as a drag. The 150 ms pinch lock
+# freezes the cursor right after mouseDown, so a slow drag builds no travel
+# at first, and a still press-and-hold never does; both deserve the drag's
+# release protection. Every click cadence measured on the owner's landmarks
+# (contact 67-267 ms, docs/analysis/INTERACTION_MODEL.md) stays below 0.3 s,
+# so quick clicks and double-clicks keep the fast release.
+PINCH_INDEX_CLICK_MAX_HOLD_SECONDS: float = 0.3
 
 # 3D corroboration bonus.
 PINCH_3D_SUPPORT_BONUS: float = 0.15
@@ -366,12 +408,35 @@ CURSOR_RELATIVE_INIT_Y: float = 0.5
 # so total travel distance and velocity gain can be tuned independently.
 CURSOR_RELATIVE_SCALE: float = 1.0
 
-# FIST clutch debounce (cursor layer only; gesture classifier untouched).
-# Clutch arms only after this many CONSECUTIVE FIST frames (~4-6 = 133-200 ms
-# @30 fps) so a single-frame transient FIST never freezes a drag.  It
-# disarms only after CURSOR_FIST_RELEASE_CONFIRM_FRAMES consecutive non-FIST
-# frames; the first frame after disarm is a baseline (no cursor jump).
+# FIST clutch (docs/analysis/INTERACTION_MODEL.md). FIST is only ever a
+# clutch. Two ways in, one way out:
+#
+# * Slow path (unchanged): CURSOR_FIST_CLUTCH_CONFIRM_FRAMES consecutive
+#   frames of the smoothed pose reading FIST.
+# * Fast path: CURSOR_FIST_FAST_CONFIRM_FRAMES consecutive frames of a
+#   CLOSING fist (GestureReading.fist_closing): the unsmoothed classifier
+#   reads FIST and the same hand was open -- average curl under
+#   FIST_AVG_CURL -- within the last CURSOR_FIST_CLOSING_WINDOW_FRAMES.
+# * Out: CURSOR_FIST_RELEASE_CONFIRM_FRAMES consecutive frames with neither
+#   signal; the first frame after release is a baseline (no cursor jump).
+#
+# Measured on the owner's real landmarks, a closing fist reads FIST on the
+# unsmoothed classifier from its very first closed frame, while the smoothed
+# pose lags by 3 frames: with the slow path alone the cursor kept moving 6
+# frames (200 ms at 30 fps, 400 ms at 15 fps) after the hand had closed.
+# Unsmoothed FIST frames outside a fist in the same session came singly
+# (a fast-moving open hand, a pinch opening), so the fast path needs 2.
+# The "was open" condition is what keeps the fast path off a pose that merely
+# resembles a fist: an index bent ~50 degrees over three folded fingers sits
+# on the FIST/POINT line and flickers, but its average curl never drops
+# below the fist line, so it only ever reaches the slow path -- exactly as
+# before (tests/test_fist_clutch.py measures both).
 CURSOR_FIST_CLUTCH_CONFIRM_FRAMES: int = 4
+CURSOR_FIST_FAST_CONFIRM_FRAMES: int = 2
+# A real closure took 1-3 frames from open to closed in every real episode
+# at 30 fps; 5 frames also bridges the fast signal to the moment the
+# smoothed pose (3 frames behind) takes over holding the clutch.
+CURSOR_FIST_CLOSING_WINDOW_FRAMES: int = 5
 CURSOR_FIST_RELEASE_CONFIRM_FRAMES: int = 2
 
 # Outlier protection (tuned to be consistent with the calibration data, see
@@ -548,78 +613,6 @@ CURSOR_DOUBLE_CLICK_SNAP_ENABLED: bool = True
 # user sees as a click that lets go by itself.  1.5 leaves headroom above the
 # p90 of the measured jitter.
 PINCH_CALIB_MIN_HYSTERESIS_NOISE_FACTOR: float = 1.5
-
-# ------------------------------------------------------------------ #
-# Phase 4.2.3 / T10: prime the pinch detector briefly after a clean click
-# ------------------------------------------------------------------ #
-
-# Confirmation frames used while "primed": the short period after a clean
-# click during which a second pinch is expected.  A pinch normally needs
-# PINCH_ACTION_CONFIRM_FRAMES in FAR_ARMED and again in CLOSING, which is six
-# frames (~200 ms at 30 fps) before PINCH_START; two cycles of that rarely fit
-# inside the double-click window.  Priming saves roughly 70 ms per edge.
-# It applies ONLY inside CURSOR_DOUBLE_CLICK_WINDOW_SECONDS after a clean
-# click; every other pinch keeps the conservative count.
-PINCH_PRIMED_CONFIRM_FRAMES: int = 2
-
-# Whether priming is enabled at all (a single switch to turn the behaviour
-# off if it ever produces a false click).
-PINCH_PRIMING_ENABLED: bool = True
-
-# ------------------------------------------------------------------ #
-# Control gate: DISARMED -> ARMED -> ACTIVE for real OS output
-# (docs/analysis/ACTIVATION.md)
-# ------------------------------------------------------------------ #
-
-# When real output is enabled the session starts DISARMED and the user must
-# activate deliberately.  Without a gate the mouse is taken over the moment
-# tracking arms, and once the user clicks into another application the
-# HoloControl window loses focus, so the quit key no longer works and only
-# Ctrl-C in the terminal remains.
-CONTROL_GATE_ENABLED: bool = True
-
-# Arm: an open palm held nearly still for this long. Unchanged from T17.
-# Stillness is required because ordinary cursor control moves an open hand
-# constantly. Since arming alone no longer grants control, this dwell only
-# has to reject a moving hand; the confirmation pinch below carries the
-# "was this deliberate?" decision.
-CONTROL_ENGAGE_HOLD_SECONDS: float = 1.5
-CONTROL_ENGAGE_MAX_SPEED: float = 0.15  # normalized units/sec, CursorSnapshot.velocity
-
-# Confirm: once ARMED, a NEW index pinch (one that starts after arming) must
-# arrive within this window, or the gate falls back to DISARMED. Budget: the
-# user sees ARMED (~0.25-1 s visual reaction), closes the pinch (~0.3 s), and
-# the pinch detector confirms it (3 frames: 0.1 s at 30 fps, 0.2 s at the
-# 15 fps this user's camera drops to). About 1.5 s is comfortable; 2.5 s adds
-# margin for a first-time user. It is kept short because an accidental arm
-# (a resting open palm) followed by a spontaneous pinch inside the window is
-# the only way left to activate by accident, and the window bounds it.
-CONTROL_ARM_CONFIRM_SECONDS: float = 2.5
-
-# Disarm: a fist held for this long, with no stillness requirement (turning
-# control off must stay the easy direction). Deliberately NOT shortened to
-# "instant": a brief fist is the cursor clutch (CURSOR_FIST_CLUTCH_CONFIRM_
-# FRAMES) used to reposition the hand, which typically lasts under ~1 s, so a
-# short disarm hold would turn every clutch into a disarm. The emergency
-# effects of a fist are immediate anyway: the clutch freezes the cursor
-# within ~4 frames and the pinch detector's fist rule releases a held button
-# within ~5 frames (docs/analysis/DRAG_RELIABILITY.md); only the loss of
-# control authority waits for the full hold.
-CONTROL_DISENGAGE_HOLD_SECONDS: float = 1.5
-
-# Auto-disarm: ACTIVE falls back to DISARMED once the control hand has been
-# genuinely absent this long. "Absent" is after the 0.15 s dropout bridge
-# (HAND_DROPOUT_GRACE_SECONDS), so a MediaPipe dropout never counts; this is
-# the separate "user left the camera" case. 3 s is 20x the bridge, and longer
-# than re-activating costs (1.5 s dwell + a pinch, ~2 s), so a hand that
-# briefly leaves the frame and comes back does not usually pay more than it
-# saves. It bounds how long control stays ACTIVE with no hand in view. (A
-# different hand that takes over while visible is handled separately: the
-# gate disarms on that ownership switch, so it must activate for itself.)
-# A held button is
-# released long before this, 0.15 s after the hand is lost, by the existing
-# hand-loss emergency release.
-CONTROL_ACTIVE_HAND_LOSS_SECONDS: float = 3.0
 
 # ------------------------------------------------------------------ #
 # T20: Scrolling

@@ -62,7 +62,6 @@ class _FrameStub:
     """Duck-typed stand-in for SessionFrame: only the fields apply() reads."""
 
     seq: int = 0
-    output_allowed: bool = True
     cursor: _CursorSnapshotStub = field(default_factory=_CursorSnapshotStub)
     button_state: str = "UP"
     button_event: str = "NONE"
@@ -109,24 +108,43 @@ def test_apply_releases_exactly_once_on_emergency():
     assert log.count("up") == 1
 
 
-def test_movement_is_suppressed_when_output_not_allowed():
+def test_movement_is_suppressed_when_cursor_move_is_revoked():
+    from holocontrol.capabilities import Capability, CapabilitySet
+
     real, log = _build()
+    caps = CapabilitySet(cursor_move=True)
+    real.set_capabilities(caps)
+    caps.request({Capability.CURSOR_MOVE: False})
     real_frame = type(
         "F", (), {"emit": True, "delta_points": (50.0, 50.0)}
     )()
-    frame = _FrameStub(output_allowed=False, cursor=_CursorSnapshotStub(movement_state="MOVING"))
-    real.apply(frame, real_frame=real_frame)
+    real.apply(_FrameStub(cursor=_CursorSnapshotStub(movement_state="MOVING")), real_frame=real_frame)
     assert "move" not in log
 
 
-def test_movement_is_applied_when_output_allowed_and_emitting():
+def test_movement_is_applied_when_emitting():
     real, log = _build()
     real_frame = type(
         "F", (), {"emit": True, "delta_points": (50.0, 50.0)}
     )()
-    frame = _FrameStub(output_allowed=True, cursor=_CursorSnapshotStub(movement_state="MOVING"))
+    frame = _FrameStub(cursor=_CursorSnapshotStub(movement_state="MOVING"))
     real.apply(frame, real_frame=real_frame)
     assert "move" in log
+
+
+def test_apply_accepts_a_real_session_frame():
+    """apply() must read only fields SessionFrame really has: stubs alone
+    let a removed field (the old gate's output_allowed) go unnoticed."""
+    from holocontrol.app.session import Session
+    from holocontrol.synthetic import FingerStates, make_hand
+
+    real, _log = _build()
+    session = Session(button_enabled=True)
+    open_hand = make_hand(FingerStates(True, True, True, True), thumb_gap=0.7)
+    real_frame = type("F", (), {"emit": True, "delta_points": (5.0, 0.0)})()
+    for i in range(5):
+        frame = session.step([open_hand], i / 30.0, 1 / 30.0, i, cursor_position=(500.0, 500.0))
+        real.apply(frame, real_frame=real_frame)
 
 
 def test_drag_gate_withholds_small_movement_while_button_is_down():

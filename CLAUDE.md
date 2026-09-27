@@ -116,13 +116,16 @@ first thing to learn when something feels wrong.
    held exactly still, `DROPOUT_HOLD`, and re-baselines when the hand returns),
    so the bound on how long a button can outlive its hand is that grace period.
    See `docs/analysis/DRAG_RELIABILITY.md`.
-6. **Deliberate activation**: real output is allowed only in the gate's
-   ACTIVE state, reached by an open-palm dwell (ARMED) plus a NEW index pinch
-   that starts after arming. That confirming pinch (and any pinch held at an
-   activation) is consumed by `Session` until released, so it can never be a
-   click. Every transition out of ACTIVE releases a held button. Durations
-   are measured on the caller's clock, never in frames
-   (`docs/analysis/ACTIVATION.md`).
+6. **The interaction model is the owner's decision**
+   (`docs/analysis/INTERACTION_MODEL.md`): a visible non-fist hand moves the
+   cursor, the index pinch IS the left button (contact = DOWN, release =
+   UP), and a fist is only a clutch (freeze, reposition, open = fresh
+   anchor, zero delta) that never disarms anything. There is no activation
+   gate; do not reintroduce one, or give the fist or the open palm another
+   meaning, without the owner. A fist during a drag releases the button
+   before the clutch takes over. The index pinch's frame counts and the
+   clutch's fast path are measured on the owner's landmarks; the middle and
+   ring channels deliberately keep the slower counts.
 4. **Pure core, thin OS shell**: gesture, cursor and button logic must be pure
    Python (monotonic time passed in, no globals), unit-testable with fakes.
    Only the backend touches the OS.
@@ -172,18 +175,21 @@ first thing to learn when something feels wrong.
   POINT 76% (read as FIST). `docs/analysis/POSE_CLASSIFIER.md` traced this to
   definition cliffs and single-joint angle noise and fixed both (whole-finger
   angle, pose-only landmark EMA, stricter POINT and bent-point-not-FIST gates;
-  OPEN_PALM stays strict because it engages real output); measured on a kinematic
+  OPEN_PALM kept strict); measured on a kinematic
   hand model only, since no raw landmarks had been recorded. The next pose
   calibration should use `--trace` so `holocontrol-pose-eval` can measure
   the real before/after. The owner then validated it on the real camera
   (all four poses 90/90).
-- Activation (`docs/analysis/ACTIVATION.md`): real output needs an open-palm
-  dwell (ARMED) AND a fresh confirming index pinch (ACTIVE); the confirming
-  pinch is consumed and never clicks. A fist hold or 3 s without the control
-  hand disarms. Not yet exercised on the real camera.
-- The double-click fixes from T07–T11 are in the code but **have never been
-  validated against a real camera**, so the thresholds are reasoned defaults
-  rather than measured values. That last point matters more than anything else
+- A two-step activation gate (open-palm arm + confirming pinch, fist
+  disarm) was built and then rejected by the owner after one real dry run;
+  it is gone. `docs/analysis/INTERACTION_MODEL.md` replaced it: no
+  activation, pinch = button (DOWN on the 2nd contact frame, a click's UP on
+  the 2nd open frame, a drag's UP unchanged), fist = clutch with a fast path
+  that stops the cursor one frame after the hand is seen closed. Measured by
+  replaying the owner's real landmarks; not yet exercised on the camera.
+- The double-click path (T07–T09, T11, and the faster pinch above) is
+  measured on replayed real landmarks, but a real double-click in Finder
+  **has never been performed with it**. That matters more than anything else
   in this file — say it plainly.
 - T20's scroll gesture (thumb-to-ring pinch) was chosen without a real T18
   pose confusion matrix: the spec's preferred option (a `TWO_FINGER` pose

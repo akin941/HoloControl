@@ -22,6 +22,8 @@ Key behaviors:
 
 from __future__ import annotations
 
+from collections import deque
+
 from holocontrol import config
 from holocontrol.gestures.detector import (
     compute_gesture_scores,
@@ -53,6 +55,14 @@ class _PinchStateMachine:
     the state machine stays UNARMED until ratio rises above EXIT.  This
     prevents false PINCH_HOLD when a hand enters the frame already pinched.
 
+    Frame counts are per channel (docs/analysis/INTERACTION_MODEL.md):
+    ``arm_frames`` contact frames arm CLOSING, ``confirm_frames`` more emit
+    PINCH_START; ``exit_frames`` not-held frames enter RELEASING and
+    ``release_frames`` more emit PINCH_RELEASE. The defaults are the
+    conservative counts the middle and ring channels keep. The index channel
+    is built with faster ``click_*`` release counts, which apply until the
+    caller reports the held pinch has become a drag (``set_dragging``).
+
     Phase 2.5 contact fusion:
       A frame only counts toward PINCH when BOTH the calibrated global 2D
       contact (contact_2d < ENTER) AND the local fingertip gap agree.  A
@@ -67,13 +77,49 @@ class _PinchStateMachine:
     HOLD = "HOLD"
     RELEASING = "RELEASING"
 
-    def __init__(self, profile: CalibrationProfile | None = None) -> None:
+    def __init__(
+        self,
+        profile: CalibrationProfile | None = None,
+        *,
+        arm_frames: int = config.PINCH_ACTION_CONFIRM_FRAMES,
+        confirm_frames: int = config.PINCH_ACTION_CONFIRM_FRAMES,
+        exit_frames: int = config.PINCH_HOLD_EXIT_CONFIRM_FRAMES,
+        release_frames: int = config.PINCH_ACTION_CONFIRM_FRAMES,
+        click_exit_frames: int | None = None,
+        click_release_frames: int | None = None,
+        strict_onset: bool = False,
+    ) -> None:
+        for name, value in (
+            ("arm_frames", arm_frames),
+            ("confirm_frames", confirm_frames),
+            ("exit_frames", exit_frames),
+            ("release_frames", release_frames),
+            ("click_exit_frames", click_exit_frames),
+            ("click_release_frames", click_release_frames),
+        ):
+            if value is not None and value < 1:
+                raise ValueError(f"{name} must be >= 1")
         self._profile = profile or CalibrationProfile()
         self._state = self.UNARMED
         self._confirm_count = 0
         self._blocked = False
         self._hold_exit_count = 0
-        self._primed = False
+        self._arm_frames = arm_frames
+        self._confirm_frames = confirm_frames
+        self._exit_frames = exit_frames
+        self._release_frames = release_frames
+        self._click_exit_frames = click_exit_frames
+        self._click_release_frames = click_release_frames
+        # strict_onset: CLOSING falls back to FAR_ARMED on any frame that is
+        # not an unblocked contact frame, so PINCH_START needs arm + confirm
+        # truly CONSECUTIVE contact frames. Without it a CLOSING entered by
+        # one stray contact frame waits (while the ratio stays under EXIT)
+        # for any later contact frame -- harmless at 3 + 3 frames, a false
+        # click at 1 + 1: replaying the owner's real session, a hand opening
+        # out of a fist armed CLOSING on one frame and completed a "pinch"
+        # 230 ms later on a single frame that also read FIST.
+        self._strict_onset = strict_onset
+        self._dragging = False
         # Temporal trajectory: recent contact_2d values.
         self._trajectory: list[float] = []
         # Drag-reliability observability: whether this frame's hold was kept
@@ -81,9 +127,19 @@ class _PinchStateMachine:
         self._hold_rescued_3d = False
         self._end_reason = ""
 
-    def set_primed(self, primed: bool) -> None:
-        """Shorten the confirmation counts for an expected follow-up pinch."""
-        self._primed = bool(primed)
+    def set_dragging(self, dragging: bool) -> None:
+        """Whether the held pinch has become a drag (drag-grade release)."""
+        self._dragging = bool(dragging)
+
+    def _release_counts(self) -> tuple[int, int]:
+        """(exit_frames, release_frames) for the pinch being held now."""
+        if (
+            self._dragging
+            or self._click_exit_frames is None
+            or self._click_release_frames is None
+        ):
+            return self._exit_frames, self._release_frames
+        return self._click_exit_frames, self._click_release_frames
 
     @property
     def state(self) -> str:
@@ -123,7 +179,7 @@ class _PinchStateMachine:
         contact_2d: float,
         contact_3d: float | None,
         reach_3d: float | None,
-        pose: Pose,
+        fist: bool,
     ) -> tuple[bool, bool, bool]:
         """Decide one held frame: (held, rescued_by_3d, fist_release).
 
@@ -133,7 +189,7 @@ class _PinchStateMachine:
         ratio is under the (floored) hold threshold, or when the tilt-invariant
         3D reading says the tips touch AND the finger is reaching out.
         """
-        if pose is Pose.FIST and reach_3d is not None and reach_3d <= config.PINCH_FIST_MAX_REACH_3D:
+        if fist and reach_3d is not None and reach_3d <= config.PINCH_FIST_MAX_REACH_3D:
             return False, False, True
         if contact_2d <= self._hold_exit_threshold():
             return True, False, False
@@ -145,6 +201,15 @@ class _PinchStateMachine:
         ):
             return True, True, False
         return False, False, False
+
+    def is_contact(self, contact_2d: float, support_3d: float, local_gap: float) -> bool:
+        """This channel's calibrated contact test: global ratio AND local gap."""
+        profile = self._profile
+        enter = profile.contact_enter_2d
+        if support_3d > 0.0:
+            enter = min(enter + config.PINCH_3D_SUPPORT_BONUS, enter * 1.5)
+        # Global contact with a large local gap is NEAR, not a pinch.
+        return contact_2d < enter and local_gap < profile.local_gap_enter
 
     def _record_trajectory(self, contact_2d: float) -> None:
         """Record contact_2d for temporal trajectory analysis."""
@@ -182,6 +247,9 @@ class _PinchStateMachine:
         local_gap: float = 0.0,
         contact_3d: float | None = None,
         reach_3d: float | None = None,
+        *,
+        fist: bool | None = None,
+        yield_start: bool = False,
     ) -> Action:
         """Advance the state machine and return the current action event.
 
@@ -192,29 +260,28 @@ class _PinchStateMachine:
         `contact_3d` / `reach_3d` (drag reliability) are the tilt-invariant
         world-space readings. They are consulted only while a pinch is
         already held, never to arm one.
+
+        `fist` is the caller's fist signal (GestureReading.fist_now: smoothed
+        or instantaneous FIST); it defaults to ``pose is Pose.FIST``. It blocks
+        arming, and with a curled finger it ends a hold.
+
+        `yield_start` withholds PINCH_START (the pinch stays CLOSING) while a
+        sibling channel reads a closer contact: the thumb cannot touch two
+        fingertips, so the closer one is trusted (see _update_pinch_channels).
         """
-        self._blocked = pose in (Pose.FIST, Pose.TWO_FINGER)
+        if fist is None:
+            fist = pose is Pose.FIST
+        self._blocked = fist or pose is Pose.TWO_FINGER
         self._hold_rescued_3d = False
         self._record_trajectory(contact_2d)
 
-        profile = self._profile
-        effective_enter = profile.contact_enter_2d
-        if support_3d > 0.0:
-            effective_enter = min(
-                effective_enter + config.PINCH_3D_SUPPORT_BONUS,
-                effective_enter * 1.5,
-            )
-        exit_threshold = profile.contact_exit_2d
+        exit_threshold = self._profile.contact_exit_2d
 
         def contact_frame() -> bool:
             """Both global ratio AND local gap agree on genuine contact."""
-            # Global contact with a large local gap is NEAR, not a pinch.
-            return contact_2d < effective_enter and local_gap < profile.local_gap_enter
+            return self.is_contact(contact_2d, support_3d, local_gap)
 
-        confirm = config.PINCH_ACTION_CONFIRM_FRAMES
-        if self._primed and config.PINCH_PRIMING_ENABLED:
-            confirm = min(confirm, config.PINCH_PRIMED_CONFIRM_FRAMES)
-        exit_confirm = config.PINCH_HOLD_EXIT_CONFIRM_FRAMES
+        exit_confirm, release_confirm = self._release_counts()
 
         if self._state == self.UNARMED:
             # Must observe ratio above EXIT before arming is possible.
@@ -231,7 +298,7 @@ class _PinchStateMachine:
                 return Action.NONE
             if contact_frame():
                 self._confirm_count += 1
-                if self._confirm_count >= confirm:
+                if self._confirm_count >= self._arm_frames:
                     # Check temporal trajectory before arming.
                     if self._is_closing():
                         self._state = self.CLOSING
@@ -244,9 +311,21 @@ class _PinchStateMachine:
             return Action.NONE
 
         if self._state == self.CLOSING:
+            if self._strict_onset and (self._blocked or not contact_frame()):
+                self._state = self.FAR_ARMED
+                self._confirm_count = 0
+                return Action.NONE
+            if contact_frame() and yield_start:
+                # A sibling channel is closer. A strict channel drops back so
+                # that it needs fresh consecutive frames once the sibling's
+                # reading falters, instead of starting on that very frame.
+                if self._strict_onset:
+                    self._state = self.FAR_ARMED
+                    self._confirm_count = 0
+                return Action.NONE
             if contact_frame():
                 self._confirm_count += 1
-                if self._confirm_count >= confirm:
+                if self._confirm_count >= self._confirm_frames:
                     self._state = self.PINCHED
                     self._confirm_count = 0
                     self._hold_exit_count = 0
@@ -260,7 +339,7 @@ class _PinchStateMachine:
             return Action.NONE
 
         # --- Held states: the release side uses its own, stickier test ---
-        held, rescued, fist_release = self._still_held(contact_2d, contact_3d, reach_3d, pose)
+        held, rescued, fist_release = self._still_held(contact_2d, contact_3d, reach_3d, fist)
 
         if self._state in (self.PINCHED, self.HOLD):
             if not held:
@@ -291,7 +370,7 @@ class _PinchStateMachine:
                 self._hold_rescued_3d = rescued
                 return Action.PINCH_HOLD
             self._confirm_count += 1
-            if self._confirm_count >= confirm:
+            if self._confirm_count >= release_confirm:
                 self._state = self.FAR_ARMED
                 self._confirm_count = 0
                 self._trajectory = [contact_2d]
@@ -313,7 +392,7 @@ class _PinchStateMachine:
         self._confirm_count = 0
         self._blocked = False
         self._hold_exit_count = 0
-        self._primed = False
+        self._dragging = False
         self._trajectory = []
         self._hold_rescued_3d = False
 
@@ -344,7 +423,16 @@ class HandGestureTracker:
 
     def __init__(self, profile: CalibrationProfile | None = None) -> None:
         self._profile = profile or CalibrationProfile()
-        self._pinch_sm = _PinchStateMachine(profile=profile)
+        # The index channel is the mouse button: fast onset and a fast release
+        # until the pinch becomes a drag (config: PINCH_INDEX_*).
+        self._pinch_sm = _PinchStateMachine(
+            profile=profile,
+            arm_frames=config.PINCH_INDEX_ARM_FRAMES,
+            confirm_frames=config.PINCH_INDEX_CONFIRM_FRAMES,
+            click_exit_frames=config.PINCH_INDEX_CLICK_EXIT_FRAMES,
+            click_release_frames=config.PINCH_INDEX_CLICK_RELEASE_FRAMES,
+            strict_onset=True,
+        )
         # T19/T20: the middle-pinch (right click) and ring-pinch (scroll)
         # channels only exist when the profile has their own calibration.
         # Reusing the index thresholds would misfire on a differently-
@@ -379,6 +467,9 @@ class HandGestureTracker:
         # Landmark EMA feeding the pose classifier only (not the pinch FSMs).
         self._pose_points: tuple[Point3D, ...] | None = None
         self._pose_world: tuple[Point3D, ...] | None = None
+        # Raw average finger curl of the previous few frames: a fist counts as
+        # CLOSING only if the hand was open within this window.
+        self._recent_curl: deque[float] = deque(maxlen=config.CURSOR_FIST_CLOSING_WINDOW_FRAMES)
 
     @property
     def decision_scores(self) -> dict[str, float]:
@@ -423,14 +514,12 @@ class HandGestureTracker:
         )
         return _PinchStateMachine(profile=channel_profile)
 
-    def set_primed(self, primed: bool) -> None:
-        # Priming (T10) applies to the index channel only: there is no
-        # double right-click and no double-scroll-entry, so the other
-        # channels always use the conservative confirmation count.
-        self._pinch_sm.set_primed(primed)
+    def set_dragging(self, dragging: bool) -> None:
+        """Tell the index channel whether its held pinch is now a drag."""
+        self._pinch_sm.set_dragging(dragging)
 
     def _update_pinch_channels(
-        self, features: HandFeatures, pose: Pose
+        self, features: HandFeatures, pose: Pose, fist: bool
     ) -> dict[str, Action]:
         """Advance every pinch channel with mutual exclusion (T19/T20).
 
@@ -460,6 +549,21 @@ class HandGestureTracker:
             ),
         }
 
+        # The index channel starts in two frames, the middle and ring ones in
+        # six, so the same-frame tie-break below can no longer catch a thumb
+        # touching the middle or ring tip while the index tip, one finger
+        # away, also passes its contact test. So while nothing owns yet, the
+        # index START waits for as long as a sibling reads a closer contact
+        # -- the same "trust the closer fingertip" rule, applied every frame.
+        index_contact = features.pinch_contact_2d
+        index_yield = self._pinch_owner is None and any(
+            sm is not None
+            and sm.is_contact(contact, support, local_gap)
+            and contact < index_contact
+            for name, (sm, contact, support, local_gap, _c3, _r3) in channels.items()
+            if name != "index"
+        )
+
         actions: dict[str, Action] = {}
         for name, (sm, contact, support, local_gap, contact_3d, reach_3d) in channels.items():
             if sm is None:
@@ -468,7 +572,8 @@ class HandGestureTracker:
             if self._pinch_owner in (None, name):
                 actions[name] = sm.update(
                     contact_2d=contact, support_3d=support, pose=pose, local_gap=local_gap,
-                    contact_3d=contact_3d, reach_3d=reach_3d,
+                    contact_3d=contact_3d, reach_3d=reach_3d, fist=fist,
+                    yield_start=index_yield if name == "index" else False,
                 )
             else:
                 sm.reset()
@@ -521,10 +626,18 @@ class HandGestureTracker:
 
         self._frames_since_appear += 1
         pose = self._classify_pose_from_smoothed(pose_features)
+        # The same classifier on this frame's raw landmarks, unsmoothed: a
+        # closing fist reads FIST here about three frames before `pose` does.
+        pose_instant = self._classify_pose_instant(compute_gesture_scores(features))
+        fist_now = pose is Pose.FIST or pose_instant is Pose.FIST
+        fist_closing = pose_instant is Pose.FIST and any(
+            curl < config.FIST_AVG_CURL for curl in self._recent_curl
+        )
+        self._recent_curl.append(features.avg_finger_curl)
 
         # --- Action pipeline: PINCH state machines (index=left, middle=right,
         # ring=scroll mode, T20) ---
-        channel_actions = self._update_pinch_channels(features, pose)
+        channel_actions = self._update_pinch_channels(features, pose, fist_now)
         action = channel_actions["index"]
         middle_action = channel_actions["middle"]
         ring_action = channel_actions["ring"]
@@ -604,6 +717,9 @@ class HandGestureTracker:
                 and features.index_reach_3d >= config.PINCH_HOLD_MIN_REACH_3D
             ),
             any_pinch_held=self._any_channel_held(),
+            pose_instant=pose_instant,
+            fist_now=fist_now,
+            fist_closing=fist_closing,
         )
 
     def _any_channel_held(self) -> bool:
@@ -626,6 +742,19 @@ class HandGestureTracker:
             Pose.OPEN_PALM: self._smoothed.get(Gesture.OPEN_PALM, 0.0),
         }
         self._decision_scores = {pose.value: score for pose, score in candidates.items()}
+        return self._decide(candidates)
+
+    def _classify_pose_instant(self, raw_scores: dict[Gesture, float]) -> Pose:
+        """Classify one frame's raw scores (FIST veto already applied)."""
+        return self._decide({
+            Pose.FIST: raw_scores.get(Gesture.FIST, 0.0),
+            Pose.TWO_FINGER: raw_scores.get(Gesture.TWO_FINGER, 0.0),
+            Pose.POINT: raw_scores.get(Gesture.POINT, 0.0),
+            Pose.OPEN_PALM: raw_scores.get(Gesture.OPEN_PALM, 0.0),
+        })
+
+    def _decide(self, candidates: dict[Pose, float]) -> Pose:
+        """Winner above the minimum score and margin, or UNKNOWN."""
         if self._frames_since_appear < config.GESTURE_CONFIRM_FRAMES:
             return Pose.UNKNOWN
         sorted_scores = sorted(candidates.items(), key=lambda kv: kv[1], reverse=True)
@@ -683,6 +812,7 @@ class HandGestureTracker:
         self._hold_count = 0
         self._pose_points = None
         self._pose_world = None
+        self._recent_curl.clear()
 
     def _reset_and_report_none(self) -> GestureReading:
         self.reset()
@@ -703,6 +833,7 @@ class HandGestureTracker:
             ),
             scroll_pose_active=False,
             pinch_end_reason=self._pinch_sm.end_reason,
+            pose_instant=Pose.NONE,
         )
 
 
@@ -716,7 +847,8 @@ class GestureEngine:
     def __init__(self, profile: CalibrationProfile | None = None) -> None:
         self._profile = profile
         self._trackers: dict[str, HandGestureTracker] = {}
-        self._primed = False
+        # The hand label whose held index pinch has become a drag, if any.
+        self._dragging_label: str | None = None
         # Wrist position of each label seen on the previous frame, used to
         # recognise a LEFT/RIGHT label flip of the same physical hand.
         self._last_wrist: dict[str, tuple[float, float]] = {}
@@ -732,11 +864,13 @@ class GestureEngine:
         """Label flips whose gesture state was carried over, since creation."""
         return self._label_flips
 
-    def set_primed(self, primed: bool) -> None:
-        """Prime every tracked hand for an expected follow-up pinch."""
-        self._primed = bool(primed)
-        for tracker in self._trackers.values():
-            tracker.set_primed(self._primed)
+    def set_dragging(self, label: str | None) -> None:
+        """Mark which hand's held index pinch is a drag (None: none is).
+
+        A drag keeps the drag-grade release confirmation; every other held
+        pinch releases on the fast click count.
+        """
+        self._dragging_label = label
 
     def _carry_over_label_flips(self, hands: list[Hand]) -> None:
         """Move a vanished label's state to a new label on the same hand.
@@ -765,6 +899,8 @@ class GestureEngine:
                 self._trackers[hand.handedness] = self._trackers.pop(best)
                 vanished.remove(best)
                 self._label_flips += 1
+                if self._dragging_label == best:
+                    self._dragging_label = hand.handedness
 
     def update(self, hands: list[Hand]) -> dict[str, GestureReading]:
         readings: dict[str, GestureReading] = {}
@@ -775,7 +911,7 @@ class GestureEngine:
             tracker = self._trackers.setdefault(
                 hand.handedness, HandGestureTracker(profile=self._profile)
             )
-            tracker.set_primed(self._primed)
+            tracker.set_dragging(hand.handedness == self._dragging_label)
             readings[hand.handedness] = tracker.update(hand)
         for label, tracker in self._trackers.items():
             if label not in present:

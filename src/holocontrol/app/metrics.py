@@ -55,14 +55,17 @@ class SessionMetrics:
     """Tracking dropouts bridged (episodes, not frames)."""
     label_flips: int = 0
 
-    # Activation gate (docs/analysis/ACTIVATION.md). Only reported when a
-    # gate ran, so virtual-mode summaries are not cluttered with zeros.
-    gate_seen: bool = False
-    arms: int = 0
-    activations: int = 0
-    consumed_confirmations: int = 0
-    disarms: dict[str, int] = field(default_factory=dict)
-    last_disarm_reason: str = ""
+    # Interaction model (docs/analysis/INTERACTION_MODEL.md), measured from
+    # the gesture layer so virtual mode, dry run and real output agree.
+    clutches: int = 0
+    """Fist-clutch episodes (entries into CLUTCH)."""
+    clutch_latency_ms: list[float] = field(default_factory=list)
+    """First frame the control hand read FIST -> first CLUTCH frame. The
+    physical closing before that frame is not visible to any software."""
+    press_confirm_ms: list[float] = field(default_factory=list)
+    """Index pinch: first contact frame (CLOSING) -> PINCH_START (mouseDown)."""
+    release_confirm_ms: list[float] = field(default_factory=list)
+    """Index pinch: first open frame (RELEASING) -> PINCH_RELEASE (mouseUp)."""
 
     # -- internal state, not part of the public summary ------------------
     _first_t: float | None = field(default=None, repr=False)
@@ -70,7 +73,11 @@ class SessionMetrics:
     _last_up_t: float | None = field(default=None, repr=False)
     _pinch_held_since: float | None = field(default=None, repr=False)
     _was_bridging: bool = field(default=False, repr=False)
-    _last_gate_state: str = field(default="", repr=False)
+    _last_interaction: str = field(default="", repr=False)
+    _fist_since: float | None = field(default=None, repr=False)
+    _fist_timed: bool = field(default=False, repr=False)
+    _closing_since: float | None = field(default=None, repr=False)
+    _releasing_since: float | None = field(default=None, repr=False)
 
     def observe(self, frame) -> None:
         """Accumulate one ``SessionFrame``.  Called once per processed frame."""
@@ -124,24 +131,45 @@ class SessionMetrics:
         self.hand_switches = frame.cursor.hand_switch_count
 
         self._observe_pinch(frame)
-        self._observe_gate(frame)
+        self._observe_interaction(frame)
 
-    def _observe_gate(self, frame) -> None:
-        state = getattr(frame, "control_state", "ACTIVE")
-        if state in ("DISARMED", "ARMING", "ARMED"):
-            self.gate_seen = True
-        if state == "ARMED" and self._last_gate_state != "ARMED":
-            self.arms += 1
-        if getattr(frame, "gate_activated", False):
-            self.gate_seen = True
-            self.activations += 1
-            if getattr(frame, "consumed_pinches", ()):
-                self.consumed_confirmations += 1
-        reason = getattr(frame, "disarm_reason", "")
-        if reason:
-            self.disarms[reason] = self.disarms.get(reason, 0) + 1
-            self.last_disarm_reason = reason
-        self._last_gate_state = state
+    def _observe_interaction(self, frame) -> None:
+        # getattr defaults: callers (and older tests) may pass frame stubs.
+        state = getattr(frame, "interaction", "")
+        if state == "CLUTCH" and self._last_interaction != "CLUTCH":
+            self.clutches += 1
+        self._last_interaction = state
+
+        if getattr(frame, "fist_now", False):
+            if self._fist_since is None:
+                self._fist_since = frame.t
+                self._fist_timed = False
+            if state == "CLUTCH" and not self._fist_timed:
+                self.clutch_latency_ms.append((frame.t - self._fist_since) * 1000.0)
+                self._fist_timed = True
+        else:
+            self._fist_since = None
+
+        readings = getattr(frame, "readings", None) or {}
+        control = getattr(frame.cursor, "control_hand", None)
+        reading = readings.get(control) if control is not None else None
+        pinch_state = reading.pinch_state if reading is not None else ""
+        if pinch_state == "CLOSING":
+            if self._closing_since is None:
+                self._closing_since = frame.t
+        elif pinch_state == "PINCHED" and self._closing_since is not None:
+            self.press_confirm_ms.append((frame.t - self._closing_since) * 1000.0)
+            self._closing_since = None
+        else:
+            self._closing_since = None
+        if pinch_state == "RELEASING":
+            if self._releasing_since is None:
+                self._releasing_since = frame.t
+        elif pinch_state == "FAR_ARMED" and self._releasing_since is not None:
+            self.release_confirm_ms.append((frame.t - self._releasing_since) * 1000.0)
+            self._releasing_since = None
+        else:
+            self._releasing_since = None
 
     def _observe_pinch(self, frame) -> None:
         # getattr defaults: callers (and older tests) may pass frame stubs
@@ -169,6 +197,15 @@ class SessionMetrics:
             self.dropout_bridges += 1
         self._was_bridging = bridging
         self.label_flips = max(self.label_flips, int(getattr(frame, "label_flips", 0) or 0))
+
+    @staticmethod
+    def _ms_line(values: list[float]) -> str:
+        if not values:
+            return "no data"
+        return (
+            f"p50 {percentile(values, 0.50):.0f} ms   "
+            f"max {max(values):.0f} ms   (n={len(values)})"
+        )
 
     @property
     def duration_seconds(self) -> float:
@@ -230,15 +267,10 @@ class SessionMetrics:
         lines.append(f"  dropouts bridged    {self.dropout_bridges}")
         lines.append(f"  label flips kept    {self.label_flips}")
 
-        if self.gate_seen:
-            lines.append("")
-            lines.append(f"  armed               {self.arms}")
-            lines.append(
-                f"  activated           {self.activations}"
-                f"   (confirmation pinches consumed: {self.consumed_confirmations})"
-            )
-            for reason, count in sorted(self.disarms.items()):
-                lines.append(f"    disarmed: {reason:<16} {count}")
+        lines.append(f"  fist clutches       {self.clutches}")
+        lines.append(f"  clutch freeze       {self._ms_line(self.clutch_latency_ms)}")
+        lines.append(f"  pinch -> DOWN       {self._ms_line(self.press_confirm_ms)}")
+        lines.append(f"  open  -> UP         {self._ms_line(self.release_confirm_ms)}")
 
         lines.append("")
         lines.append(f"  clicks              {self.clicks}")

@@ -55,8 +55,8 @@ optional:
   event is logged at warning level. Turning things **off** never requires
   confirmation: reducing capability must always be the easy direction.
 - **The kill path stays physical.** The web UI is a convenience. Ctrl-C in
-  the terminal and the disengage gesture must keep working even if the
-  server hangs or the browser is gone.
+  the terminal and the `q` key must keep working even if the server hangs or
+  the browser is gone.
 
 The server is off unless `--control-server` is passed. A user who never asks
 for it has no open port.
@@ -78,9 +78,10 @@ Rules that the router enforces, so the UI cannot create an unsafe state:
 - `cursor_move`, `mouse_buttons` and `scroll` all require `hand_tracking`.
   Turning off hand tracking turns them off too, and says so.
 - `mouse_buttons` going off while a button is held releases it first.
-- The engage gate from T17 sits **above** the capability router: disengaged
-  means no OS output regardless of what is enabled. The UI shows both, and
-  never lets a capability toggle imply engagement.
+- There is no engage gate any more (removed 2026-09-27,
+  `docs/analysis/INTERACTION_MODEL.md`): these capabilities are how real
+  output is stopped while the program runs, and turning one off never needs
+  confirmation.
 - Every change is logged with who requested it (`ui`, `cli`, `gesture`,
   `safety`) and why.
 
@@ -88,7 +89,7 @@ Rules that the router enforces, so the UI cannot create an unsafe state:
 
 ```
 GET  /                     the single-page UI (token in the query on first load)
-GET  /api/state            capabilities, engage state, metrics, health
+GET  /api/state            capabilities, interaction state, metrics, health
 POST /api/capabilities     {"cursor_move": true, "confirm": "..."}  -> new state
 GET  /api/logs?since=<seq> structured log records from the ring buffer
 GET  /api/metrics          the T13 session metrics as JSON

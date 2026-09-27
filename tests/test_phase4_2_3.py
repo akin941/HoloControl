@@ -216,3 +216,16 @@ def test_reason_cleared_after_double_prevents_triple():
     d = t.begin_down(0.6, (100.0, 100.0))
     assert d.reason is DoubleClickReason.CLEARED_AFTER_DOUBLE
     assert d.click_state == 1
+
+
+def test_pending_within_window_expires():
+    """The overlay's DBL WINDOW open/closed reads this (moved from the removed
+    priming tests: the window itself outlived the priming it once drove)."""
+    from holocontrol.platform import ClickSequenceTracker
+
+    t = ClickSequenceTracker(window_seconds=0.5, max_distance_points=20.0)
+    t.begin_down(0.0, (100.0, 100.0))
+    t.complete_clean_click(0.1, (100.0, 100.0))
+    assert t.pending_within_window(0.4) is True
+    assert t.has_pending is True
+    assert t.pending_within_window(0.8) is False

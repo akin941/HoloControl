@@ -228,18 +228,6 @@ def main(argv: list[str] | None = None) -> int:
         help="import an existing JSON profile into the profiles directory under NAME",
     )
     parser.add_argument(
-        "--engage-on-start",
-        action="store_true",
-        help="start ACTIVE instead of waiting for the arm (open palm) + confirm (pinch) gesture "
-        "(only meaningful with --real-cursor / --real-cursor-dry-run)",
-    )
-    parser.add_argument(
-        "--no-control-gate",
-        action="store_true",
-        help="disable the activation gate entirely: real output is active "
-        "the moment tracking arms, exactly like before T17. Discouraged.",
-    )
-    parser.add_argument(
         "--source",
         choices=("camera", "video", "frames"),
         default="camera",
@@ -594,8 +582,6 @@ def main(argv: list[str] | None = None) -> int:
             real_right_click=args.real_right_click,
             real_scroll=args.real_scroll,
             trace_path=args.trace,
-            control_gate_enabled=not args.no_control_gate,
-            engage_on_start=args.engage_on_start,
             source_kind=args.source,
             source_path=args.source_path,
             source_fps=args.source_fps,

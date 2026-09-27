@@ -1,5 +1,10 @@
 # Pose classifier: root cause of OPEN_PALM/POINT/FIST confusion
 
+> Update 2026-09-27: OPEN_PALM and FIST no longer engage or disengage real
+> output; the activation gate is gone and a fist is only a clutch
+> (`INTERACTION_MODEL.md`). The classifier described here is unchanged; the
+> engage/disengage reasoning below is historical.
+
 ## The report
 
 The user's second pose calibration (2026-09-27), after the margin fix:
@@ -225,10 +230,12 @@ unacceptable.
 
 ## Is OPEN_PALM / FIST the right engage / disengage mechanism?
 
-**Update:** B and E were implemented once the owner accepted them. See
-`docs/analysis/ACTIVATION.md`. This section is kept as the original analysis.
+**Update:** B and E were implemented, then the owner rejected the whole
+activation step after a real dry run; there is no engage/disengage mechanism
+any more (`INTERACTION_MODEL.md`). This section is kept as the original
+analysis.
 
-**Current behaviour** (`control_gate.py`):
+**Behaviour at the time** (the since-removed `control_gate.py`):
 
 - DISENGAGED → hold OPEN_PALM with the hand nearly still (speed ≤ 0.15/s)
   for 1.5 s → ENGAGED.

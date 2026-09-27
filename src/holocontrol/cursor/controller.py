@@ -16,10 +16,13 @@ Phase 3.2 robustness layer (shared by both modes):
   beats NORMAL TRACKING.  A transient classifier FIST during PINCH_HOLD must
   not freeze a drag (the gesture classifier itself is untouched; only the
   cursor layer interprets the conflict).
-* FIST clutch debounce: clutch arms only after N consecutive FIST frames and
-  disarms only after M consecutive non-FIST frames; the first frame after a
-  disarm is a baseline so the cursor never jumps.  A single transient FIST
-  frame never freezes the cursor.
+* FIST clutch debounce: clutch arms after N consecutive smoothed-FIST frames,
+  or after K consecutive frames of a hand seen closing into a fist
+  (``GestureReading.fist_closing``, the fast path), and disarms only after M
+  consecutive frames with neither; the first frame after a disarm is a
+  baseline so the cursor never jumps.  A single transient FIST frame never freezes the
+  cursor.  FIST is only ever a clutch: it has no other meaning, however long
+  it is held (docs/analysis/INTERACTION_MODEL.md).
 * Outlier protection: a single-frame implausible raw anchor jump, implausible
   hand speed, or rapid high-amplitude direction alternation rejects that
   frame (cursor stays, filters are rebaselined, next valid frame resumes)
@@ -96,6 +99,7 @@ class CursorController:
         anchor_mode: str = config.CURSOR_ANCHOR_MODE,
         # Phase 3.2 robustness knobs (all overridable for tests).
         fist_confirm_frames: int = config.CURSOR_FIST_CLUTCH_CONFIRM_FRAMES,
+        fist_fast_confirm_frames: int = config.CURSOR_FIST_FAST_CONFIRM_FRAMES,
         fist_release_frames: int = config.CURSOR_FIST_RELEASE_CONFIRM_FRAMES,
         outlier_max_jump: float = config.CURSOR_OUTLIER_MAX_JUMP,
         outlier_max_speed: float = config.CURSOR_OUTLIER_MAX_SPEED,
@@ -115,6 +119,8 @@ class CursorController:
             raise ValueError("max_raw_jump must be > 0")
         if fist_confirm_frames < 1:
             raise ValueError("fist_confirm_frames must be >= 1")
+        if fist_fast_confirm_frames < 1:
+            raise ValueError("fist_fast_confirm_frames must be >= 1")
         if fist_release_frames < 0:
             raise ValueError("fist_release_frames must be >= 0")
         if outlier_max_jump <= 0 or outlier_max_speed <= 0:
@@ -149,6 +155,7 @@ class CursorController:
         self._max_raw_jump = max_raw_jump
 
         self._fist_confirm = fist_confirm_frames
+        self._fist_fast_confirm = fist_fast_confirm_frames
         self._fist_release_frames = fist_release_frames
         self._outlier_max_jump = outlier_max_jump
         self._outlier_max_speed = outlier_max_speed
@@ -180,6 +187,7 @@ class CursorController:
 
         # Phase 3.2 robustness state
         self._fist_streak = 0
+        self._fist_fast_streak = 0
         self._fist_release_streak = 0
         self._clutch_active = False
         self._outlier_count = 0
@@ -229,6 +237,7 @@ class CursorController:
         self._frozen = False
         self._clutch_active = False
         self._fist_streak = 0
+        self._fist_fast_streak = 0
         self._fist_release_streak = 0
         self._last_ctrl_anchor = None
         self._speed_hist.clear()
@@ -290,31 +299,39 @@ class CursorController:
 
     # -- clutch debounce (cursor-layer arbitration) ---------------------
 
-    def _update_clutch(self, pinch_active: bool, pose_fist: bool) -> bool:
+    def _update_clutch(self, pinch_active: bool, pose_fist: bool, fist_fast: bool = False) -> bool:
         """Return True when the cursor must remain frozen this frame.
 
         Arbitration priority: ACTIVE PINCH ACTION > FIST CLUTCH > NORMAL.
-        An active pinch immediately disarms a stamped clutch.  FIST arming
-        requires `fist_confirm` consecutive frames; disarming requires
-        `fist_release_frames` consecutive non-FIST frames (0 = instant).
+        An active pinch immediately disarms a stamped clutch.  The clutch
+        engages after `fist_confirm` consecutive smoothed-FIST frames or
+        `fist_fast_confirm` consecutive closing-fist frames; it releases
+        after `fist_release_frames` consecutive frames with neither
+        (0 = instant).
         """
         if pinch_active:
             if self._clutch_active:
                 self._clutch_active = False
                 self._frozen = False
                 self._fist_streak = 0
+                self._fist_fast_streak = 0
                 self._fist_release_streak = 0
                 self._reset_hand_baseline()
             return self._clutch_active
-        if pose_fist:
+        if pose_fist or fist_fast:
             self._fist_release_streak = 0
-            self._fist_streak += 1
-            if not self._clutch_active and self._fist_streak >= self._fist_confirm:
+            self._fist_streak = self._fist_streak + 1 if pose_fist else 0
+            self._fist_fast_streak = self._fist_fast_streak + 1 if fist_fast else 0
+            if not self._clutch_active and (
+                self._fist_streak >= self._fist_confirm
+                or self._fist_fast_streak >= self._fist_fast_confirm
+            ):
                 self._clutch_active = True
                 self._reset_hand_baseline()
             return self._clutch_active
         # not pinch, not FIST
         self._fist_streak = 0
+        self._fist_fast_streak = 0
         self._fist_release_streak += 1
         if self._clutch_active and self._fist_release_streak >= self._fist_release_frames:
             self._clutch_active = False
@@ -386,13 +403,23 @@ class CursorController:
 
     def _on_hand_lost(self) -> CursorSnapshot:
         # Hand loss = clutch: keep cursor in RELATIVE, fully reset in ABSOLUTE.
-        if self._tracking_mode is TrackingMode.RELATIVE and self._control is not None:
-            self._control = None
-            self._pref_seen = 0
-            self._clutch_active = False
-            self._frozen = False
-            self._last_ctrl_anchor = None
-            self._reset_hand_baseline()
+        if self._tracking_mode is TrackingMode.RELATIVE:
+            if self._control is not None:
+                self._control = None
+                self._pref_seen = 0
+                self._clutch_active = False
+                self._frozen = False
+                self._fist_streak = 0
+                self._fist_fast_streak = 0
+                self._fist_release_streak = 0
+                self._last_ctrl_anchor = None
+                self._speed_hist.clear()
+                self._reset_hand_baseline()
+            # Every later lost frame has nothing left to clear. This used to
+            # fall through to reset(), which re-centred the virtual cursor on
+            # the SECOND consecutive lost frame: a jump in virtual mode when
+            # the hand came back (the real cursor, driven by deltas only,
+            # never moved).
             return self._snapshot(
                 active=False,
                 movement_state="HAND_LOST",
@@ -447,10 +474,20 @@ class CursorController:
         reading = readings.get(hand.handedness)
         action = reading.action if reading is not None else Action.NONE
         pose = reading.pose if reading is not None else Pose.UNKNOWN
-        pinch_active = action in (Action.PINCH_START, Action.PINCH_HOLD)
+        # RELEASING counts as still pinching: the button stays down until
+        # PINCH_RELEASE, so the fist clutch must not take the cursor (and no
+        # other hand may take control) before the mouseUp.
+        pinch_active = action in (Action.PINCH_START, Action.PINCH_HOLD) or (
+            reading is not None and reading.pinch_state == "RELEASING"
+        )
         self._frame_pinching = pinch_active
+        # Slow path: the smoothed pose. Fast path: a hand seen CLOSING into a
+        # fist on the unsmoothed classifier (GestureReading.fist_closing),
+        # which stops the cursor about three frames before the smoothed pose
+        # can (config: CURSOR_FIST_*).
         pose_fist = self._freeze_on_fist and pose is Pose.FIST
-        pinch_override = pinch_active and pose_fist
+        fist_fast = self._freeze_on_fist and reading is not None and reading.fist_closing
+        pinch_override = pinch_active and (pose_fist or fist_fast)
 
         pinch_state = reading.pinch_state if reading is not None else ""
         pinch_locked = self._update_pinch_lock(pinch_state, action)
@@ -468,7 +505,7 @@ class CursorController:
 
         # Clutch debounce (arbitration) -- must run after ownership is settled
         # so a pinch released during a switch keeps working.
-        self._update_clutch(pinch_active, pose_fist)
+        self._update_clutch(pinch_active, pose_fist, fist_fast)
 
         # Comfort-zone check (uses the original active region as comfort zone).
         comfort_warning = False
@@ -831,6 +868,8 @@ class CursorController:
             clutch_label = "DISABLED_PINCH"
         elif self._clutch_active:
             clutch_label = "ACTIVE"
+        elif self._fist_fast_streak > 0:
+            clutch_label = f"ARMING(fast {self._fist_fast_streak})"
         elif self._fist_streak > 0:
             clutch_label = f"ARMING({self._fist_streak})"
         else:

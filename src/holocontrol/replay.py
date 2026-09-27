@@ -124,6 +124,10 @@ def replay(
             contact_enter_2d=profile_data["contact_enter_2d"],
             contact_exit_2d=profile_data["contact_exit_2d"],
             local_gap_enter=profile_data["local_gap_enter"],
+            # Absent from traces recorded before the interaction-model work;
+            # None falls back to the config defaults, as it did then.
+            min_pose_score=profile_data.get("min_pose_score"),
+            pose_min_margin=profile_data.get("pose_min_margin"),
         )
         if profile_data
         else None
@@ -131,13 +135,7 @@ def replay(
     mirror = bool(header.get("mirror", True))
 
     from holocontrol.app.session import Session
-    gate_header = header.get("gate") or {}
-    gate = None
-    if gate_header.get("enabled"):
-        from holocontrol.control_gate import ControlGate
-
-        gate = ControlGate(engaged=bool(gate_header.get("engage_on_start", False)))
-    session = Session(profile=profile, mirror=mirror, button_enabled=True, gate=gate)
+    session = Session(profile=profile, mirror=mirror, button_enabled=True)
     cursor = FakeCursor()
     points_per_unit = float(
         header.get("config", {}).get(
@@ -155,8 +153,6 @@ def replay(
         dt = float(record.get("dt", 1.0 / 30.0))
 
         hands = hands_from_record(record)
-        if gate is not None and (record.get("gate") or {}).get("toggled_before"):
-            gate.toggle()
         sf = session.step(hands, t, dt, seq, cursor_position=cursor.position())
         metrics.observe(sf)
         readings = sf.readings
@@ -209,6 +205,12 @@ def replay(
         if sf.emergency:
             result.events.append(ReplayEvent(seq, t, "EMERGENCY_UP", sf.emergency))
             result.count("emergency_up")
+            if sf.button_event == "LEFT_DOWN":
+                # Must be impossible (Session drops a START on an emergency
+                # frame); a live run would have posted UP then DOWN here.
+                result.mismatches.append(
+                    f"seq {seq}: LEFT_DOWN on an emergency frame ({sf.emergency})"
+                )
             continue
 
         if sf.button_event == "LEFT_DOWN":

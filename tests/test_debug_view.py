@@ -230,9 +230,10 @@ def test_pinch_lines_are_shown_in_virtual_mode():
     assert "PINCH ST    HOLD" in drawn
 
 
-def test_the_control_banner_is_never_covered_by_a_text_panel():
-    """The banner says who has the mouse (ARMED / ACTIVE / ...). Panels used
-    to start at y=0 and draw their text over it."""
+def test_the_real_mouse_banner_is_never_covered_by_a_text_panel():
+    """The banner says what the hand is doing to the real mouse (TRACKING /
+    CLUTCH / PRESSED / NO_HAND). Panels used to start at y=0 and draw their
+    text over it."""
     from holocontrol.cursor.types import CursorSnapshot, VirtualScreenPoint
     from holocontrol.vision import debug_view as dv
 
@@ -248,12 +249,12 @@ def test_the_control_banner_is_never_covered_by_a_text_panel():
     try:
         DebugView().draw(
             _make_frame(), [], {}, 30.0, 10.0, 1.0, cursor=cursor, cursor_debug=True, button_enabled=True,
-            gate_active=True, control_state="ARMED", gate_output_allowed=False, gate_hint="pinch to activate",
+            real_banner=True, interaction="CLUTCH",
         )
     finally:
         dv.cv2.putText = real_put_text
-    banner = [t for t, _ in drawn if t.startswith("ARMED")]
+    banner = [t for t, _ in drawn if t.startswith("REAL MOUSE  CLUTCH")]
     assert banner
     for text, y in drawn:
-        if not text.startswith("ARMED"):
+        if not text.startswith("REAL MOUSE"):
             assert y > dv._BANNER_HEIGHT, f"{text!r} drawn inside the banner at y={y}"

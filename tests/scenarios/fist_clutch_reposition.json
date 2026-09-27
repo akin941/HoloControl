@@ -1,0 +1,19 @@
+{
+  "name": "fist_clutch_reposition",
+  "fps": 30,
+  "hand": "RIGHT",
+  "clutch": true,
+  "steps": [
+    {"op": "hold", "pose": "open_palm", "at": [0.4, 0.5], "frames": 8},
+    {"op": "move", "pose": "open_palm", "to": [0.6, 0.5], "frames": 10},
+    {"op": "hold", "pose": "fist", "frames": 6},
+    {"op": "move", "pose": "fist", "to": [0.3, 0.5], "frames": 20},
+    {"op": "hold", "pose": "fist", "frames": 60},
+    {"op": "hold", "pose": "open_palm", "frames": 6},
+    {"op": "move", "pose": "open_palm", "to": [0.5, 0.5], "frames": 10}
+  ],
+  "expect": [
+    {"event": "CLUTCH"},
+    {"event": "UNCLUTCH"}
+  ]
+}

@@ -217,16 +217,15 @@ def _longest_fist_run(flex, sigma: float, seed: int = 3) -> int:
     return longest
 
 
-def test_a_bent_pointing_index_can_never_hold_fist_long_enough_to_disengage():
+def test_a_bent_pointing_index_never_holds_fist_for_long():
     """An index bent 50 degrees sits near the curled line, so noise can flip
-    single frames. What must never happen is a continuous FIST run as long as
-    the disengage hold: the pre-fix classifier produced a 53-frame run at
-    3 mm -- longer than the 45 frames (1.5 s) that turn control off."""
-    from holocontrol import config
-
-    disengage_frames = int(config.CONTROL_DISENGAGE_HOLD_SECONDS * 30)
+    single frames. What must never happen is a long continuous FIST run: the
+    pre-fix classifier produced a 53-frame run at 3 mm. (The fist is only a
+    clutch now, so a run would freeze the cursor rather than disarm; that the
+    clutch's fast path never fires on this pose at all is measured in
+    tests/test_fist_clutch.py.)"""
     for sigma in (0.003, 0.004):
-        assert _longest_fist_run(BENT_POINT, sigma) < disengage_frames // 2
+        assert _longest_fist_run(BENT_POINT, sigma) < 22  # 0.75 s at 30 fps
 
 
 # --------------------------------------------------------------------- #

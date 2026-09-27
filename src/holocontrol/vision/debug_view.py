@@ -105,17 +105,14 @@ class DebugView:
         drag_gate_engaged: bool = False,
         drag_suppressed: int = 0,
         click_seq_label: str = "NONE",
-        primed: bool = False,
+        dbl_window_open: bool = False,
         click_state: int = 1,
         click_last_clean_age_ms: float = 0.0,
         dbl_reason: str = "FIRST_CLICK",
         dbl_age_ms: float = 0.0,
         dbl_distance: float = 0.0,
-        gate_active: bool = False,
-        control_state: str = "ACTIVE",
-        gate_output_allowed: bool = True,
-        gate_progress: float = 0.0,
-        gate_hint: str = "",
+        real_banner: bool = False,
+        interaction: str = "NO_HAND",
         right_button_enabled: bool = False,
         right_button_state: str = "UP",
         right_button_last_event: str = "NONE",
@@ -131,14 +128,13 @@ class DebugView:
         pinch_diag: tuple[str, ...] = (),
     ) -> np.ndarray:
         frame = _display_canvas(frame)
-        # Text panels start below the control banner so the one indicator
-        # that must stay readable (who has the mouse) is never covered.
-        self._panel_top = _BANNER_HEIGHT if gate_active else 0
+        # Text panels start below the banner so the one indicator that must
+        # stay readable (what the hand is doing to the real mouse) is never
+        # covered.
+        self._panel_top = _BANNER_HEIGHT if real_banner else 0
         annotated = self._draw_hands(frame, hands, readings)
-        if gate_active:
-            annotated = self._draw_control_banner(
-                annotated, control_state, gate_output_allowed, gate_progress, gate_hint
-            )
+        if real_banner:
+            annotated = self._draw_interaction_banner(annotated, interaction)
         self._note_gesture_change(readings)
         annotated = self._draw_cursor(
             annotated, hands, cursor, readings, cursor_debug, cursor_latency_ms,
@@ -155,7 +151,7 @@ class DebugView:
             drag_gate_engaged=drag_gate_engaged,
             drag_suppressed=drag_suppressed,
             snap_count=snap_count,
-            primed=primed,
+            dbl_window_open=dbl_window_open,
             click_seq_label=click_seq_label,
             click_state=click_state,
             click_last_clean_age_ms=click_last_clean_age_ms,
@@ -183,37 +179,21 @@ class DebugView:
 
     # ------------------------------------------------------------------ #
 
-    def _draw_control_banner(
-        self,
-        frame: np.ndarray,
-        control_state: str,
-        output_allowed: bool,
-        progress: float,
-        hint: str,
-    ) -> np.ndarray:
-        """A full-width banner naming the engage/disengage state.
+    def _draw_interaction_banner(self, frame: np.ndarray, interaction: str) -> np.ndarray:
+        """A full-width banner naming what the hand is doing to the real mouse.
 
-        This is the one indicator that must be unmissable: real OS output
-        is only ever active while it reads ACTIVE, and the whole
-        point of the gate is that the user always knows which state they are
-        in without having to infer it from cursor behavior.
+        Drawn whenever real output (or its dry run) is on. There is no
+        activation state (docs/analysis/INTERACTION_MODEL.md): a visible
+        non-fist hand moves the cursor, so the banner says so plainly.
         """
         _, width = frame.shape[:2]
-        bar_h = _BANNER_HEIGHT
-        if output_allowed:
-            color = (60, 180, 60)
-        elif control_state in ("ARMED", "ARMING"):
-            color = (30, 140, 220)  # BGR amber: armed, not yet in control
-        else:
-            color = (60, 60, 200)
-        cv2.rectangle(frame, (0, 0), (width, bar_h), color, -1)
-        label = f"{control_state}"
+        color = _BANNER_COLORS.get(interaction, (90, 90, 90))
+        cv2.rectangle(frame, (0, 0), (width, _BANNER_HEIGHT), color, -1)
+        label = f"REAL MOUSE  {interaction}"
+        hint = _BANNER_HINTS.get(interaction, "")
         if hint:
             label += f"  -  {hint}"
         cv2.putText(frame, label, (10, 24), _FONT, 0.65, (255, 255, 255), 2, cv2.LINE_AA)
-        if 0.0 < progress < 1.0:
-            bar_w = int(width * progress)
-            cv2.rectangle(frame, (0, bar_h - 4), (bar_w, bar_h), (255, 255, 255), -1)
         return frame
 
     def _draw_hands(
@@ -419,7 +399,7 @@ class DebugView:
         drag_gate_engaged: bool = False,
         drag_suppressed: int = 0,
         click_seq_label: str = "NONE",
-        primed: bool = False,
+        dbl_window_open: bool = False,
         click_state: int = 1,
         click_last_clean_age_ms: float = 0.0,
         dbl_reason: str = "FIRST_CLICK",
@@ -547,7 +527,7 @@ class DebugView:
                 drag_gate_engaged=drag_gate_engaged,
                 drag_suppressed=drag_suppressed,
                 snap_count=snap_count,
-                primed=primed,
+                dbl_window_open=dbl_window_open,
                 click_seq_label=click_seq_label,
                 click_state=click_state,
                 click_last_clean_age_ms=click_last_clean_age_ms,
@@ -595,7 +575,7 @@ class DebugView:
         drag_gate_engaged: bool = False,
         drag_suppressed: int = 0,
         click_seq_label: str = "NONE",
-        primed: bool = False,
+        dbl_window_open: bool = False,
         click_state: int = 1,
         click_last_clean_age_ms: float = 0.0,
         dbl_reason: str = "FIRST_CLICK",
@@ -710,13 +690,15 @@ class DebugView:
             )
             lines.append(f"EMERG UP    {button_emergency_count}")
             lines.append(f"SNAPS       {snap_count}")
-            lines.append(f"PRIMED      {'YES' if primed else 'no'}")
             lines.append(f"CLICK SEQ   {click_seq_label}")
             lines.append(f"CLICK STATE {click_state}")
             lines.append(f"CLEAN CLICK {click_last_clean_age_ms:.0f} ms ago")
             lines.append(f"DBL REASON  {dbl_reason}")
             lines.append(f"DBL GAP     {dbl_age_ms:.0f} ms / {dbl_distance:.0f} pt")
-            lines.append(f"DBL WINDOW  {config.CURSOR_DOUBLE_CLICK_WINDOW_SECONDS:.2f} s")
+            lines.append(
+                f"DBL WINDOW  {config.CURSOR_DOUBLE_CLICK_WINDOW_SECONDS:.2f} s "
+                f"({'open' if dbl_window_open else 'closed'})"
+            )
         if right_button_enabled:
             lines.append("--- BUTTON OUTPUT (RIGHT) ---")
             lines.append(f"STATE       {right_button_state}")
@@ -756,6 +738,21 @@ def _display_canvas(frame: np.ndarray) -> np.ndarray:
 
 
 _BANNER_HEIGHT = 34
+# BGR, one per SessionFrame.interaction (the HUD mirrors this palette).
+_BANNER_COLORS = {
+    "TRACKING": (60, 180, 60),
+    "PRESSED": (230, 130, 70),
+    "CLUTCH": (30, 140, 220),
+    "NO_HAND": (120, 120, 120),
+    "TRACKING_OFF": (60, 60, 200),
+}
+_BANNER_HINTS = {
+    "TRACKING": "open hand moves the cursor",
+    "PRESSED": "button down",
+    "CLUTCH": "fist: cursor frozen",
+    "NO_HAND": "no hand",
+    "TRACKING_OFF": "hand tracking off",
+}
 
 
 def _draw_text_columns(

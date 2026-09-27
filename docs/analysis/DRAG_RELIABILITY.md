@@ -1,5 +1,11 @@
 # Drag reliability: why a held pinch dropped, and what keeps it held now
 
+> Update 2026-09-27: the activation gate this note mentions (the fist
+> "disengage" hold, fix 6) no longer exists; a fist is only a clutch
+> (`INTERACTION_MODEL.md`). A click (a pinch that has not moved more than
+> 25 pt) now releases on its 2nd open frame; a drag keeps the release
+> confirmation described here.
+
 ## The report
 
 In virtual mode, the user pinched to "grab" and moved their hand to drag.

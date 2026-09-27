@@ -2,7 +2,7 @@
 
 Covers the pure ScrollController (banking, arming, cap, reset, horizontal
 gating, direction convention), the cursor-suppression wiring, Session-level
-safety (never while a button is down or disengaged), and the backend's own
+safety (never while a button is down), and the backend's own
 independent cap enforcement.
 """
 
@@ -10,7 +10,6 @@ from __future__ import annotations
 
 from holocontrol.app.outputs import DryRunScrollOutput
 from holocontrol.app.session import Session
-from holocontrol.control_gate import ControlGate
 from holocontrol.cursor.controller import CursorController
 from holocontrol.gestures.state_machine import HandGestureTracker
 from holocontrol.gestures.types import CalibrationProfile
@@ -214,26 +213,6 @@ def test_no_scroll_while_a_button_is_held():
         frames.append(f)
 
     assert all(f.scroll_lines_y == 0.0 and f.scroll_lines_x == 0.0 for f in frames)
-
-
-def test_no_scroll_while_disengaged():
-    gate = ControlGate(engaged=False)
-    session = Session(scroll_enabled=True, gate=gate, profile=_profile_all_calibrated())
-    open_hand = FingerStates()
-    t = 0.0
-    frames = []
-    for _ in range(6):
-        t += 1 / 30
-        frames.append(session.step([_hand_thumb_near_ring(open_hand, close=False)], t, 1 / 30))
-    for _ in range(20):
-        t += 1 / 30
-        frames.append(session.step([_hand_thumb_near_ring(open_hand, close=True)], t, 1 / 30))
-    assert all(f.scroll_lines_y == 0.0 and f.scroll_lines_x == 0.0 for f in frames)
-    # Whether the gate reports DISENGAGED or the still-not-output-allowed
-    # ENGAGING (an open palm held still starts the engage countdown) is
-    # incidental; what matters here is output_allowed stayed False the
-    # whole time, since that alone is what must gate scrolling.
-    assert all(not f.output_allowed for f in frames)
 
 
 def test_backend_enforces_the_cap_independently():

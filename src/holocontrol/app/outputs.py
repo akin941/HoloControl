@@ -458,20 +458,17 @@ class RealOutput:
         happen before the press; the emergency release runs before scroll so
         a button release is never delayed behind a scroll post.
 
-        ``frame.output_allowed`` (the control gate, T17) gates movement here:
-        the virtual cursor in ``frame.cursor`` keeps updating regardless, but
-        no delta reaches the real backend while the gate is closed.  Button
-        events and the snap are already suppressed at the source -- Session
-        never emits them while the gate is closed -- so only movement needs
-        the check here.
+        There is no activation gate (docs/analysis/INTERACTION_MODEL.md):
+        movement is governed by the cursor_move capability inside ``move``,
+        and buttons by mouse_buttons at the source (Session) and in
+        ``press``/``release``.
         """
         # 1. Movement (through drag gate when button is down). T19: there is
         # no right-drag event, so movement is fully suppressed -- not just
         # drag-gated -- while the right button is down, so a context menu
         # opens exactly where the user aimed instead of sliding away.
         if (
-            frame.output_allowed
-            and frame.cursor.movement_state == "MOVING"
+            frame.cursor.movement_state == "MOVING"
             and frame.right_button_state != "DOWN"
         ):
             dragged = frame.button_state == "DOWN"
@@ -510,13 +507,15 @@ class RealOutput:
         if frame.snapped and frame.snap_to is not None:
             self.snap(frame.snap_to)
 
-        # 5. Button edge events
-        if frame.button_event == "LEFT_DOWN":
+        # 5. Button edge events. Never a press on a frame that released in
+        # an emergency (Session already guarantees this; defence in depth,
+        # since UP-then-DOWN here would leave the OS button held).
+        if frame.button_event == "LEFT_DOWN" and not frame.emergency:
             self.press(frame.click_state)
         elif frame.button_event == "LEFT_UP":
             self.release(frame.click_state)
 
-        if frame.right_button_event == "LEFT_DOWN":
+        if frame.right_button_event == "LEFT_DOWN" and not frame.emergency:
             # ButtonEvent has no separate RIGHT_DOWN/UP member: T19 reuses
             # the same enum for the right ButtonController, so its event
             # strings are still "LEFT_DOWN"/"LEFT_UP" even though this is

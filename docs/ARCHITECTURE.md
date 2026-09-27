@@ -57,15 +57,23 @@ OpenCV.
 **Pinch action** (`gestures/state_machine._PinchStateMachine`):
 `UNARMED -> FAR_ARMED -> CLOSING -> PINCHED -> HOLD -> RELEASING -> FAR_ARMED`.
 A frame counts as contact only when `contact_2d < ENTER` **and**
-`local_gap < LOCAL_ENTER`. FAR_ARMED needs `PINCH_ACTION_CONFIRM_FRAMES` (3)
-contact frames plus a decreasing trajectory to enter CLOSING; CLOSING needs
-3 more to emit `PINCH_START`. HOLD needs `PINCH_HOLD_EXIT_CONFIRM_FRAMES` (2)
-frames above EXIT to enter RELEASING, which needs 3 non-contact frames to
-emit `PINCH_RELEASE`. FIST and TWO_FINGER poses block arming.
+`local_gap < LOCAL_ENTER`. Frame counts are per channel
+(`docs/analysis/INTERACTION_MODEL.md`). The index channel (left button):
+CLOSING on the first contact frame (with a decreasing trajectory),
+`PINCH_START` on the second CONSECUTIVE one (any other frame drops back to
+FAR_ARMED); RELEASING on the first not-held frame and `PINCH_RELEASE` on the
+second, unless the pinch has become a drag (cursor moved > 25 pt), which
+keeps the drag-grade 2 + 3 frames. The middle and ring channels keep
+`PINCH_ACTION_CONFIRM_FRAMES` (3) + 3 to start and
+`PINCH_HOLD_EXIT_CONFIRM_FRAMES` (2) + 3 to release. A fist (smoothed or
+unsmoothed) and TWO_FINGER block arming; the index START waits while a
+sibling channel reads a closer contact.
 
 **Cursor arbitration**: active pinch > FIST clutch > normal tracking.
-Clutch arms after 4 FIST frames, releases after 2 non-FIST frames, and the
-first frame after any rebaseline is a zero-delta frame (no jump).
+The clutch engages after 4 smoothed-FIST frames, or after 2 frames of a hand
+seen closing into a fist on the unsmoothed pose (`fist_closing`); it releases
+after 2 frames with neither, and the first frame after any rebaseline is a
+zero-delta frame (no jump). A fist is only a clutch.
 
 **Real output arming**: UNARMED until 2 consecutive MOVING frames with a
 non-zero delta; the real cursor's current position is the baseline.
@@ -89,22 +97,21 @@ and `CURSOR_DOUBLE_CLICK_MAX_DISTANCE_POINTS` (60 pt) of a clean first click
 `CURSOR_CLICK_CLEAN_MAX_DISTANCE_POINTS`, 25 pt, while the button was down),
 the cursor is warped to the first click position before posting DOWN(2).
 
-**Priming**: after a clean click, `PINCH_ACTION_CONFIRM_FRAMES` (3) drops to
-`PINCH_PRIMED_CONFIRM_FRAMES` (2) while a second click is pending inside the
-double-click window. The release edge is unchanged.
 
 ## 4. Latency budget (30 fps camera, ~33 ms/frame)
 
 | Stage | Frames | Time |
 |-------|--------|------|
 | Camera + MediaPipe detect | ~1 | 20–40 ms |
-| Contact -> `PINCH_START` (standard) | 6 | ~200 ms |
-| Contact -> `PINCH_START` (primed) | 4 | ~130 ms |
-| Release -> `PINCH_RELEASE` | 5 | ~170 ms |
+| Contact -> `PINCH_START` (index) | 2 | ~33 ms after the first contact frame |
+| Release -> `PINCH_RELEASE` (index click) | 2 | ~33 ms after the first open frame |
+| Release -> `PINCH_RELEASE` (index drag; middle, ring) | 5 | ~133 ms after the first open frame |
+| Fist seen closed -> clutch (fast path) | 2 | ~33 ms |
 | Real-output arming after hand appears | 2 | ~70 ms |
 
-Any interaction that needs two pinches pays the pinch cycle twice. See
-`docs/analysis/DOUBLE_CLICK.md`.
+Any interaction that needs two pinches pays the pinch cycle twice; the
+shortest DOWN -> DOWN is now 4 frames (133 ms at 30 fps). See
+`docs/analysis/INTERACTION_MODEL.md`.
 
 ## 5. Trace and replay path
 
@@ -143,7 +150,7 @@ Camera(s) ───▶    │ Perception: hands (+ face later)            │  n
                   │ Session (pure, replayable)                  │
                   │  gestures -> cursor -> intents               │   Trace recorder / replay
                   │  emits Intent events: Move, Down, Up, Drag,  │◀──▶ (JSONL, numbers only)
-                  │  Scroll, Gesture(name), Engage/Disengage     │
+                  │  Scroll, Gesture(name)                       │
                   └───────────────┬────────────────────────────┘
                                   ▼
                   ┌────────────────────────────────────────────┐

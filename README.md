@@ -51,19 +51,24 @@ uv run holocontrol --cursor-debug --pinch-profile pinch_profile_v2.json
 uv run holocontrol --cursor-debug --real-cursor --real-left-button --pinch-profile pinch_profile_v2.json
 ```
 
+There is no activation step: with real output on, a visible hand controls
+the pointer at once (the banner reads `REAL MOUSE TRACKING`).
+
 | Gesture | What it does |
 |---|---|
-| Hold an open palm still ~1.5 s | **Arm** (banner turns amber: ARMED) |
-| Then pinch within 2.5 s | **Activate** (ACTIVE). This pinch is never a click: open your fingers, then pinch again to click |
-| Hold a fist ~1.5 s | Disarm |
-| Take your hand out of view for 3 s | Disarms automatically |
-| Move an open hand | Move the cursor |
-| Thumb + index touch, then open | Left click |
-| The same twice, quickly | Double-click |
+| Move an open (non-fist) hand | Move the cursor |
+| Thumb + index touch | Left button DOWN; open = UP. So touch-and-open is a click |
+| The same twice, quickly | Double-click (two ordinary click cycles; macOS pairs them) |
 | Thumb + index held, move the hand | Drag |
+| Fist | **Clutch**: the cursor stops at once and stays put while you move the fist anywhere; open the hand to continue from there. It means nothing else, however long you hold it |
 | Thumb + middle | Right click (`--real-right-button`) |
 | Thumb + ring held, move up/down | Scroll (`--real-scroll`) |
 | `q` / `Esc` in the window, or Ctrl-C | Quit (any held button is released first) |
+
+To stop real output without quitting, take your hand out of view: the cursor
+stops at once and a held button is released within 0.15 s. With
+`--control-server` you can also switch off `cursor_move` / `mouse_buttons`
+on its page.
 
 ### If a pose is misread
 
@@ -279,7 +284,8 @@ Full audit (telemetry, dependency verification, etc.) lives in
 | `CLAUDE.md` | Project guide for engineers (architecture summary, invariants, conventions) |
 | `docs/ARCHITECTURE.md` | End-to-end pipeline and module responsibilities |
 | `docs/ROADMAP.md` | What is next and why |
-| `docs/analysis/DOUBLE_CLICK.md` | Why two pinches do not become a double-click without compensation |
+| `docs/analysis/INTERACTION_MODEL.md` | The interaction model (move / pinch = button / fist = clutch), its latencies and the double-click root cause |
+| `docs/analysis/DOUBLE_CLICK.md` | The original double-click analysis (resolved; see INTERACTION_MODEL.md) |
 | `docs/reports/` | Historical engineering reports (one per phase) |
 
 ## License / attribution

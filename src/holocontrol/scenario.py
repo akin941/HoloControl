@@ -62,9 +62,9 @@ class Scenario:
     steps: list[ScenarioStep]
     expect: list[dict[str, Any]]
     allow_extra: bool = False
-    gate: bool = False
-    """Run behind the activation gate (DISARMED -> ARMED -> ACTIVE). The
-    timeline then also records ARMED / ACTIVATED / DISARMED events."""
+    clutch: bool = False
+    """Also record the fist clutch in the timeline: CLUTCH when the cursor
+    freezes, UNCLUTCH when it is released (docs/analysis/INTERACTION_MODEL.md)."""
 
     @classmethod
     def from_json(cls, text: str) -> Scenario:
@@ -91,7 +91,7 @@ class Scenario:
             steps=steps,
             expect=expect,
             allow_extra=bool(data.get("allow_extra", False)),
-            gate=bool(data.get("gate", False)),
+            clutch=bool(data.get("clutch", False)),
         )
 
     @classmethod
@@ -217,10 +217,9 @@ class _Generator:
     def _gen_pinch(self, f: dict[str, Any]) -> list[list[Hand]]:
         n_close = int(f.get("close_frames", 4))
         n_hold = int(f.get("hold_frames", 6))
-        # 8, not 4: RELEASING needs PINCH_HOLD_EXIT_CONFIRM_FRAMES (2) frames
-        # above EXIT plus PINCH_ACTION_CONFIRM_FRAMES (3, or 2 primed) more
-        # non-contact frames before PINCH_RELEASE fires -- fewer than ~5-6
-        # "open" frames can silently leave a scenario's pinch stuck HOLD.
+        # 8 open frames: a pinch that has become a drag keeps the drag-grade
+        # release (PINCH_HOLD_EXIT_CONFIRM_FRAMES + PINCH_ACTION_CONFIRM_FRAMES
+        # = 5 open frames before PINCH_RELEASE); a click needs only 2.
         n_open = int(f.get("open_frames", 8))
         at = f.get("at")
         jitter = f.get("jitter")
@@ -320,13 +319,8 @@ def _format_event(e: dict[str, Any]) -> str:
 
 
 def run_scenario(scenario: Scenario, *, profile=None) -> ScenarioResult:
-    gate = None
-    if scenario.gate:
-        from holocontrol.control_gate import ControlGate
-
-        gate = ControlGate()
-    session = Session(profile=profile, mirror=False, button_enabled=True, gate=gate)
-    last_state = ""
+    session = Session(profile=profile, mirror=False, button_enabled=True)
+    clutched = False
     cursor = _FakeCursor()
     events: list[dict[str, Any]] = []
 
@@ -341,15 +335,11 @@ def run_scenario(scenario: Scenario, *, profile=None) -> ScenarioResult:
         if sf.snapped and sf.snap_to is not None:
             cursor.warp_to(*sf.snap_to)
 
-        if gate is not None:
-            if sf.control_state == "ARMED" and last_state != "ARMED":
-                events.append({"seq": seq, "t": t, "event": "ARMED"})
-            if sf.gate_activated:
-                events.append({"seq": seq, "t": t, "event": "ACTIVATED",
-                               "consumed": list(sf.consumed_pinches)})
-            if sf.disarm_reason:
-                events.append({"seq": seq, "t": t, "event": "DISARMED", "reason": sf.disarm_reason})
-            last_state = sf.control_state
+        if scenario.clutch:
+            now_clutched = sf.interaction == "CLUTCH"
+            if now_clutched != clutched:
+                events.append({"seq": seq, "t": t, "event": "CLUTCH" if now_clutched else "UNCLUTCH"})
+            clutched = now_clutched
 
         if sf.emergency:
             events.append({"seq": seq, "t": t, "event": "EMERGENCY_UP", "reason": sf.emergency})

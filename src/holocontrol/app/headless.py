@@ -80,20 +80,40 @@ def format_pinch_diag(frame: Any, metrics: Any) -> tuple[str, ...]:
     )
 
 
-def format_gate_diag(frame: Any, metrics: Any) -> tuple[str, ...]:
-    """One overlay line for the activation gate (cursor-debug panel only)."""
-    state = frame.control_state
-    detail = ""
-    if state == "ARMED":
-        detail = f"confirm {frame.confirm_remaining:.1f}s"
-    elif state == "ARMING":
-        detail = f"dwell {frame.gate_progress * 100:.0f}%"
-    elif frame.hand_lost_for > 0:
-        detail = f"no hand {frame.hand_lost_for:.1f}s"
-    consumed = f" consumed {','.join(frame.consumed_pinches)}" if frame.consumed_pinches else ""
-    last = metrics.last_disarm_reason
+_INTERACTION_HINTS = {
+    "NO_HAND": "no hand: nothing is controlled",
+    "TRACKING": "open hand moves the cursor",
+    "CLUTCH": "fist: cursor frozen, reposition freely",
+    "PRESSED": "pinch held: button down",
+    "TRACKING_OFF": "hand tracking is off",
+}
+
+
+def interaction_hint(state: str) -> str:
+    """One short line for the HUD describing the current interaction."""
+    return _INTERACTION_HINTS.get(state, "")
+
+
+def format_interaction_diag(frame: Any, metrics: Any) -> tuple[str, ...]:
+    """Overlay lines for the interaction model: clutch and click timing.
+
+    Numbers are measured by SessionMetrics from the frames themselves, so
+    they mean the same in virtual mode, dry run and real output.
+    """
+    state = frame.interaction
+    if frame.index_dragging:
+        state += " (drag)"
+    fist = "  fist" if frame.fist_now else ""
     return (
-        f"GATE        {state} {detail}{consumed}".rstrip(),
-        f"GATE LOG    armed {metrics.arms}  active {metrics.activations}  "
-        f"disarms {sum(metrics.disarms.values())}" + (f"  last: {last}" if last else ""),
+        f"HAND        {state}{fist}",
+        f"CLUTCH      n {metrics.clutches}  freeze {_p50(metrics.clutch_latency_ms)}",
+        f"PINCH TIME  down {_p50(metrics.press_confirm_ms)}  "
+        f"up {_p50(metrics.release_confirm_ms)}",
     )
+
+
+def _p50(values: list[float]) -> str:
+    if not values:
+        return "-"
+    ordered = sorted(values)
+    return f"{ordered[len(ordered) // 2]:.0f} ms"

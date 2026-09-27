@@ -54,7 +54,7 @@ with a click they did not intend. Later, the system also *sees the user*
 | 1 | No recorded real-camera **validation**. Every test uses synthetic hands. | Gesture *quality* (FP/FN, latency) is unmeasured; bugs like double-click are debugged blind. |
 | 2 | `app/loop.py` is still a single 544-line function with duplicated button/click/emergency logic. | Hard to test, hard to add a second output (scroll, face), impossible to embed in an app shell. (T16 fixes this) |
 | 3 | Debug overlay is the only UI (OpenCV window), config is a constants module, profiles are loose JSON files in the repo root. | Not usable by anyone but the developer. (M4 fixes this) |
-| 4 | Gesture latency budget is high: 6 frames to `PINCH_START` standard, 4 primed (~200/130 ms per pinch cycle at 30 fps, more at real pipeline fps). | Double-click and fast interactions feel laggy or fail. |
+| 4 | ~~Gesture latency budget is high: 6 frames to `PINCH_START` standard, 4 primed (~200/130 ms per pinch cycle at 30 fps, more at real pipeline fps).~~ Resolved 2026-09-27: 2 frames each edge for the index pinch (`docs/analysis/INTERACTION_MODEL.md`). | Double-click and fast interactions feel laggy or fail. |
 | 5 | Phase reports (12 files, ~3,000 lines) live in `docs/reports/`; the README mixes user docs with security audit prose. | Newcomers cannot find the current truth. (T15 fixed) |
 | 6 | ~~No lint / type check / CI / changelog / versioning.~~ | **Fixed**: ruff, mypy, macOS CI, and CHANGELOG.md are in place. |
 | 7 | Pose scores (POINT/FIST/OPEN_PALM/TWO_FINGER) use hard gates at fixed angles and ~10 hand-tuned constants; only pinch has calibration. | Pose-based gestures (scroll, pause) will be flaky until measured. (T18 fixes this) |
@@ -111,7 +111,7 @@ Acceptance (real camera, measured via trace): double-click success >= 90% in 20 
 
 - ~~**Right-click**: thumb–middle pinch (features `middle_pinch_*` already exist; add to the FSM as a second action channel with its own calibration stage).~~ **DONE** (T19)
 - ~~**Scroll**: pinch-hold with TWO_FINGER pose, or fist-hold and move; decide with a short user study via traces. Posts `kCGEventScrollWheel` (new event type: roadmap decision + safety review).~~ **DONE** (T20; thumb-to-ring pinch drives it, not the TWO_FINGER/fist alternatives originally floated here — see decision record below)
-- ~~**Engage / disengage**: open-palm hold for 1 s toggles control on/off, with an on-screen HUD state so the user knows when the camera is "live".~~ **DONE** (T17, `control_gate.py`)
+- ~~**Engage / disengage**: open-palm hold for 1 s toggles control on/off, with an on-screen HUD state so the user knows when the camera is "live".~~ **DONE** (T17), then **REMOVED** 2026-09-27 by owner decision: no activation step; the fist is only a clutch and the capabilities stop output (`docs/analysis/INTERACTION_MODEL.md`)
 - ~~**Pose calibration**: extend the calibration CLI with POINT / FIST / OPEN_PALM stages and derive the hard gates in `geometry.py` from data.~~ **DONE** (T18)
 - ~~Replace the OpenCV window with a small native transparent HUD (state, cursor mode, warnings) so the app can run without a preview.~~ **DONE** (T21, `platform/macos_hud.py`; the OpenCV window itself stays available under `--cursor-debug`, `--headless` is what removes it)
 

@@ -149,7 +149,7 @@ def build_frame_record(
     cursor,
     real_frame=None,
     button=None,
-    gate=None,
+    interaction=None,
     face=None,
 ) -> dict[str, Any]:
     """Assemble one frame record from the pipeline objects.
@@ -171,6 +171,8 @@ def build_frame_record(
     gesture_records = {
         label: {
             "pose": r.pose.value,
+            "pose_instant": r.pose_instant.value,
+            "fist_now": bool(r.fist_now),
             "action": r.action.value,
             "pinch_state": r.pinch_state,
             "contact_2d": float(r.pinch_contact_2d),
@@ -221,8 +223,8 @@ def build_frame_record(
         }
     if button is not None:
         record["button"] = button
-    if gate is not None:
-        record["gate"] = gate
+    if interaction is not None:
+        record["interaction"] = interaction
     if face is not None:
         # T29: numbers only, and only ever reached when the caller has
         # BOTH --trace and --trace-face -- the default trace never calls

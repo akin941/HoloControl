@@ -19,9 +19,10 @@ import numpy as np
 
 from holocontrol import config
 from holocontrol.app.headless import (
-    format_gate_diag,
+    format_interaction_diag,
     format_pinch_diag,
     format_status_line,
+    interaction_hint,
     make_stop_signal_handler,
     print_status_line,
 )
@@ -64,8 +65,6 @@ def run_loop(
     real_right_click: bool = False,
     real_scroll: bool = False,
     trace_path: str | None = None,
-    control_gate_enabled: bool = True,
-    engage_on_start: bool = False,
     source_kind: str = "camera",
     source_path: str | None = None,
     source_fps: float = 30.0,
@@ -184,8 +183,10 @@ def run_loop(
 
     if headless:
         print(
-            "HEADLESS MODE: no preview window. Hold an open palm still to arm, "
-            "then pinch to activate; hold a fist to disarm. Ctrl-C to quit."
+            "HEADLESS MODE: no preview window. Move an open hand to move the cursor, "
+            "pinch to click or drag, make a fist to clutch. To stop, take your "
+            "hand out of view (a held button is released within 0.15 s); "
+            "Ctrl-C to quit."
         )
 
     last_status_print_t = 0.0
@@ -194,20 +195,6 @@ def run_loop(
     real_driver = None
     real_backend = None
     real_mode_active = real_cursor or real_cursor_dry_run
-
-    # T17: the control gate is only meaningful when real output could ever
-    # be posted -- a virtual-only debug session has no mouse to hand over,
-    # so it never gates anything and the banner never draws.
-    gate = None
-    last_gate_state = ""
-    # A keyboard toggle happens between frames; the next frame's trace record
-    # carries it so replay can apply it at the same point.
-    gate_toggled_since_last_frame = False
-    gate_active = control_gate_enabled and real_mode_active
-    if gate_active:
-        from holocontrol.control_gate import ControlGate
-
-        gate = ControlGate(engaged=engage_on_start)
 
     # -- T21: always-on-top status HUD --------------------------------------
     # Default: on in headless mode with real output (that combination is
@@ -248,7 +235,6 @@ def run_loop(
         button_enabled=real_left_click,
         right_button_enabled=real_right_click,
         scroll_enabled=real_scroll,
-        gate=gate,
         capabilities=capabilities,
     )
     if real_mode_active:
@@ -397,15 +383,15 @@ def run_loop(
             trace_path,
             header={
                 "mirror": mirror_preview,
-                # Replay rebuilds the same activation gate from this, so a
-                # consumed confirmation pinch is not replayed as a click;
-                # keyboard toggles ride on the following frame's gate record.
-                "gate": {"enabled": gate_active, "engage_on_start": engage_on_start},
                 "profile": (
                     {
                         "contact_enter_2d": profile.contact_enter_2d,
                         "contact_exit_2d": profile.contact_exit_2d,
                         "local_gap_enter": profile.local_gap_enter,
+                        # The pose thresholds decide FIST (the clutch) and
+                        # pinch blocking, so replay needs them to match.
+                        "min_pose_score": profile.min_pose_score,
+                        "pose_min_margin": profile.pose_min_margin,
                     }
                     if profile is not None
                     else None
@@ -422,6 +408,13 @@ def run_loop(
                         "CURSOR_ANCHOR_MODE",
                         "PINCH_ACTION_CONFIRM_FRAMES",
                         "PINCH_HOLD_EXIT_CONFIRM_FRAMES",
+                        "PINCH_INDEX_ARM_FRAMES",
+                        "PINCH_INDEX_CONFIRM_FRAMES",
+                        "PINCH_INDEX_CLICK_EXIT_FRAMES",
+                        "PINCH_INDEX_CLICK_RELEASE_FRAMES",
+                        "CURSOR_FIST_CLUTCH_CONFIRM_FRAMES",
+                        "CURSOR_FIST_FAST_CONFIRM_FRAMES",
+                        "CURSOR_FIST_CLOSING_WINDOW_FRAMES",
                         "CURSOR_DOUBLE_CLICK_WINDOW_SECONDS",
                         "CURSOR_DOUBLE_CLICK_MAX_DISTANCE_POINTS",
                         "CURSOR_CLICK_CLEAN_MAX_DISTANCE_POINTS",
@@ -580,14 +573,6 @@ def run_loop(
             )
             metrics.observe(sf)
             readings = sf.readings
-            if gate_active:
-                if sf.control_state == "ARMED" and last_gate_state != "ARMED":
-                    log_event("gate", "armed")
-                if sf.gate_activated:
-                    log_event("gate", "activated", consumed=list(sf.consumed_pinches))
-                if sf.disarm_reason:
-                    log_event("gate", "disarmed", reason=sf.disarm_reason)
-                last_gate_state = sf.control_state
 
             # T30: advisory-only context signals. Runs every frame
             # regardless of whether face tracking is on -- with
@@ -714,7 +699,7 @@ def run_loop(
             drag_gate_engaged = drag_gate.engaged if drag_gate else False
             drag_suppressed = real_output.drag_suppressed
             snap_count = int(sf.snapped)  # Only 0 or 1 per frame
-            primed = (
+            dbl_window_open = (
                 session.clicks.pending_within_window(t)
                 if session.clicks is not None
                 else False
@@ -804,10 +789,9 @@ def run_loop(
                     "label_flips": metrics.label_flips,
                     "cursor_active": cursor_snapshot.active,
                     "movement_state": cursor_snapshot.movement_state,
-                    "control_state": sf.control_state,
-                    "output_allowed": sf.output_allowed,
-                    "gate_progress": round(sf.gate_progress, 2),
-                    "gate_hint": sf.gate_hint,
+                    "interaction": sf.interaction,
+                    "fist_now": sf.fist_now,
+                    "index_dragging": sf.index_dragging,
                     "button_state": button_state_label,
                     "click_state": current_click_state,
                     "double_click_reason": dbl_reason,
@@ -873,7 +857,7 @@ def run_loop(
                                 "drag_gate_engaged": drag_gate_engaged,
                                 "drag_suppressed": drag_suppressed,
                                 "snap": snap_count,
-                                "primed": primed,
+                                "dbl_window": dbl_window_open,
                                 "dbl_reason": dbl_reason,
                                 "dbl_age_ms": dbl_age_ms,
                                 "dbl_distance": dbl_distance,
@@ -881,26 +865,15 @@ def run_loop(
                             if session.button is not None
                             else None
                         ),
-                        gate=(
-                            {
-                                "state": sf.control_state,
-                                "output_allowed": sf.output_allowed,
-                                "progress": sf.gate_progress,
-                                "hint": sf.gate_hint,
-                                "activated": sf.gate_activated,
-                                "confirm_remaining": sf.confirm_remaining,
-                                "hand_lost_for": sf.hand_lost_for,
-                                "disarm_reason": sf.disarm_reason,
-                                "consumed": list(sf.consumed_pinches),
-                                "toggled_before": gate_toggled_since_last_frame,
-                            }
-                            if gate_active
-                            else None
-                        ),
+                        interaction={
+                            "state": sf.interaction,
+                            "fist_now": sf.fist_now,
+                            "index_dragging": sf.index_dragging,
+                            "pinch_travel": sf.pinch_travel_points,
+                        },
                         face=(face_reading if trace_face else None),
                     )
                 )
-            gate_toggled_since_last_frame = False
 
             annotated = renderer.draw(
                 display_frame,
@@ -931,18 +904,15 @@ def run_loop(
                 drag_gate_engaged=drag_gate_engaged,
                 drag_suppressed=drag_suppressed,
                 snap_count=snap_count,
-                primed=primed,
+                dbl_window_open=dbl_window_open,
                 click_seq_label=click_seq_label,
                 click_state=current_click_state,
                 click_last_clean_age_ms=click_last_clean_age_ms,
                 dbl_reason=dbl_reason,
                 dbl_age_ms=dbl_age_ms,
                 dbl_distance=dbl_distance,
-                gate_active=gate_active,
-                control_state=sf.control_state,
-                gate_output_allowed=sf.output_allowed,
-                gate_progress=sf.gate_progress,
-                gate_hint=sf.gate_hint,
+                real_banner=real_mode_active,
+                interaction=sf.interaction,
                 right_button_enabled=right_button_enabled,
                 right_button_state=right_button_state_label,
                 right_button_last_event=right_button_last_event,
@@ -955,10 +925,7 @@ def run_loop(
                 scroll_pending_y=session.scroll.pending_y if session.scroll is not None else 0.0,
                 scroll_capped=sf.scroll_capped,
                 face_active=face_tracker is not None,
-                pinch_diag=(
-                    format_pinch_diag(sf, metrics)
-                    + (format_gate_diag(sf, metrics) if gate_active else ())
-                ),
+                pinch_diag=format_pinch_diag(sf, metrics) + format_interaction_diag(sf, metrics),
             )
             renderer.show(annotated)
             key = renderer.poll_key()
@@ -966,9 +933,8 @@ def run_loop(
             if status_hud is not None:
                 with contextlib.suppress(Exception):
                     status_hud.update(
-                        state=sf.control_state if gate_active else "ACTIVE",
-                        hint=sf.gate_hint,
-                        progress=sf.gate_progress,
+                        state=sf.interaction,
+                        hint=interaction_hint(sf.interaction),
                         fps=fps_tracker.fps,
                         control_hand=cursor_snapshot.control_hand,
                         face_active=face_tracker is not None,
@@ -983,7 +949,7 @@ def run_loop(
                 if now_wall - last_status_print_t >= 0.5:
                     last_status_print_t = now_wall
                     line = format_status_line(
-                        state=sf.control_state if gate_active else "ACTIVE",
+                        state=sf.interaction,
                         fps=fps_tracker.fps,
                         hand=cursor_snapshot.control_hand,
                         clicks=button_down_count,
@@ -1003,10 +969,6 @@ def run_loop(
             elif key == ord("3"):
                 session.controller.set_anchor_mode("INDEX_MCP_HYBRID")
                 logger.info("anchor mode -> HYBRID")
-            elif key == ord(" ") and gate is not None:
-                gate.toggle()
-                gate_toggled_since_last_frame = True
-                logger.info("control gate toggled -> engaged=%s", gate.engaged)
     except KeyboardInterrupt:
         logger.info("interrupted by user")
     except Exception:
@@ -1032,11 +994,7 @@ def run_loop(
                 with contextlib.suppress(Exception):
                     logging.getLogger().removeHandler(control_ring)
 
-        # Safety: never leave the OS mouse button held on exit (any reason),
-        # and never leave the gate reporting engaged once the process is
-        # tearing down.
-        if gate is not None:
-            gate.disengage()
+        # Safety: never leave the OS mouse button held on exit (any reason).
         if session.button is not None and session.button.is_down:
             real_output.force_release(current_click_state)
             session.button.force_up()

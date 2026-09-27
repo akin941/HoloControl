@@ -47,11 +47,18 @@ def _record_pinch(eng: GestureEngine, ctrl, *, far: int = 6, closed: int = 12, o
 
 
 def _write_pinch_trace(path: Path) -> None:
-    eng = GestureEngine()
-    ctrl = CursorController()
-    frames = _record_pinch(eng, ctrl)
+    """Record exactly the way the live loop does: through Session, whose
+    drag-aware release feeds back into the gesture engine."""
+    from holocontrol.app.session import Session
+
+    session = Session(button_enabled=True)
+    far = [make_hand(FingerStates(True, True, True, True), thumb_gap=0.7)] * 6
+    closed = [
+        make_hand(FingerStates(True, False, False, False), thumb_gap=0.04, thumb_anchor="index")
+    ] * 12
     with TraceWriter(path) as tw:
-        for seq, (hand, readings, snap) in enumerate(frames):
+        for seq, hand in enumerate(far + closed + far[:1] * 8):
+            sf = session.step([hand], seq / 30.0, 1.0 / 30.0, seq, cursor_position=(960.0, 540.0))
             tw.write_frame(
                 build_frame_record(
                     seq=seq,
@@ -59,8 +66,8 @@ def _write_pinch_trace(path: Path) -> None:
                     dt=1.0 / 30.0,
                     fps=30.0,
                     hands=[hand],
-                    readings=readings,
-                    cursor=snap,
+                    readings=sf.readings,
+                    cursor=sf.cursor,
                 )
             )
 

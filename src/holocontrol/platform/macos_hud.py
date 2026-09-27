@@ -24,12 +24,14 @@ from __future__ import annotations
 import contextlib
 
 _STATE_COLORS = {
-    # Mirrors DebugView._draw_control_banner's palette (RGB 0-255, this
-    # module converts to NSColor's 0-1 float components).
-    "ACTIVE": (60, 180, 60),
-    "ARMING": (200, 160, 40),
-    "ARMED": (220, 140, 30),
-    "DISARMED": (60, 60, 200),
+    # Mirrors DebugView._draw_interaction_banner's palette (RGB 0-255, this
+    # module converts to NSColor's 0-1 float components). One per
+    # SessionFrame.interaction value; there is no activation state.
+    "TRACKING": (60, 180, 60),
+    "PRESSED": (70, 130, 230),
+    "CLUTCH": (220, 140, 30),
+    "NO_HAND": (120, 120, 120),
+    "TRACKING_OFF": (200, 60, 60),
 }
 _DEFAULT_COLOR = (90, 90, 90)
 
@@ -116,26 +118,17 @@ class MacOSHud:
         _configure_label(hint_label, AppKit, bold=False, size=11)
         content.addSubview_(hint_label)
 
-        progress = AppKit.NSProgressIndicator.alloc().initWithFrame_(AppKit.NSMakeRect(10, 8, w - 20, 4))
-        progress.setStyle_(AppKit.NSProgressIndicatorStyleBar)
-        progress.setIndeterminate_(False)
-        progress.setMinValue_(0.0)
-        progress.setMaxValue_(1.0)
-        content.addSubview_(progress)
-
         panel.orderFrontRegardless()
 
         self._panel = panel
         self._state_label = state_label
         self._hint_label = hint_label
-        self._progress = progress
 
     def update(
         self,
         *,
         state: str,
         hint: str,
-        progress: float,
         fps: float,
         control_hand: str | None,
         face_active: bool = False,
@@ -152,11 +145,6 @@ class MacOSHud:
         hand_note = f"  ({control_hand})" if control_hand else ""
         face_note = "  FACE: ON" if face_active else ""
         self._hint_label.setStringValue_(f"{hint}{hand_note}  {fps:.0f} fps{face_note}")
-
-        show_progress = 0.0 < progress < 1.0
-        self._progress.setHidden_(not show_progress)
-        if show_progress:
-            self._progress.setDoubleValue_(max(0.0, min(1.0, progress)))
 
         # No NSApplication run loop is running here (the caller drives its
         # own camera loop), so a plain attribute/property update on the view

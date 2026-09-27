@@ -255,6 +255,23 @@ class GestureReading:
     any_pinch_held: bool = False
     """Some channel (index/middle/ring) is PINCHED/HOLD/RELEASING."""
 
+    # Fist clutch fast path (docs/analysis/INTERACTION_MODEL.md).
+    pose_instant: Pose = Pose.UNKNOWN
+    """This frame's pose from the raw landmarks, classified with the same
+    scores, veto and thresholds as ``pose`` but without its temporal
+    smoothing. ``pose`` trails a change of hand shape by about three frames;
+    this one does not."""
+    fist_now: bool = False
+    """FIST by the smoothed OR the instantaneous classification. Pinch arming
+    is blocked and a curled-finger hold released on it (both safe-side
+    uses)."""
+    fist_closing: bool = False
+    """The instantaneous classification reads FIST AND this hand was open
+    (average curl under config.FIST_AVG_CURL) within the last
+    config.CURSOR_FIST_CLOSING_WINDOW_FRAMES frames: a hand that is closing
+    into a fist right now, as opposed to one sitting in a fist-like pose.
+    The clutch's fast path reads this."""
+
 
 @dataclass(frozen=True)
 class CalibrationProfile:

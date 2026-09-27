@@ -6,36 +6,62 @@ this project uses semantic versioning from 0.2.0 onward.
 ## [Unreleased]
 
 ### Changed
-- **Activation is now two-step.** An open palm held still only ARMS real
-  output; a new thumb-index pinch within 2.5 s ACTIVATES it. That confirming
-  pinch is consumed and never clicks. Holding a fist for 1.5 s disarms, and
-  so does having no hand in view for 3 s. Previously an open palm alone
-  engaged, the next pinch clicked, and control stayed on indefinitely with no
-  hand in view. States are now DISARMED / ARMING / ARMED / ACTIVE. See
-  `docs/analysis/ACTIVATION.md`.
+- **No activation step any more** (owner decision after a real dry run).
+  A visible non-fist hand moves the cursor; a pinch is the left button
+  (contact = mouseDown, release = mouseUp); a fist is only a clutch -- it
+  freezes the cursor for as long as it is held and never disarms anything.
+  The open-palm arm / confirming-pinch / fist-disarm gate, its states, the
+  SPACE toggle and the `--engage-on-start` / `--no-control-gate` flags are
+  removed. Stop output while running with the `cursor_move` /
+  `mouse_buttons` capabilities or by quitting. See
+  `docs/analysis/INTERACTION_MODEL.md`.
+- **Fast double-click.** A pinch clicks on its second contact frame (was the
+  sixth) and a click releases on its second open frame (was the fifth), so
+  two quick pinches become two click cycles and macOS sees a double-click.
+  Measured on the owner's real landmarks at 30 fps: a pinch under 200 ms used
+  to produce no click at all; now every pinch and gap from 67 ms up does.
+  A drag keeps its old, stickier release. Right click and scroll keep their
+  old timing. T10's click priming is removed (every pinch is now faster than
+  a primed one was).
+- **The fist clutch stops the cursor one frame after the hand is seen
+  closed** (was six), while the hand is still moving: a closing fist is
+  recognised on the unsmoothed pose. Poses that merely look like a fist do
+  not clutch any more often than before.
 
 ### Fixed
-- Any emergency button release (hand lost, disarm, `mouse_buttons` revoked)
+- A pinch that started on the same frame as an emergency release (the new
+  control hand pinching as the old one left, or any pinch while the real
+  driver was disabled) was posted as UP then DOWN, leaving the OS button
+  held while HoloControl thought it was up. A frame that releases can no
+  longer press, in Session and again in RealOutput; replay flags it.
+- In virtual mode the cursor jumped to the screen centre when a hand came
+  back after being lost for more than one frame (a full reset ran on the
+  second hand-lost frame). The real cursor was never affected.
+- The frame on which a button was emergency-released reported it still DOWN.
+- Replay classified poses with the default thresholds instead of the
+  profile's calibrated ones; traces now record them in the header.
+- Any emergency button release (hand lost, `mouse_buttons` revoked)
   also disabled the real button backend until restart, so clicks silently
   stopped working. Only a backend whose release actually fails is disabled
   now.
 - Pose classifier: an ordinary relaxed open hand read as POINT (or
   TWO_FINGER), and a slightly bent pointing index read as FIST -- long
-  enough, under landmark noise, to trigger the disengage hold. Root causes:
+  enough, under landmark noise, to trigger the (since removed) fist
+  disengage hold. Root causes:
   a binary extended/not-extended finger test with no "relaxed" state, and a
   single-joint PIP angle that a few millimetres of landmark noise swings by
   8-14 degrees. Fingers are now measured over the whole finger, the pose
   classifier sees temporally smoothed landmarks (pinch timing unchanged),
   POINT requires the other three fingers genuinely folded, and a half-bent
-  index over three folded fingers is no longer a FIST. OPEN_PALM (the engage
-  gesture) deliberately keeps its strict all-fingers-extended definition, and
-  the fist escape and TWO_FINGER behave as before; both are covered by
+  index over three folded fingers is no longer a FIST. OPEN_PALM deliberately
+  keeps its strict all-fingers-extended definition, and FIST and TWO_FINGER
+  behave as before; both are covered by
   non-regression tests. See `docs/analysis/POSE_CLASSIFIER.md`.
 - Pose calibration now measures the same smoothed scores the runtime
   compares against its thresholds (it used single-frame raw scores).
 - Pose calibration could save an impossible `pose_min_margin` (>= 1.0) when
   some frames were confidently misclassified, which made every pose --
-  including the engage (open palm) and disengage (fist) gestures -- read as
+  including open palm and fist -- read as
   UNKNOWN. The calibrated margin is now capped so that at least 90% of
   correctly classified frames pass (and never above 0.5), the report explains
   confidently wrong frames, and profiles already saved with such a value are
@@ -49,9 +75,12 @@ this project uses semantic versioning from 0.2.0 onward.
   the launching terminal app, and where to enable it.
 
 ### Added
-- Activation diagnostics on the overlay (`GATE` lines), in the trace (`gate`
-  record and header), the structured log and the session summary; replay
-  rebuilds the gate. Scenarios can opt into the gate (`"gate": true`).
+- Interaction diagnostics: the overlay banner (real or dry-run mode), HUD,
+  status line and web page show TRACKING / CLUTCH / PRESSED / NO_HAND; the
+  overlay and session summary report clutch freeze latency and pinch
+  contact->DOWN / open->UP times; the trace records the interaction state and
+  each hand's unsmoothed pose. Scenarios can record the clutch
+  (`"clutch": true`).
 - `--trace FILE` with `--pose-calibrate` (or `--calibrate-all`) records the
   pose stages' numeric landmarks; `holocontrol-pose-eval FILE` replays them
   through the pose classifier and prints the confusion matrix.

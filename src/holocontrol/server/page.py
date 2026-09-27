@@ -6,9 +6,10 @@ which is why everything is inlined here rather than bundled or fetched.
 
 The token travels from the printed startup URL's query string into a JS
 variable held only in memory -- never localStorage, never a cookie -- and is
-attached to every request from there.  Engagement (the T17 gate) is shown
-but is never a control on this page: taking the mouse must stay a physical
-gesture, not something a web page can trigger.
+attached to every request from there.  The hand's interaction state
+(TRACKING / CLUTCH / PRESSED / NO_HAND) is shown, never controlled, here.
+The capability switches below can only ever be turned OFF without a
+confirmation step: reducing control must stay the easy direction.
 """
 
 from __future__ import annotations
@@ -59,14 +60,13 @@ section.panel h2 {
   border-radius: 8px; padding: 12px 14px; font-weight: 600; margin-bottom: 12px;
   display: flex; flex-direction: column; gap: 6px; color: #fff;
 }
-.banner.engaged { background: var(--green); }
-.banner.disengaged { background: var(--dim); }
-.banner.armed { background: #b7791f; }
+.banner.tracking { background: var(--green); }
+.banner.pressed { background: #2b6cb0; }
+.banner.clutch { background: #b7791f; }
+.banner.idle { background: var(--dim); }
 .banner .hint { font-weight: 400; font-size: 12.5px; opacity: .92; }
 .panel .hint { font-size: 12px; color: var(--dim); margin-top: 8px; line-height: 1.5; }
 .panel .hint code { font-family: var(--mono); font-size: 11.5px; }
-.banner .bar { height: 4px; background: rgba(255,255,255,.35); border-radius: 2px; overflow: hidden; }
-.banner .bar > div { height: 100%; background: #fff; transition: width .1s linear; }
 .note { font-size: 12px; color: var(--dim); margin-top: 10px; line-height: 1.5; }
 table.kv { width: 100%; border-collapse: collapse; font-size: 13px; }
 table.kv td { padding: 4px 0; border-bottom: 1px solid var(--border); }
@@ -133,15 +133,14 @@ table.kv td:last-child { font-family: var(--mono); text-align: right; }
 <main>
 
 <section class="panel" style="grid-column: 1 / -1;">
-  <div class="banner disengaged" id="banner">
-    <div id="bannerState">DISARMED</div>
+  <div class="banner idle" id="banner">
+    <div id="bannerState">NO_HAND</div>
     <div class="hint" id="bannerHint">waiting for status&hellip;</div>
-    <div class="bar"><div id="bannerBar" style="width:0%"></div></div>
   </div>
   <div class="note">
-    Activation is a hand gesture (hold an open palm still to arm, then pinch to
-    confirm; hold a fist to disarm), never a control on this page &mdash; a page that could take the mouse without a
-    physical gesture would be a page that could be abused.
+    A visible open hand moves the cursor, a pinch is the mouse button, a fist
+    is the clutch. To stop real output, switch off
+    <code>cursor_move</code> / <code>mouse_buttons</code> below or quit the program.
   </div>
 </section>
 
@@ -239,15 +238,21 @@ table.kv td:last-child { font-family: var(--mono); text-align: right; }
 
   // -- banner (state + telemetry) -----------------------------------------
 
+  var BANNER_CLASS = {TRACKING: "tracking", PRESSED: "pressed", CLUTCH: "clutch"};
+  var BANNER_HINT = {
+    TRACKING: "open hand moves the cursor",
+    PRESSED: "pinch held: button down",
+    CLUTCH: "fist: cursor frozen",
+    NO_HAND: "no hand in view",
+    TRACKING_OFF: "hand tracking is off"
+  };
+
   function renderBanner(t) {
     var el = document.getElementById("banner");
-    var allowed = !!t.output_allowed;
-    var armed = t.control_state === "ARMED" || t.control_state === "ARMING";
-    el.className = "banner " + (allowed ? "engaged" : (armed ? "armed" : "disengaged"));
-    document.getElementById("bannerState").textContent = t.control_state || "—";
-    document.getElementById("bannerHint").textContent = t.gate_hint || (allowed ? "" : "hold an open palm still to arm");
-    var pct = Math.round((t.gate_progress || 0) * 100);
-    document.getElementById("bannerBar").style.width = pct + "%";
+    var state = t.interaction || "NO_HAND";
+    el.className = "banner " + (BANNER_CLASS[state] || "idle");
+    document.getElementById("bannerState").textContent = state;
+    document.getElementById("bannerHint").textContent = BANNER_HINT[state] || "";
   }
 
   // -- capabilities ---------------------------------------------------------

@@ -11,10 +11,11 @@ what actually changed and why; the caller (Session, RealOutput, the loop)
 performs the consequences -- releasing a held button when mouse_buttons is
 revoked, skipping the pipeline when hand_tracking is off.
 
-Precedence, stated once here because it matters everywhere this is
-consulted: the engage/disengage gate (T17, ``holocontrol.control_gate``)
-sits ABOVE this set.  Disengaged means no OS output no matter what is
-enabled here.  A capability toggle must never imply engagement.
+There is no activation gate above this set any more
+(docs/analysis/INTERACTION_MODEL.md): with real output on, a visible hand
+controls the pointer. With --control-server these capabilities are the
+switches that turn that output off (cursor_move, mouse_buttons, scroll)
+while it runs; without it, taking the hand out of view or quitting does.
 """
 
 from __future__ import annotations

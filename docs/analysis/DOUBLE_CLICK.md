@@ -1,5 +1,13 @@
 # Double-click via two pinches: analysis and fix plan
 
+> **Resolved 2026-09-27** -- see `INTERACTION_MODEL.md`. Replaying the owner's
+> real landmarks showed the cause was the timing in "Where the time goes",
+> not H1-H4: the pinch detector's frame counts (6 contact frames to mouseDown, 5 open
+> frames to mouseUp, a release cancelled by the next closing) meant a pinch
+> under 200 ms never clicked at all at 30 fps. The clickState metadata was
+> already correct. Priming (step 4 below) was removed; the index pinch now
+> needs 2 frames on each edge.
+
 Status: analysis from code reading; needs confirmation with a recorded trace
 (roadmap M1). Applies to the uncommitted Phase 4.2.3 code in the main
 checkout (`platform/button.py`, `main.run_loop`).

@@ -24,7 +24,6 @@ from itertools import pairwise
 
 from holocontrol import config
 from holocontrol.app.session import Session
-from holocontrol.control_gate import ControlGate
 from holocontrol.gestures.state_machine import GestureEngine, HandGestureTracker, _PinchStateMachine
 from holocontrol.gestures.types import Action, CalibrationProfile, Pose
 from holocontrol.synthetic import make_hand_3d
@@ -364,31 +363,37 @@ def test_a_second_hand_entering_does_not_take_control_mid_pinch():
 
 
 # --------------------------------------------------------------------- #
-# Control gate: a fist-like reading during a genuine pinch
+# FIST during a drag (docs/analysis/INTERACTION_MODEL.md)
 # --------------------------------------------------------------------- #
 
 
-def test_gate_does_not_disengage_on_a_fist_reading_during_a_genuine_pinch(monkeypatch):
-    """Curled middle/ring/pinky during a pinch can read as FIST; a long drag
-    must not count as the disengage gesture when 3D proves it is a pinch."""
-    session, t = _session_with_button_down(gate=ControlGate(engaged=True))
+def test_a_fist_reading_during_a_genuine_pinch_never_ends_the_drag(monkeypatch):
+    """Curled middle/ring/pinky during a pinch can read as FIST; while the 3D
+    reach proves the index is out and pinching, the drag must survive -- for
+    as long as it lasts (there is no fist hold that means anything else)."""
+    session, t = _session_with_button_down()
     monkeypatch.setattr(HandGestureTracker, "_classify_pose_from_smoothed", lambda self, f: Pose.FIST)
     frames = []
-    for _ in range(int(config.CONTROL_DISENGAGE_HOLD_SECONDS / DT) + 15):
-        frames.append(session.step([make_hand_3d("pinch")], t, DT))
+    for _ in range(int(3.0 / DT)):
+        frames.append(session.step([make_hand_3d("pinch")], t, DT, cursor_position=(500.0, 500.0)))
         t += DT
-    assert all(f.output_allowed for f in frames)
+    assert all(f.button_event == "NONE" and f.emergency == "" for f in frames)
     assert session.button.is_down
 
 
-def test_gate_still_disengages_on_a_real_fist():
-    session, t = _session_with_button_down(gate=ControlGate(engaged=True))
+def test_a_real_fist_during_a_drag_releases_the_button_then_clutches():
+    session, t = _session_with_button_down()
     frames = []
-    for _ in range(int(config.CONTROL_DISENGAGE_HOLD_SECONDS / DT) + 30):
-        frames.append(session.step([make_hand_3d("fist")], t, DT))
+    for _ in range(12):
+        frames.append(session.step([make_hand_3d("fist")], t, DT, cursor_position=(500.0, 500.0)))
         t += DT
-    assert not frames[-1].output_allowed
+    ups = [i for i, f in enumerate(frames) if f.button_event == "LEFT_UP"]
+    assert len(ups) == 1, [f.button_event for f in frames]
     assert not session.button.is_down
+    # The clutch only takes the cursor once the button is up.
+    clutched = [i for i, f in enumerate(frames) if f.interaction == "CLUTCH"]
+    assert clutched and clutched[0] >= ups[0]
+    assert all(f.emergency == "" for f in frames)
 
 
 def test_without_world_landmarks_behaviour_falls_back_to_2d():

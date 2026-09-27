@@ -8,6 +8,7 @@ macOS backend's event vocabulary.
 
 from __future__ import annotations
 
+from holocontrol import config
 from holocontrol.app.outputs import (
     DryRunButtonOutput,
     DryRunCursorOutput,
@@ -156,14 +157,15 @@ def test_right_button_released_on_hand_loss():
     assert session.right_button.is_down is False
 
 
-def test_right_button_released_on_disengage():
-    from holocontrol.control_gate import ControlGate
+def test_right_button_released_when_mouse_buttons_is_revoked():
+    from holocontrol.capabilities import Capability, CapabilitySet
 
-    gate = ControlGate(engaged=True)
+    caps = CapabilitySet(cursor_move=True)
+    caps.request({Capability.MOUSE_BUTTONS: True}, confirmed=True)
     session = Session(
         button_enabled=True,
         right_button_enabled=True,
-        gate=gate,
+        capabilities=caps,
         profile=_profile_with_middle(),
     )
     open_hand = FingerStates()
@@ -180,17 +182,14 @@ def test_right_button_released_on_disengage():
         )
     assert frame is not None and frame.right_button_state == "DOWN"
 
-    # Disengage the gate directly (its own public API for "force off",
-    # used on shutdown and on an output failure) rather than driving a
-    # multi-second FIST hold gesture, and confirm the next frame safely
-    # releases the held right button.
-    gate.disengage()
+    caps.request({Capability.MOUSE_BUTTONS: False})
     t += 1 / 30
     frame = session.step(
         [make_hand(open_hand, thumb_gap=0.05, thumb_anchor="middle")], t, 1 / 30,
         cursor_position=(100.0, 100.0),
     )
     assert frame.right_button_state == "UP"
+    assert frame.emergency == "mouse_buttons disabled"
 
 
 def test_right_button_released_on_shutdown():
@@ -240,7 +239,6 @@ def test_movement_is_suppressed_while_the_right_button_is_down():
 
     @dataclass
     class _FrameStub:
-        output_allowed: bool = True
         cursor: _CursorStub = field(default_factory=_CursorStub)
         button_state: str = "UP"
         button_event: str = "NONE"
@@ -274,13 +272,23 @@ def test_movement_is_suppressed_while_the_right_button_is_down():
     assert "move" in log
 
 
-def test_priming_does_not_apply_to_the_middle_channel():
+def test_the_middle_channel_keeps_the_conservative_timing():
+    """Only the index channel got the fast onset/click release: the owner's
+    real data shows long false-contact runs for the middle channel (thumb
+    resting on a curled middle finger in POINT), so it keeps 3 + 3 frames."""
     tracker = HandGestureTracker(profile=_profile_with_middle())
-    tracker.set_primed(True)
-    assert tracker._pinch_sm._primed is True
-    # The middle state machine never receives set_primed at all.
-    assert tracker._middle_pinch_sm is not None
-    assert tracker._middle_pinch_sm._primed is False
+    middle = tracker._middle_pinch_sm
+    assert middle is not None
+    assert (middle._arm_frames, middle._confirm_frames) == (
+        config.PINCH_ACTION_CONFIRM_FRAMES,
+        config.PINCH_ACTION_CONFIRM_FRAMES,
+    )
+    assert middle._click_exit_frames is None and middle._click_release_frames is None
+    index = tracker._pinch_sm
+    assert (index._arm_frames, index._confirm_frames) == (
+        config.PINCH_INDEX_ARM_FRAMES,
+        config.PINCH_INDEX_CONFIRM_FRAMES,
+    )
 
 
 def test_old_profile_without_middle_fields_still_loads():

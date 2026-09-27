@@ -18,11 +18,10 @@ from dataclasses import dataclass
 
 from holocontrol import config
 from holocontrol.capabilities import Capability, CapabilitySet
-from holocontrol.control_gate import ControlGate
 from holocontrol.cursor.controller import CursorController
-from holocontrol.cursor.types import CursorSnapshot
+from holocontrol.cursor.types import CursorSnapshot, VirtualScreenPoint
 from holocontrol.gestures.state_machine import GestureEngine
-from holocontrol.gestures.types import Action, CalibrationProfile, GestureReading, Pose
+from holocontrol.gestures.types import Action, CalibrationProfile, GestureReading
 from holocontrol.platform import (
     ButtonController,
     ButtonDecision,
@@ -82,15 +81,17 @@ class SessionFrame:
     """
     down_age_ms: float = 0.0
     """Milliseconds since the button went down; 0.0 while up."""
-    control_state: str = "ACTIVE"
-    """ControlState value: DISARMED / ARMING / ARMED / ACTIVE ("ACTIVE" when
-    there is no gate at all, e.g. virtual mode)."""
-    output_allowed: bool = True
-    """Whether the control gate currently permits real OS output."""
-    gate_progress: float = 0.0
-    """0..1 while an engage/disengage hold is in progress."""
-    gate_hint: str = ""
-    """Short text for the overlay/HUD describing what to do next."""
+    interaction: str = "NO_HAND"
+    """What the hand is doing to the pointer this frame, derived fresh every
+    frame (docs/analysis/INTERACTION_MODEL.md) -- there is no activation
+    state: NO_HAND, TRACKING (moves the cursor), CLUTCH (fist: cursor
+    frozen), PRESSED (index pinch held: the left button's DOWN), or
+    TRACKING_OFF (the hand_tracking capability is off)."""
+    index_dragging: bool = False
+    """The held index pinch has moved further than a clean click may, so it
+    is a drag and keeps the drag-grade release confirmation."""
+    pinch_travel_points: float = 0.0
+    """Cursor travel since the held index pinch started, in logical points."""
 
     # T19: right button (thumb-to-middle pinch). Always clickState=1 -- there
     # is no double right-click and no drag, so none of the left button's
@@ -100,7 +101,7 @@ class SessionFrame:
     right_down_age_ms: float = 0.0
 
     # T20: scroll (ring-pinch gesture). Never non-zero while a button is
-    # down or the gate is disengaged -- see the assertion in Session.step.
+    # down -- see the assertion in Session.step.
     scroll_lines_y: float = 0.0
     scroll_lines_x: float = 0.0
     scroll_state: str = "IDLE"
@@ -124,32 +125,11 @@ class SessionFrame:
     """The control hand's index hold survived this frame only via 3D."""
     pinch_end_reason: str = ""
     """Why the control hand's index pinch last ended ("opened"/"fist"/"interrupted")."""
-
-    # Activation gate diagnostics (docs/analysis/ACTIVATION.md).
-    confirm_remaining: float = 0.0
-    """Seconds left to confirm with a pinch while ARMED."""
-    hand_lost_for: float = 0.0
-    """Seconds the control hand has been absent while ACTIVE."""
-    disarm_reason: str = ""
-    """Set on the frame the gate disarmed (fist / hand_lost / confirm_timeout / ...)."""
-    gate_activated: bool = False
-    """True on the frame the gate became ACTIVE."""
-    consumed_pinches: tuple[str, ...] = ()
-    """Pinch channels held (or closing) when the gate activated -- the
-    confirmation pinch above all: kept from the button until each ends."""
+    fist_now: bool = False
+    """The control hand reads FIST this frame (smoothed or instantaneous)."""
 
 
 _HELD_PINCH_STATES = ("PINCHED", "HOLD", "RELEASING")
-# A pinch already CLOSING at an activation (e.g. a keyboard toggle) would
-# emit its PINCH_START a few frames later -- a click from a pinch that began
-# before control was granted -- so it is consumed too, until it either ends
-# or falls back to FAR_ARMED/UNARMED.
-_CONSUMABLE_PINCH_STATES = ("CLOSING", *_HELD_PINCH_STATES)
-
-
-def _gate_off_reason(disarm_reason: str) -> str:
-    """Emergency label for a button released because the gate closed."""
-    return f"disarmed ({disarm_reason})" if disarm_reason else "disarmed"
 
 
 def _wrist_dist(a: Hand, b: Hand) -> float:
@@ -174,8 +154,6 @@ class Session:
         button_enabled: bool = False,
         right_button_enabled: bool = False,
         scroll_enabled: bool = False,
-        gate_enabled: bool = False,
-        gate: ControlGate | None = None,
         capabilities: CapabilitySet | None = None,
     ) -> None:
         self._mirror = bool(mirror)
@@ -212,13 +190,6 @@ class Session:
             if scroll_enabled
             else None
         )
-        # A caller may pass an already-constructed gate (e.g. the loop, so it
-        # can toggle it from a key press); otherwise one is built only when
-        # asked for, so sessions that never touch real output (most tests,
-        # calibration) pay nothing and are never gated.
-        self._gate: ControlGate | None = (
-            gate if gate is not None else (ControlGate() if gate_enabled else None)
-        )
         self._capabilities = capabilities
         self._last_display_hands: list[Hand] = []
         # The clickState decided at the most recent LEFT_DOWN.  Persistent
@@ -236,11 +207,14 @@ class Session:
         self._last_hand_by_label: dict[str, Hand] = {}
         self._held_labels: set[str] = set()
         self._last_seen_t: dict[str, float] = {}
-        # Pinch channels ("index" / "middle" / "ring") held at the moment the
-        # gate activated -- the confirmation pinch above all. Their actions are
-        # masked from the button and scroll logic until each is released, so
-        # the pinch that activates control is never also a click or a drag.
-        self._consumed: set[str] = set()
+        # Drag-aware release (config.PINCH_INDEX_*): where the virtual cursor
+        # was when the control hand's index pinch took hold, and whether it
+        # has since travelled further than a clean click may. Fed back to the
+        # gesture engine before the next frame's update.
+        self._pinch_origin: VirtualScreenPoint | None = None
+        self._pinch_since = 0.0
+        self._pinch_label: str | None = None
+        self._index_dragging = False
 
     def _clear_bridge(self) -> None:
         self._last_hand_by_label.clear()
@@ -315,10 +289,6 @@ class Session:
         return self._clicks
 
     @property
-    def gate(self) -> ControlGate | None:
-        return self._gate
-
-    @property
     def capabilities(self) -> CapabilitySet | None:
         return self._capabilities
 
@@ -344,8 +314,8 @@ class Session:
             # not "run and report nothing", genuinely skipped, so turning
             # tracking off is also a real CPU saving.  The one thing that
             # still happens is safety: a button already held when tracking
-            # is turned off must be released, exactly like the control gate
-            # disengaging while a button is down.
+            # is turned off must be released, exactly like a hand loss while a
+            # button is down.
             emergency = ""
             if self._button is not None and self._button.is_down:
                 _force_release(self._button, self._clicks)
@@ -355,6 +325,7 @@ class Session:
                 _force_release(self._right_button, None)
                 emergency = emergency or "hand_tracking disabled"
             self._clear_bridge()
+            self._clear_pinch_travel()
             # Forget the engine's per-label state too, so re-enabling tracking
             # can never hand an old HOLD to whatever hand appears next.
             self._engine.clear()
@@ -370,19 +341,13 @@ class Session:
                     self._right_button.state.value if self._right_button is not None else "UP"
                 ),
                 emergency=emergency,
-                control_state="TRACKING_OFF",
-                output_allowed=False,
+                interaction="TRACKING_OFF",
                 face=face,
             )
 
-        # Priming: when a clean click is pending and still inside the
-        # window, shorten the arming confirmation.  The clock comes from the
-        # caller (the loop uses time.monotonic(); replay uses the trace's own
-        # t).  This is the one place where the refactor removes a clock call
-        # from the gesture pipeline, and it is what lets replay share the
-        # code.
-        if self._clicks is not None:
-            self._engine.set_primed(self._clicks.pending_within_window(t))
+        # The index pinch the previous frame judged a drag keeps drag-grade
+        # release; every other held pinch releases on the fast click count.
+        self._engine.set_dragging(self._pinch_label if self._index_dragging else None)
 
         hands, dropout_bridged = self._bridge_dropouts(list(hands), t, dt)
         readings = self._engine.update(hands)
@@ -403,93 +368,22 @@ class Session:
             display_hands, readings, dt, dropout_hold=control_bridged
         )
 
-        # Control-hand selection, action and pose.
+        # Control-hand selection and its actions.
         control = cursor.control_hand or "RIGHT"
         reading = readings.get(control)
         if reading is not None:
             action: Action = reading.action
             middle_action: Action = reading.middle_action
             scroll_pose_active: bool = reading.scroll_pose_active
-            pose: Pose = reading.pose
         else:
             action = Action.NONE
             middle_action = Action.NONE
             scroll_pose_active = False
-            pose = Pose.NONE
 
-        # --- Control gate: DISARMED -> ARMED -> ACTIVE for real output ------
-        # The virtual cursor above keeps updating regardless of this: only
-        # whether OS output is permitted depends on it.
-        control_state = "ACTIVE"
-        output_allowed = True
-        gate_progress = 0.0
-        gate_hint = ""
-        confirm_remaining = 0.0
-        hand_lost_for = 0.0
-        disarm_reason = ""
-        gate_activated = False
-        if self._gate is not None:
-            # Curled middle/ring/pinky fingers during a pinch can make the pose
-            # classifier read FIST, and a long drag would then count as the
-            # disengage gesture and drop the button mid-drag. When the world
-            # landmarks confirm a genuine held pinch the hand is provably not
-            # a fist, so that FIST reading does not count. A real fist fails
-            # the 3D check (the index curls in), so disengaging still works.
-            gate_pose = pose
-            if pose is Pose.FIST and reading is not None and reading.pinch_genuine_3d:
-                gate_pose = Pose.UNKNOWN
-            gate_status = self._gate.update(
-                gate_pose,
-                cursor.velocity,
-                t,
-                hand_present=cursor.active,
-                index_action=action,
-                hand_changed=(
-                    cursor.movement_state == "HAND_SWITCH"
-                    and cursor.last_switch_reason == "OWNERSHIP_SWITCH"
-                ),
-            )
-            control_state = gate_status.state.value
-            output_allowed = gate_status.output_allowed
-            gate_progress = gate_status.progress
-            gate_hint = gate_status.hint
-            confirm_remaining = gate_status.confirm_remaining
-            hand_lost_for = gate_status.hand_lost_for
-            disarm_reason = gate_status.disarm_reason
-            gate_activated = gate_status.activated
-            if gate_activated:
-                self._consumed = {
-                    name
-                    for name, state in (
-                        ("index", reading.pinch_state if reading is not None else ""),
-                        ("middle", reading.middle_pinch_state if reading is not None else ""),
-                        ("ring", reading.ring_pinch_state if reading is not None else ""),
-                    )
-                    if state in _CONSUMABLE_PINCH_STATES
-                }
-            if not output_allowed:
-                self._consumed.clear()
-
-        # A consumed pinch never reaches the button or scroll logic; it is
-        # forgotten on the frame it ends, so the NEXT pinch behaves normally.
-        # frame.action keeps the true gesture event for traces and scenarios.
-        button_action = action
-        right_button_action = middle_action
-        scroll_active_input = scroll_pose_active
-        consumed_pinches = tuple(sorted(self._consumed))
-        if self._consumed:
-            states = {
-                "index": reading.pinch_state if reading is not None else "",
-                "middle": reading.middle_pinch_state if reading is not None else "",
-                "ring": reading.ring_pinch_state if reading is not None else "",
-            }
-            if "index" in self._consumed:
-                button_action = Action.NONE
-            if "middle" in self._consumed:
-                right_button_action = Action.NONE
-            if "ring" in self._consumed:
-                scroll_active_input = False
-            self._consumed = {n for n in self._consumed if states[n] in _CONSUMABLE_PINCH_STATES}
+        # --- Drag-aware release bookkeeping for the control hand's index
+        # pinch (read by the engine on the NEXT frame, see above) ---
+        index_held = reading is not None and reading.pinch_state in _HELD_PINCH_STATES
+        pinch_travel_points = self._update_pinch_travel(index_held, control, cursor, t)
 
         # --- Button and click decisions (moved from loop.py / replay.py) ---
         button_event = "NONE"
@@ -513,31 +407,38 @@ class Session:
         # genuine ownership switch, a mapping guard or a disabled driver
         # release whichever button is down, left or right alike.
         emergency_info = compute_emergency(cursor, output_disabled)
+        # A frame that forces a release can never also press: a PINCH_START
+        # on an emergency frame (e.g. the new control hand's pinch starting
+        # on the very frame ownership switches, or any pinch while the real
+        # driver is disabled) is dropped, not turned into UP-then-DOWN --
+        # which would leave the OS button held while this Session believed
+        # it was up. The pinch itself stays held; its next frames are HOLD,
+        # which never presses, so it has to be released and made again.
+        button_action = action
+        right_button_action = middle_action
+        if emergency_info.triggered:
+            if button_action is Action.PINCH_START:
+                button_action = Action.NONE
+            if right_button_action is Action.PINCH_START:
+                right_button_action = Action.NONE
 
-        # The gate governs all real output; mouse_buttons (T26) governs only
-        # the button.  Kept separate from `output_allowed` (returned on the
-        # frame, and what RealOutput uses to gate movement) so disabling
-        # mouse_buttons alone never also stops cursor movement.
-        button_capability_allowed = (
+        # mouse_buttons (T26) governs the buttons only, never cursor movement.
+        button_active = (
             self._capabilities is None
             or self._capabilities.is_enabled(Capability.MOUSE_BUTTONS)
         )
-        button_active = output_allowed and button_capability_allowed
 
         if self._button is not None and not button_active:
-            # The gate has closed, or mouse_buttons is off.  Run no button
-            # logic at all -- a pinch made while output is not allowed must
-            # not perturb the button state machine or the double-click
-            # history, so a later
-            # re-engage starts clean.  The one exception is safety: a button
-            # already held when the gate closes is released immediately,
-            # exactly like any other emergency, so a disengage gesture (or a
-            # capability being revoked) can never leave a click or a drag
-            # stuck.  This also covers the ordinary case where the button was
-            # already up and stays up.
+            # mouse_buttons is off.  Run no button logic at all -- a pinch
+            # made while buttons are off must not perturb the button state
+            # machine or the double-click history, so re-enabling starts
+            # clean.  The one exception is safety: a button already held when
+            # the capability is revoked is released immediately, exactly like
+            # any other emergency, so it can never leave a click or a drag
+            # stuck.
             if self._button.is_down:
                 _force_release(self._button, self._clicks)
-                emergency = _gate_off_reason(disarm_reason) if not output_allowed else "mouse_buttons disabled"
+                emergency = "mouse_buttons disabled"
                 self._current_click_state = 1
             button_state = self._button.state.value
 
@@ -564,6 +465,8 @@ class Session:
                 _force_release(self._button, self._clicks)
                 emergency = emergency_info.reason
                 self._current_click_state = 1
+                # Report the state the release left, not the pre-release DOWN.
+                button_state = self._button.state.value
             else:
                 clean = (
                     button_frame.drag_dist_points
@@ -613,9 +516,7 @@ class Session:
         if self._right_button is not None and not button_active:
             if self._right_button.is_down:
                 _force_release(self._right_button, None)
-                emergency = emergency or (
-                    _gate_off_reason(disarm_reason) if not output_allowed else "mouse_buttons disabled"
-                )
+                emergency = emergency or "mouse_buttons disabled"
             right_button_state = self._right_button.state.value
 
         elif self._right_button is not None:
@@ -629,6 +530,7 @@ class Session:
             if self._right_button.is_down and emergency_info.triggered:
                 _force_release(self._right_button, None)
                 emergency = emergency or emergency_info.reason
+                right_button_state = self._right_button.state.value
 
         # --- Scroll (T20): ring-pinch gesture drives ScrollController with
         # the cursor's own (frozen-on-screen but still tracked) hand delta.
@@ -651,8 +553,7 @@ class Session:
             # down no matter why -- so it is re-checked here independently.
             # No scrolling from a bridged (stale) hand: nothing is in view.
             effective_active = (
-                scroll_active_input
-                and output_allowed
+                scroll_pose_active
                 and scroll_capability_allowed
                 and not button_held
                 and not control_bridged
@@ -692,10 +593,9 @@ class Session:
             snap_to=snap_to,
             drag_distance_points=drag_distance_points,
             down_age_ms=down_age_ms,
-            control_state=control_state,
-            output_allowed=output_allowed,
-            gate_progress=gate_progress,
-            gate_hint=gate_hint,
+            interaction=self._interaction(cursor, index_held),
+            index_dragging=self._index_dragging,
+            pinch_travel_points=pinch_travel_points,
             right_button_event=right_button_event,
             right_button_state=right_button_state,
             right_down_age_ms=right_down_age_ms,
@@ -708,9 +608,63 @@ class Session:
             label_flips=self._engine.label_flips,
             pinch_hold_rescued_3d=reading.pinch_hold_rescued_3d if reading is not None else False,
             pinch_end_reason=reading.pinch_end_reason if reading is not None else "",
-            confirm_remaining=confirm_remaining,
-            hand_lost_for=hand_lost_for,
-            disarm_reason=disarm_reason,
-            gate_activated=gate_activated,
-            consumed_pinches=consumed_pinches,
+            fist_now=reading.fist_now if reading is not None else False,
         )
+
+    def _clear_pinch_travel(self) -> None:
+        self._pinch_origin = None
+        self._pinch_label = None
+        self._index_dragging = False
+
+    def _update_pinch_travel(
+        self, index_held: bool, control: str, cursor: CursorSnapshot, t: float
+    ) -> float:
+        """Decide whether the held index pinch is a click or a drag.
+
+        It is a drag, until it ends, once the cursor has moved further than
+        CURSOR_CLICK_CLEAN_MAX_DISTANCE_POINTS since the pinch took hold --
+        the line the double-click logic already draws between a click and a
+        drag -- or once it has been held PINCH_INDEX_CLICK_MAX_HOLD_SECONDS.
+        Measured on the virtual cursor and the caller's clock, so virtual
+        and real mode decide identically.
+        """
+        ownership_switch = (
+            cursor.movement_state == "HAND_SWITCH"
+            and cursor.last_switch_reason == "OWNERSHIP_SWITCH"
+        )
+        if not index_held or not cursor.active or ownership_switch:
+            # A genuinely different hand taking over had its button released;
+            # its own pinch starts fresh bookkeeping on the next frame.
+            self._clear_pinch_travel()
+            return 0.0
+        if self._pinch_origin is None:
+            self._pinch_origin = cursor.position
+            self._pinch_since = t
+            self._pinch_label = control
+            self._index_dragging = False
+        elif self._pinch_label != control:
+            # Still held under a new label with no ownership switch: a
+            # LEFT/RIGHT flip of the same hand, whose pinch the gesture
+            # engine carried over. The drag status goes with it.
+            self._pinch_label = control
+        if t - self._pinch_since >= config.PINCH_INDEX_CLICK_MAX_HOLD_SECONDS:
+            self._index_dragging = True
+        origin, here = self._pinch_origin, cursor.position
+        if origin is None or here is None:
+            return 0.0
+        travel = (
+            ((here.x - origin.x) ** 2 + (here.y - origin.y) ** 2) ** 0.5
+            * config.CURSOR_REAL_POINTS_PER_UNIT
+        )
+        if travel > config.CURSOR_CLICK_CLEAN_MAX_DISTANCE_POINTS:
+            self._index_dragging = True
+        return travel
+
+    def _interaction(self, cursor: CursorSnapshot, index_held: bool) -> str:
+        if not cursor.active:
+            return "NO_HAND"
+        if index_held or (self._button is not None and self._button.is_down):
+            return "PRESSED"
+        if self._controller.clutch_active:
+            return "CLUTCH"
+        return "TRACKING"
