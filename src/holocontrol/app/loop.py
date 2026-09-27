@@ -19,6 +19,7 @@ import numpy as np
 
 from holocontrol import config
 from holocontrol.app.headless import (
+    format_gate_diag,
     format_pinch_diag,
     format_status_line,
     make_stop_signal_handler,
@@ -183,8 +184,8 @@ def run_loop(
 
     if headless:
         print(
-            "HEADLESS MODE: no preview window. Hold an open palm still to "
-            "engage, a fist to disengage. Ctrl-C to quit."
+            "HEADLESS MODE: no preview window. Hold an open palm still to arm, "
+            "then pinch to activate; hold a fist to disarm. Ctrl-C to quit."
         )
 
     last_status_print_t = 0.0
@@ -198,6 +199,10 @@ def run_loop(
     # be posted -- a virtual-only debug session has no mouse to hand over,
     # so it never gates anything and the banner never draws.
     gate = None
+    last_gate_state = ""
+    # A keyboard toggle happens between frames; the next frame's trace record
+    # carries it so replay can apply it at the same point.
+    gate_toggled_since_last_frame = False
     gate_active = control_gate_enabled and real_mode_active
     if gate_active:
         from holocontrol.control_gate import ControlGate
@@ -392,6 +397,10 @@ def run_loop(
             trace_path,
             header={
                 "mirror": mirror_preview,
+                # Replay rebuilds the same activation gate from this, so a
+                # consumed confirmation pinch is not replayed as a click;
+                # keyboard toggles ride on the following frame's gate record.
+                "gate": {"enabled": gate_active, "engage_on_start": engage_on_start},
                 "profile": (
                     {
                         "contact_enter_2d": profile.contact_enter_2d,
@@ -571,6 +580,14 @@ def run_loop(
             )
             metrics.observe(sf)
             readings = sf.readings
+            if gate_active:
+                if sf.control_state == "ARMED" and last_gate_state != "ARMED":
+                    log_event("gate", "armed")
+                if sf.gate_activated:
+                    log_event("gate", "activated", consumed=list(sf.consumed_pinches))
+                if sf.disarm_reason:
+                    log_event("gate", "disarmed", reason=sf.disarm_reason)
+                last_gate_state = sf.control_state
 
             # T30: advisory-only context signals. Runs every frame
             # regardless of whether face tracking is on -- with
@@ -870,6 +887,12 @@ def run_loop(
                                 "output_allowed": sf.output_allowed,
                                 "progress": sf.gate_progress,
                                 "hint": sf.gate_hint,
+                                "activated": sf.gate_activated,
+                                "confirm_remaining": sf.confirm_remaining,
+                                "hand_lost_for": sf.hand_lost_for,
+                                "disarm_reason": sf.disarm_reason,
+                                "consumed": list(sf.consumed_pinches),
+                                "toggled_before": gate_toggled_since_last_frame,
                             }
                             if gate_active
                             else None
@@ -877,6 +900,7 @@ def run_loop(
                         face=(face_reading if trace_face else None),
                     )
                 )
+            gate_toggled_since_last_frame = False
 
             annotated = renderer.draw(
                 display_frame,
@@ -931,7 +955,10 @@ def run_loop(
                 scroll_pending_y=session.scroll.pending_y if session.scroll is not None else 0.0,
                 scroll_capped=sf.scroll_capped,
                 face_active=face_tracker is not None,
-                pinch_diag=format_pinch_diag(sf, metrics),
+                pinch_diag=(
+                    format_pinch_diag(sf, metrics)
+                    + (format_gate_diag(sf, metrics) if gate_active else ())
+                ),
             )
             renderer.show(annotated)
             key = renderer.poll_key()
@@ -939,7 +966,7 @@ def run_loop(
             if status_hud is not None:
                 with contextlib.suppress(Exception):
                     status_hud.update(
-                        state=sf.control_state if gate_active else "ENGAGED",
+                        state=sf.control_state if gate_active else "ACTIVE",
                         hint=sf.gate_hint,
                         progress=sf.gate_progress,
                         fps=fps_tracker.fps,
@@ -956,7 +983,7 @@ def run_loop(
                 if now_wall - last_status_print_t >= 0.5:
                     last_status_print_t = now_wall
                     line = format_status_line(
-                        state=sf.control_state if gate_active else "ENGAGED",
+                        state=sf.control_state if gate_active else "ACTIVE",
                         fps=fps_tracker.fps,
                         hand=cursor_snapshot.control_hand,
                         clicks=button_down_count,
@@ -978,6 +1005,7 @@ def run_loop(
                 logger.info("anchor mode -> HYBRID")
             elif key == ord(" ") and gate is not None:
                 gate.toggle()
+                gate_toggled_since_last_frame = True
                 logger.info("control gate toggled -> engaged=%s", gate.engaged)
     except KeyboardInterrupt:
         logger.info("interrupted by user")

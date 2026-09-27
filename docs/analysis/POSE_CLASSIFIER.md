@@ -225,7 +225,8 @@ unacceptable.
 
 ## Is OPEN_PALM / FIST the right engage / disengage mechanism?
 
-This section is a recommendation. **The current behaviour is not changed.**
+**Update:** B and E were implemented once the owner accepted them. See
+`docs/analysis/ACTIVATION.md`. This section is kept as the original analysis.
 
 **Current behaviour** (`control_gate.py`):
 

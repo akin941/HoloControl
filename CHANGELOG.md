@@ -5,7 +5,20 @@ this project uses semantic versioning from 0.2.0 onward.
 
 ## [Unreleased]
 
+### Changed
+- **Activation is now two-step.** An open palm held still only ARMS real
+  output; a new thumb-index pinch within 2.5 s ACTIVATES it. That confirming
+  pinch is consumed and never clicks. Holding a fist for 1.5 s disarms, and
+  so does having no hand in view for 3 s. Previously an open palm alone
+  engaged, the next pinch clicked, and control stayed on indefinitely with no
+  hand in view. States are now DISARMED / ARMING / ARMED / ACTIVE. See
+  `docs/analysis/ACTIVATION.md`.
+
 ### Fixed
+- Any emergency button release (hand lost, disarm, `mouse_buttons` revoked)
+  also disabled the real button backend until restart, so clicks silently
+  stopped working. Only a backend whose release actually fails is disabled
+  now.
 - Pose classifier: an ordinary relaxed open hand read as POINT (or
   TWO_FINGER), and a slightly bent pointing index read as FIST -- long
   enough, under landmark noise, to trigger the disengage hold. Root causes:
@@ -36,6 +49,9 @@ this project uses semantic versioning from 0.2.0 onward.
   the launching terminal app, and where to enable it.
 
 ### Added
+- Activation diagnostics on the overlay (`GATE` lines), in the trace (`gate`
+  record and header), the structured log and the session summary; replay
+  rebuilds the gate. Scenarios can opt into the gate (`"gate": true`).
 - `--trace FILE` with `--pose-calibrate` (or `--calibrate-all`) records the
   pose stages' numeric landmarks; `holocontrol-pose-eval FILE` replays them
   through the pose classifier and prints the confusion matrix.

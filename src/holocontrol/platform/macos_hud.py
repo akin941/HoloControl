@@ -26,10 +26,10 @@ import contextlib
 _STATE_COLORS = {
     # Mirrors DebugView._draw_control_banner's palette (RGB 0-255, this
     # module converts to NSColor's 0-1 float components).
-    "ENGAGED": (60, 180, 60),
-    "ENGAGING": (200, 160, 40),
-    "DISENGAGING": (200, 120, 40),
-    "DISENGAGED": (60, 60, 200),
+    "ACTIVE": (60, 180, 60),
+    "ARMING": (200, 160, 40),
+    "ARMED": (220, 140, 30),
+    "DISARMED": (60, 60, 200),
 }
 _DEFAULT_COLOR = (90, 90, 90)
 

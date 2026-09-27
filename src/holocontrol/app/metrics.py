@@ -55,12 +55,22 @@ class SessionMetrics:
     """Tracking dropouts bridged (episodes, not frames)."""
     label_flips: int = 0
 
+    # Activation gate (docs/analysis/ACTIVATION.md). Only reported when a
+    # gate ran, so virtual-mode summaries are not cluttered with zeros.
+    gate_seen: bool = False
+    arms: int = 0
+    activations: int = 0
+    consumed_confirmations: int = 0
+    disarms: dict[str, int] = field(default_factory=dict)
+    last_disarm_reason: str = ""
+
     # -- internal state, not part of the public summary ------------------
     _first_t: float | None = field(default=None, repr=False)
     _last_t: float | None = field(default=None, repr=False)
     _last_up_t: float | None = field(default=None, repr=False)
     _pinch_held_since: float | None = field(default=None, repr=False)
     _was_bridging: bool = field(default=False, repr=False)
+    _last_gate_state: str = field(default="", repr=False)
 
     def observe(self, frame) -> None:
         """Accumulate one ``SessionFrame``.  Called once per processed frame."""
@@ -114,6 +124,24 @@ class SessionMetrics:
         self.hand_switches = frame.cursor.hand_switch_count
 
         self._observe_pinch(frame)
+        self._observe_gate(frame)
+
+    def _observe_gate(self, frame) -> None:
+        state = getattr(frame, "control_state", "ACTIVE")
+        if state in ("DISARMED", "ARMING", "ARMED"):
+            self.gate_seen = True
+        if state == "ARMED" and self._last_gate_state != "ARMED":
+            self.arms += 1
+        if getattr(frame, "gate_activated", False):
+            self.gate_seen = True
+            self.activations += 1
+            if getattr(frame, "consumed_pinches", ()):
+                self.consumed_confirmations += 1
+        reason = getattr(frame, "disarm_reason", "")
+        if reason:
+            self.disarms[reason] = self.disarms.get(reason, 0) + 1
+            self.last_disarm_reason = reason
+        self._last_gate_state = state
 
     def _observe_pinch(self, frame) -> None:
         # getattr defaults: callers (and older tests) may pass frame stubs
@@ -201,6 +229,16 @@ class SessionMetrics:
         lines.append(f"  3D-kept hold frames {self.hold_rescue_frames}")
         lines.append(f"  dropouts bridged    {self.dropout_bridges}")
         lines.append(f"  label flips kept    {self.label_flips}")
+
+        if self.gate_seen:
+            lines.append("")
+            lines.append(f"  armed               {self.arms}")
+            lines.append(
+                f"  activated           {self.activations}"
+                f"   (confirmation pinches consumed: {self.consumed_confirmations})"
+            )
+            for reason, count in sorted(self.disarms.items()):
+                lines.append(f"    disarmed: {reason:<16} {count}")
 
         lines.append("")
         lines.append(f"  clicks              {self.clicks}")

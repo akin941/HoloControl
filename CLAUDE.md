@@ -116,6 +116,13 @@ first thing to learn when something feels wrong.
    held exactly still, `DROPOUT_HOLD`, and re-baselines when the hand returns),
    so the bound on how long a button can outlive its hand is that grace period.
    See `docs/analysis/DRAG_RELIABILITY.md`.
+6. **Deliberate activation**: real output is allowed only in the gate's
+   ACTIVE state, reached by an open-palm dwell (ARMED) plus a NEW index pinch
+   that starts after arming. That confirming pinch (and any pinch held at an
+   activation) is consumed by `Session` until released, so it can never be a
+   click. Every transition out of ACTIVE releases a held button. Durations
+   are measured on the caller's clock, never in frames
+   (`docs/analysis/ACTIVATION.md`).
 4. **Pure core, thin OS shell**: gesture, cursor and button logic must be pure
    Python (monotonic time passed in, no globals), unit-testable with fakes.
    Only the backend touches the OS.
@@ -168,9 +175,12 @@ first thing to learn when something feels wrong.
   OPEN_PALM stays strict because it engages real output); measured on a kinematic
   hand model only, since no raw landmarks had been recorded. The next pose
   calibration should use `--trace` so `holocontrol-pose-eval` can measure
-  the real before/after. Engage/disengage by OPEN_PALM/FIST dwell is flagged
-  there as a design weakness; arm+confirm and auto-disengage are recommended
-  but not implemented, pending the owner's decision.
+  the real before/after. The owner then validated it on the real camera
+  (all four poses 90/90).
+- Activation (`docs/analysis/ACTIVATION.md`): real output needs an open-palm
+  dwell (ARMED) AND a fresh confirming index pinch (ACTIVE); the confirming
+  pinch is consumed and never clicks. A fist hold or 3 s without the control
+  hand disarms. Not yet exercised on the real camera.
 - The double-click fixes from T07–T11 are in the code but **have never been
   validated against a real camera**, so the thresholds are reasoned defaults
   rather than measured values. That last point matters more than anything else

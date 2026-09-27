@@ -53,8 +53,10 @@ uv run holocontrol --cursor-debug --real-cursor --real-left-button --pinch-profi
 
 | Gesture | What it does |
 |---|---|
-| Hold an open palm still ~1.5 s | Engage (real output only starts after this) |
-| Hold a fist ~1.5 s | Disengage |
+| Hold an open palm still ~1.5 s | **Arm** (banner turns amber: ARMED) |
+| Then pinch within 2.5 s | **Activate** (ACTIVE). This pinch is never a click: open your fingers, then pinch again to click |
+| Hold a fist ~1.5 s | Disarm |
+| Take your hand out of view for 3 s | Disarms automatically |
 | Move an open hand | Move the cursor |
 | Thumb + index touch, then open | Left click |
 | The same twice, quickly | Double-click |

@@ -567,28 +567,59 @@ PINCH_PRIMED_CONFIRM_FRAMES: int = 2
 PINCH_PRIMING_ENABLED: bool = True
 
 # ------------------------------------------------------------------ #
-# T17: Control gate -- explicit engage / disengage for real OS output
+# Control gate: DISARMED -> ARMED -> ACTIVE for real OS output
+# (docs/analysis/ACTIVATION.md)
 # ------------------------------------------------------------------ #
 
-# When real output is enabled the session starts DISENGAGED and the user
-# must engage deliberately.  Without this the mouse is taken over the
-# moment tracking arms, and once the user clicks into another application
-# the HoloControl window loses focus, so the quit key no longer works and
-# only Ctrl-C in the terminal remains.
+# When real output is enabled the session starts DISARMED and the user must
+# activate deliberately.  Without a gate the mouse is taken over the moment
+# tracking arms, and once the user clicks into another application the
+# HoloControl window loses focus, so the quit key no longer works and only
+# Ctrl-C in the terminal remains.
 CONTROL_GATE_ENABLED: bool = True
 
-# Engage: an open palm held nearly still.  Stillness is required because
-# normal cursor control moves an open hand constantly, so a moving open
-# palm must never engage by accident.
+# Arm: an open palm held nearly still for this long. Unchanged from T17.
+# Stillness is required because ordinary cursor control moves an open hand
+# constantly. Since arming alone no longer grants control, this dwell only
+# has to reject a moving hand; the confirmation pinch below carries the
+# "was this deliberate?" decision.
 CONTROL_ENGAGE_HOLD_SECONDS: float = 1.5
 CONTROL_ENGAGE_MAX_SPEED: float = 0.15  # normalized units/sec, CursorSnapshot.velocity
 
-# Disengage: a fist held for this long.  Deliberately does NOT require
-# stillness -- turning control off must always be the easier direction, so
-# a fist disengages even while the hand is moving.  A brief fist is already
-# the cursor clutch (CURSOR_FIST_CLUTCH_CONFIRM_FRAMES), so holding one this
-# long is an escalation of a gesture the user already knows, not a new one.
+# Confirm: once ARMED, a NEW index pinch (one that starts after arming) must
+# arrive within this window, or the gate falls back to DISARMED. Budget: the
+# user sees ARMED (~0.25-1 s visual reaction), closes the pinch (~0.3 s), and
+# the pinch detector confirms it (3 frames: 0.1 s at 30 fps, 0.2 s at the
+# 15 fps this user's camera drops to). About 1.5 s is comfortable; 2.5 s adds
+# margin for a first-time user. It is kept short because an accidental arm
+# (a resting open palm) followed by a spontaneous pinch inside the window is
+# the only way left to activate by accident, and the window bounds it.
+CONTROL_ARM_CONFIRM_SECONDS: float = 2.5
+
+# Disarm: a fist held for this long, with no stillness requirement (turning
+# control off must stay the easy direction). Deliberately NOT shortened to
+# "instant": a brief fist is the cursor clutch (CURSOR_FIST_CLUTCH_CONFIRM_
+# FRAMES) used to reposition the hand, which typically lasts under ~1 s, so a
+# short disarm hold would turn every clutch into a disarm. The emergency
+# effects of a fist are immediate anyway: the clutch freezes the cursor
+# within ~4 frames and the pinch detector's fist rule releases a held button
+# within ~5 frames (docs/analysis/DRAG_RELIABILITY.md); only the loss of
+# control authority waits for the full hold.
 CONTROL_DISENGAGE_HOLD_SECONDS: float = 1.5
+
+# Auto-disarm: ACTIVE falls back to DISARMED once the control hand has been
+# genuinely absent this long. "Absent" is after the 0.15 s dropout bridge
+# (HAND_DROPOUT_GRACE_SECONDS), so a MediaPipe dropout never counts; this is
+# the separate "user left the camera" case. 3 s is 20x the bridge, and longer
+# than re-activating costs (1.5 s dwell + a pinch, ~2 s), so a hand that
+# briefly leaves the frame and comes back does not usually pay more than it
+# saves. It bounds how long control stays ACTIVE with no hand in view. (A
+# different hand that takes over while visible is handled separately: the
+# gate disarms on that ownership switch, so it must activate for itself.)
+# A held button is
+# released long before this, 0.15 s after the hand is lost, by the existing
+# hand-loss emergency release.
+CONTROL_ACTIVE_HAND_LOSS_SECONDS: float = 3.0
 
 # ------------------------------------------------------------------ #
 # T20: Scrolling

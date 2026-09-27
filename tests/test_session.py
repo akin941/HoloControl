@@ -177,7 +177,7 @@ def test_disengaged_session_reports_output_not_allowed():
     session = Session(gate=ControlGate(engaged=False))
     frame = session.step([_far_hand()], 0.0, 1.0 / 30.0, 0)
     assert frame.output_allowed is False
-    assert frame.control_state == "DISENGAGED"
+    assert frame.control_state == "DISARMED"
 
 
 def test_virtual_cursor_still_updates_while_disengaged():
@@ -228,7 +228,7 @@ def test_gate_none_by_default_never_restricts_output():
     assert session.gate is None
     frame = session.step([], 0.0, 1.0 / 30.0, 0)
     assert frame.output_allowed is True
-    assert frame.control_state == "ENGAGED"
+    assert frame.control_state == "ACTIVE"
 
 
 # ------------------------------------------------------------------ #

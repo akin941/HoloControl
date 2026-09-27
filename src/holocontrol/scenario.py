@@ -62,6 +62,9 @@ class Scenario:
     steps: list[ScenarioStep]
     expect: list[dict[str, Any]]
     allow_extra: bool = False
+    gate: bool = False
+    """Run behind the activation gate (DISARMED -> ARMED -> ACTIVE). The
+    timeline then also records ARMED / ACTIVATED / DISARMED events."""
 
     @classmethod
     def from_json(cls, text: str) -> Scenario:
@@ -88,6 +91,7 @@ class Scenario:
             steps=steps,
             expect=expect,
             allow_extra=bool(data.get("allow_extra", False)),
+            gate=bool(data.get("gate", False)),
         )
 
     @classmethod
@@ -316,7 +320,13 @@ def _format_event(e: dict[str, Any]) -> str:
 
 
 def run_scenario(scenario: Scenario, *, profile=None) -> ScenarioResult:
-    session = Session(profile=profile, mirror=False, button_enabled=True)
+    gate = None
+    if scenario.gate:
+        from holocontrol.control_gate import ControlGate
+
+        gate = ControlGate()
+    session = Session(profile=profile, mirror=False, button_enabled=True, gate=gate)
+    last_state = ""
     cursor = _FakeCursor()
     events: list[dict[str, Any]] = []
 
@@ -330,6 +340,16 @@ def run_scenario(scenario: Scenario, *, profile=None) -> ScenarioResult:
             )
         if sf.snapped and sf.snap_to is not None:
             cursor.warp_to(*sf.snap_to)
+
+        if gate is not None:
+            if sf.control_state == "ARMED" and last_state != "ARMED":
+                events.append({"seq": seq, "t": t, "event": "ARMED"})
+            if sf.gate_activated:
+                events.append({"seq": seq, "t": t, "event": "ACTIVATED",
+                               "consumed": list(sf.consumed_pinches)})
+            if sf.disarm_reason:
+                events.append({"seq": seq, "t": t, "event": "DISARMED", "reason": sf.disarm_reason})
+            last_state = sf.control_state
 
         if sf.emergency:
             events.append({"seq": seq, "t": t, "event": "EMERGENCY_UP", "reason": sf.emergency})

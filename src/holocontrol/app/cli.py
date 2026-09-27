@@ -230,13 +230,13 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "--engage-on-start",
         action="store_true",
-        help="start ENGAGED instead of waiting for the open-palm engage gesture "
+        help="start ACTIVE instead of waiting for the arm (open palm) + confirm (pinch) gesture "
         "(only meaningful with --real-cursor / --real-cursor-dry-run)",
     )
     parser.add_argument(
         "--no-control-gate",
         action="store_true",
-        help="disable the engage/disengage gate entirely: real output is active "
+        help="disable the activation gate entirely: real output is active "
         "the moment tracking arms, exactly like before T17. Discouraged.",
     )
     parser.add_argument(
@@ -300,7 +300,7 @@ def main(argv: list[str] | None = None) -> int:
         "--headless",
         action="store_true",
         help="run without the preview window (no OpenCV UI, T21). Requires an "
-        "engage gesture to take control; quit with Ctrl-C (SIGTERM also exits "
+        "activation gesture to take control; quit with Ctrl-C (SIGTERM also exits "
         "cleanly). Incompatible with --cursor-debug / --gesture-debug, which "
         "exist only to draw in the window.",
     )

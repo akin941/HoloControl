@@ -1,0 +1,13 @@
+{
+  "name": "activation_open_palm_alone",
+  "fps": 30,
+  "hand": "RIGHT",
+  "gate": true,
+  "steps": [
+    {"op": "hold", "pose": "open_palm", "frames": 150}
+  ],
+  "expect": [
+    {"event": "ARMED"},
+    {"event": "DISARMED", "reason": "confirm_timeout"}
+  ]
+}

@@ -1,0 +1,22 @@
+{
+  "name": "activation_confirm_then_click",
+  "fps": 30,
+  "hand": "RIGHT",
+  "gate": true,
+  "steps": [
+    {"op": "hold", "pose": "open_palm", "frames": 55},
+    {"op": "pinch", "close_frames": 4, "hold_frames": 10, "open_frames": 10},
+    {"op": "hold", "pose": "open_palm", "frames": 10},
+    {"op": "pinch", "close_frames": 4, "hold_frames": 6, "open_frames": 10}
+  ],
+  "expect": [
+    {"event": "ARMED"},
+    {"event": "ACTIVATED", "consumed": ["index"]},
+    {"event": "PINCH_START"},
+    {"event": "PINCH_RELEASE"},
+    {"event": "LEFT_DOWN", "click_state": 1, "reason": "FIRST_CLICK"},
+    {"event": "PINCH_START"},
+    {"event": "LEFT_UP", "click_state": 1},
+    {"event": "PINCH_RELEASE"}
+  ]
+}

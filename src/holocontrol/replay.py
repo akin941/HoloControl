@@ -131,7 +131,13 @@ def replay(
     mirror = bool(header.get("mirror", True))
 
     from holocontrol.app.session import Session
-    session = Session(profile=profile, mirror=mirror, button_enabled=True)
+    gate_header = header.get("gate") or {}
+    gate = None
+    if gate_header.get("enabled"):
+        from holocontrol.control_gate import ControlGate
+
+        gate = ControlGate(engaged=bool(gate_header.get("engage_on_start", False)))
+    session = Session(profile=profile, mirror=mirror, button_enabled=True, gate=gate)
     cursor = FakeCursor()
     points_per_unit = float(
         header.get("config", {}).get(
@@ -149,6 +155,8 @@ def replay(
         dt = float(record.get("dt", 1.0 / 30.0))
 
         hands = hands_from_record(record)
+        if gate is not None and (record.get("gate") or {}).get("toggled_before"):
+            gate.toggle()
         sf = session.step(hands, t, dt, seq, cursor_position=cursor.position())
         metrics.observe(sf)
         readings = sf.readings

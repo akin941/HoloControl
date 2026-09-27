@@ -61,6 +61,7 @@ section.panel h2 {
 }
 .banner.engaged { background: var(--green); }
 .banner.disengaged { background: var(--dim); }
+.banner.armed { background: #b7791f; }
 .banner .hint { font-weight: 400; font-size: 12.5px; opacity: .92; }
 .panel .hint { font-size: 12px; color: var(--dim); margin-top: 8px; line-height: 1.5; }
 .panel .hint code { font-family: var(--mono); font-size: 11.5px; }
@@ -133,13 +134,13 @@ table.kv td:last-child { font-family: var(--mono); text-align: right; }
 
 <section class="panel" style="grid-column: 1 / -1;">
   <div class="banner disengaged" id="banner">
-    <div id="bannerState">DISENGAGED</div>
+    <div id="bannerState">DISARMED</div>
     <div class="hint" id="bannerHint">waiting for status&hellip;</div>
     <div class="bar"><div id="bannerBar" style="width:0%"></div></div>
   </div>
   <div class="note">
-    Engagement is a hand gesture (hold an open palm still, or a fist to disengage),
-    never a control on this page &mdash; a page that could take the mouse without a
+    Activation is a hand gesture (hold an open palm still to arm, then pinch to
+    confirm; hold a fist to disarm), never a control on this page &mdash; a page that could take the mouse without a
     physical gesture would be a page that could be abused.
   </div>
 </section>
@@ -241,9 +242,10 @@ table.kv td:last-child { font-family: var(--mono); text-align: right; }
   function renderBanner(t) {
     var el = document.getElementById("banner");
     var allowed = !!t.output_allowed;
-    el.className = "banner " + (allowed ? "engaged" : "disengaged");
+    var armed = t.control_state === "ARMED" || t.control_state === "ARMING";
+    el.className = "banner " + (allowed ? "engaged" : (armed ? "armed" : "disengaged"));
     document.getElementById("bannerState").textContent = t.control_state || "—";
-    document.getElementById("bannerHint").textContent = t.gate_hint || (allowed ? "" : "hold an open palm still to engage");
+    document.getElementById("bannerHint").textContent = t.gate_hint || (allowed ? "" : "hold an open palm still to arm");
     var pct = Math.round((t.gate_progress || 0) * 100);
     document.getElementById("bannerBar").style.width = pct + "%";
   }

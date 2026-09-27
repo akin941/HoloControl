@@ -78,3 +78,22 @@ def format_pinch_diag(frame: Any, metrics: Any) -> tuple[str, ...]:
         f"TRACK KEEP  bridges {metrics.dropout_bridges}  flips {metrics.label_flips}  "
         f"3D frames {metrics.hold_rescue_frames}",
     )
+
+
+def format_gate_diag(frame: Any, metrics: Any) -> tuple[str, ...]:
+    """One overlay line for the activation gate (cursor-debug panel only)."""
+    state = frame.control_state
+    detail = ""
+    if state == "ARMED":
+        detail = f"confirm {frame.confirm_remaining:.1f}s"
+    elif state == "ARMING":
+        detail = f"dwell {frame.gate_progress * 100:.0f}%"
+    elif frame.hand_lost_for > 0:
+        detail = f"no hand {frame.hand_lost_for:.1f}s"
+    consumed = f" consumed {','.join(frame.consumed_pinches)}" if frame.consumed_pinches else ""
+    last = metrics.last_disarm_reason
+    return (
+        f"GATE        {state} {detail}{consumed}".rstrip(),
+        f"GATE LOG    armed {metrics.arms}  active {metrics.activations}  "
+        f"disarms {sum(metrics.disarms.values())}" + (f"  last: {last}" if last else ""),
+    )

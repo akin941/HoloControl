@@ -112,7 +112,7 @@ class DebugView:
         dbl_age_ms: float = 0.0,
         dbl_distance: float = 0.0,
         gate_active: bool = False,
-        control_state: str = "ENGAGED",
+        control_state: str = "ACTIVE",
         gate_output_allowed: bool = True,
         gate_progress: float = 0.0,
         gate_hint: str = "",
@@ -131,6 +131,9 @@ class DebugView:
         pinch_diag: tuple[str, ...] = (),
     ) -> np.ndarray:
         frame = _display_canvas(frame)
+        # Text panels start below the control banner so the one indicator
+        # that must stay readable (who has the mouse) is never covered.
+        self._panel_top = _BANNER_HEIGHT if gate_active else 0
         annotated = self._draw_hands(frame, hands, readings)
         if gate_active:
             annotated = self._draw_control_banner(
@@ -191,13 +194,18 @@ class DebugView:
         """A full-width banner naming the engage/disengage state.
 
         This is the one indicator that must be unmissable: real OS output
-        (T17) is only ever active while it reads ENGAGED, and the whole
+        is only ever active while it reads ACTIVE, and the whole
         point of the gate is that the user always knows which state they are
         in without having to infer it from cursor behavior.
         """
         _, width = frame.shape[:2]
-        bar_h = 34
-        color = (60, 180, 60) if output_allowed else (60, 60, 200)
+        bar_h = _BANNER_HEIGHT
+        if output_allowed:
+            color = (60, 180, 60)
+        elif control_state in ("ARMED", "ARMING"):
+            color = (30, 140, 220)  # BGR amber: armed, not yet in control
+        else:
+            color = (60, 60, 200)
         cv2.rectangle(frame, (0, 0), (width, bar_h), color, -1)
         label = f"{control_state}"
         if hint:
@@ -377,7 +385,7 @@ class DebugView:
                           f"R={primary.thumb_ring_dist:.3f}  "
                           f"P={primary.thumb_pinky_dist:.3f}", _COLOR_SCORE))
 
-        _draw_text_columns(frame, lines, panel_w=340, side="left")
+        _draw_text_columns(frame, lines, panel_w=340, side="left", top=getattr(self, "_panel_top", 0))
         return frame
 
     # ------------------------------------------------------------------ #
@@ -729,7 +737,7 @@ class DebugView:
         colored = [
             (text, _COLOR_HIGHLIGHT if text.startswith("---") else _COLOR_TEXT) for text in lines
         ]
-        _draw_text_columns(frame, colored, panel_w=330, side="right")
+        _draw_text_columns(frame, colored, panel_w=330, side="right", top=getattr(self, "_panel_top", 0))
 
 
 def _display_canvas(frame: np.ndarray) -> np.ndarray:
@@ -747,12 +755,16 @@ def _display_canvas(frame: np.ndarray) -> np.ndarray:
     return cv2.resize(frame, (round(width * scale), target_h), interpolation=cv2.INTER_LINEAR)
 
 
+_BANNER_HEIGHT = 34
+
+
 def _draw_text_columns(
     frame: np.ndarray,
     lines: list[tuple[str, tuple[int, int, int]]],
     *,
     panel_w: int,
     side: str,
+    top: int = 0,
 ) -> None:
     """Draw a text panel, wrapping into extra columns instead of clipping.
 
@@ -765,7 +777,7 @@ def _draw_text_columns(
     height, width = frame.shape[:2]
     line_height = config.OVERLAY_LINE_SPACING
     padding = 8
-    per_col = max(1, (height - 2 * padding) // line_height)
+    per_col = max(1, (height - top - 2 * padding) // line_height)
     columns = [lines[i:i + per_col] for i in range(0, len(lines), per_col)]
     total_w = panel_w * len(columns)
     x_start = 0 if side == "left" else max(0, width - total_w)
@@ -774,7 +786,7 @@ def _draw_text_columns(
     for c, col in enumerate(columns):
         x0 = x_start + c * panel_w
         panel_h = line_height * len(col) + padding * 2
-        y0 = 0 if side == "left" else max(0, height - panel_h)
+        y0 = top if side == "left" else max(top, height - panel_h)
         boxes.append((x0, y0, col))
         cv2.rectangle(panel, (x0, y0), (min(width, x0 + panel_w), y0 + panel_h), _COLOR_PANEL, -1)
     cv2.addWeighted(panel, 0.6, frame, 0.4, 0, dst=frame)
