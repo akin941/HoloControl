@@ -27,9 +27,8 @@ from holocontrol.gestures.calibration import (
     render_pose_calibration_report,
     validate_sample,
 )
-from holocontrol.gestures.detector import compute_gesture_scores
 from holocontrol.gestures.geometry import compute_features, hand_scale
-from holocontrol.gestures.types import CalibrationProfile, Gesture, Pose
+from holocontrol.gestures.types import CalibrationProfile
 from holocontrol.vision.camera import Camera, CameraError
 from holocontrol.vision.hand_tracker import HandTracker
 from holocontrol.vision.landmarks import THUMB_TIP, Hand, Point3D, mirror_x
@@ -65,7 +64,9 @@ _MOVE_INSTRUCTION = (
 )
 
 
-def _run_pose_stages(camera, tracker, show_message, _wait_for_new_frame_fn, last_sequence: int):
+def _run_pose_stages(
+    camera, tracker, show_message, _wait_for_new_frame_fn, last_sequence: int, recorder=None
+):
     """Collect PoseStageCollector samples for the four static poses.
 
     Reuses the running camera/hand-tracker: the caller decides whether this
@@ -73,13 +74,15 @@ def _run_pose_stages(camera, tracker, show_message, _wait_for_new_frame_fn, last
     (``--pose-calibrate``). Returns (stages, last_sequence) or (None, seq) on
     quit.
 
-    ``classified`` per frame comes from a live ``HandGestureTracker`` fed in
-    parallel (so it reflects the same EMA smoothing the real pipeline uses);
-    ``scores``/``margin`` are the raw single-frame values from
-    ``compute_gesture_scores`` -- a diagnostic view of the classifier's
-    unsmoothed opinion, independent of the smoothing window.
+    Each frame goes through ``pose_eval.observe_pose_frame`` -- the same
+    function ``holocontrol-pose-eval`` replays a recording with -- so a
+    recording (``recorder``, a TraceWriter, numbers only) evaluates to the
+    same report as the live session did.
     """
+    import cv2
+
     from holocontrol.gestures.state_machine import HandGestureTracker
+    from holocontrol.pose_eval import hand_record, observe_pose_frame
 
     warmup = config.PINCH_CALIB_WARMUP_FRAMES
     sample_frames = config.PINCH_CALIB_SAMPLE_FRAMES
@@ -102,8 +105,6 @@ def _run_pose_stages(camera, tracker, show_message, _wait_for_new_frame_fn, last
                 frame, f"GET READY: {stage_name}",
                 f"{_MOVE_INSTRUCTION} {stage_name}. Press SPACE/ENTER to begin.",
             )
-            import cv2
-
             key = cv2.waitKey(1) & 0xFF
             if key in (ord(" "), 13):
                 ready = True
@@ -119,67 +120,28 @@ def _run_pose_stages(camera, tracker, show_message, _wait_for_new_frame_fn, last
             last_sequence = sequence
 
             hands = tracker.detect(frame, t_ms=int(_t * 1000))
-            if not hands:
-                collector.observe_frame(False, "no_hand", None, None, None)
-                pose_tracker.reset()
-                show_message(
-                    frame, f"SAMPLING: {stage_name}",
-                    f"waiting for hand ({len(collector.samples)}/{sample_frames})",
+            hand = hands[0] if hands else None
+            if recorder is not None:
+                recorder.write_frame({
+                    "pose_stage": stage_name,
+                    "t": _t,
+                    "hands": [hand_record(hand)] if hand is not None else [],
+                })
+            prev_point, classified, winner_score, margin = observe_pose_frame(
+                pose_tracker, collector, hand, prev_point
+            )
+            if hand is None:
+                status_text = f"waiting for hand ({len(collector.samples)}/{sample_frames})"
+            else:
+                status = (
+                    "warming up" if collector.in_warmup
+                    else f"{len(collector.samples)}/{sample_frames}"
                 )
-                import cv2
-
-                cv2.waitKey(1)
-                continue
-
-            hand = hands[0]
-            features = compute_features(hand.points, hand.world_landmarks)
-            scale = hand_scale(hand.points)
-
-            jump = 0.0
-            if prev_point is not None:
-                import numpy as np
-
-                jump = float(np.hypot(
-                    hand.points[0].x - prev_point.x,
-                    hand.points[0].y - prev_point.y,
-                ))
-            prev_point = hand.points[0]
-
-            raw_scores = compute_gesture_scores(features)
-            pose_scores = {
-                Pose.OPEN_PALM.value: raw_scores[Gesture.OPEN_PALM],
-                Pose.FIST.value: raw_scores[Gesture.FIST],
-                Pose.POINT.value: raw_scores[Gesture.POINT],
-                Pose.TWO_FINGER.value: raw_scores[Gesture.TWO_FINGER],
-            }
-            sorted_scores = sorted(pose_scores.items(), key=lambda kv: kv[1], reverse=True)
-            winner_score = sorted_scores[0][1]
-            second_score = sorted_scores[1][1] if len(sorted_scores) > 1 else 0.0
-            margin = winner_score - second_score
-
-            reading = pose_tracker.update(hand)
-            classified = reading.pose.value
-
-            ok, reason = validate_sample(
-                has_hand=True,
-                tracking_confidence=hand.score,
-                hand_scale_value=scale,
-                ratio_finite=True,
-                local_finite=True,
-                point_jump=jump,
-            )
-            collector.observe_frame(ok, reason, pose_scores, classified, margin)
-
-            status = (
-                "warming up" if collector.in_warmup else f"{len(collector.samples)}/{sample_frames}"
-            )
-            show_message(
-                frame, f"SAMPLING: {stage_name}",
-                f"classified={classified} winner={winner_score:.2f} margin={margin:.2f} "
-                f"({status}, rejected={sum(collector.rejected.values())})",
-            )
-            import cv2
-
+                status_text = (
+                    f"classified={classified} winner={winner_score:.2f} margin={margin:.2f} "
+                    f"({status}, rejected={sum(collector.rejected.values())})"
+                )
+            show_message(frame, f"SAMPLING: {stage_name}", status_text)
             cv2.waitKey(1)
 
         stages[stage_name] = collector
@@ -197,6 +159,7 @@ def run_pose_calibrate(
     camera_device: int,
     save_profile: str | None = None,
     base_profile: CalibrationProfile | None = None,
+    record_path: str | None = None,
 ) -> int:
     """Pose calibration mode: collect a confusion matrix and derive
     ``min_pose_score`` / ``pose_min_margin`` from real held-pose samples.
@@ -212,9 +175,18 @@ def run_pose_calibrate(
         print("opencv-python is not installed. Run: uv sync", file=sys.stderr)
         return 1
 
+    # Opened first, so an unwritable path fails before any camera or model
+    # resource exists that would then need releasing.
+    try:
+        recorder = _open_pose_recorder(record_path)
+    except OSError as exc:
+        print(f"error: cannot write {record_path}: {exc}", file=sys.stderr)
+        return 1
+
     try:
         camera = Camera(device=camera_device)
     except CameraError as exc:
+        _close_pose_recorder(recorder, record_path)
         print(f"error: {exc}", file=sys.stderr)
         return 1
 
@@ -223,6 +195,7 @@ def run_pose_calibrate(
         tracker = HandTracker()
     except Exception as exc:
         camera.close()
+        _close_pose_recorder(recorder, record_path)
         print(f"error: hand tracker initialization failed: {exc}", file=sys.stderr)
         return 1
 
@@ -237,11 +210,13 @@ def run_pose_calibrate(
         return display
 
     print("\n=== POSE CALIBRATION MODE ===")
-    print("No frames are saved to disk. Only numeric score vectors are used.")
+    print("No images are saved to disk. Only numeric values are used.")
     print("Press SPACE/ENTER when you are in position for each stage.\n")
 
     try:
-        stages, _last_sequence = _run_pose_stages(camera, tracker, show_message, _wait_for_new_frame, -1)
+        stages, _last_sequence = _run_pose_stages(
+            camera, tracker, show_message, _wait_for_new_frame, -1, recorder=recorder
+        )
         if stages is None:
             return 1
 
@@ -268,12 +243,36 @@ def run_pose_calibrate(
         camera.close()
         tracker.close()
         cv2.destroyAllWindows()
+        _close_pose_recorder(recorder, record_path)
 
     return 0
 
 
+def _open_pose_recorder(record_path: str | None):
+    """TraceWriter for pose-calibration landmarks, or None. Numbers only."""
+    if not record_path:
+        return None
+    from holocontrol.trace import TraceWriter
+
+    print(f"Recording numeric hand landmarks (no images) to {record_path}")
+    return TraceWriter(record_path, header={"kind": "pose_calibration"})
+
+
+def _close_pose_recorder(recorder, record_path: str | None) -> None:
+    if recorder is None:
+        return
+    recorder.close()
+    print(
+        f"\n  {recorder.frames_written} frames recorded to {record_path}; evaluate with:\n"
+        f"    uv run holocontrol-pose-eval {record_path}"
+    )
+
+
 def run_pinch_calibrate(
-    camera_device: int, save_profile: str | None = None, calibrate_all: bool = False
+    camera_device: int,
+    save_profile: str | None = None,
+    calibrate_all: bool = False,
+    record_path: str | None = None,
 ) -> int:
     """Pinch calibration mode: collect clean FAR/NEAR/TOUCH samples.
 
@@ -292,9 +291,18 @@ def run_pinch_calibrate(
         print("opencv-python is not installed. Run: uv sync", file=sys.stderr)
         return 1
 
+    # Only the pose stages (--calibrate-all) are recorded. Opened before any
+    # camera or model resource, so an unwritable path fails cleanly.
+    try:
+        recorder = _open_pose_recorder(record_path if calibrate_all else None)
+    except OSError as exc:
+        print(f"error: cannot write {record_path}: {exc}", file=sys.stderr)
+        return 1
+
     try:
         camera = Camera(device=camera_device)
     except CameraError as exc:
+        _close_pose_recorder(recorder, record_path)
         print(f"error: {exc}", file=sys.stderr)
         return 1
 
@@ -303,6 +311,7 @@ def run_pinch_calibrate(
         tracker = HandTracker()
     except Exception as exc:
         camera.close()
+        _close_pose_recorder(recorder, record_path)
         print(f"error: hand tracker initialization failed: {exc}", file=sys.stderr)
         return 1
 
@@ -614,7 +623,8 @@ def run_pinch_calibrate(
             else:
                 print("\nContinuing with pose stages for --calibrate-all...\n")
                 pose_stages, last_sequence = _run_pose_stages(
-                    camera, tracker, show_message, _wait_for_new_frame, last_sequence
+                    camera, tracker, show_message, _wait_for_new_frame, last_sequence,
+                    recorder=recorder,
                 )
                 if pose_stages is None:
                     print("\nCalibration interrupted during pose stages.")
@@ -641,6 +651,7 @@ def run_pinch_calibrate(
         camera.close()
         tracker.close()
         cv2.destroyAllWindows()
+        _close_pose_recorder(recorder, record_path)
 
     return 0
 

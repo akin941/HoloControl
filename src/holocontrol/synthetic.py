@@ -356,3 +356,107 @@ def make_hand_3d(
         score=score,
         world_landmarks=tuple(world[i] for i in range(21)),
     )
+
+
+# ------------------------------------------------------------------ #
+# Anatomical posed hands (pose-classifier robustness)
+# ------------------------------------------------------------------ #
+# A kinematic hand: every finger is a chain of three segments with real
+# proportions (cm), flexed at MCP / PIP / DIP by given angles toward the palm
+# side. The whole hand is then rotated and seen through a pinhole camera, so
+# the image landmarks show real perspective foreshortening, and the world
+# landmarks are exact (or deliberately perturbed to model MediaPipe's depth
+# estimate, which is the least certain axis). See
+# docs/analysis/POSE_CLASSIFIER.md.
+
+# (MCP x, MCP y) in cm from the wrist, palm in the XY plane, fingers along -Y;
+# segment lengths proximal / middle / distal phalanx in cm.
+_ANAT_FINGERS: dict[str, tuple[tuple[float, float], tuple[float, float, float]]] = {
+    "index": ((-2.6, -8.6), (3.9, 2.2, 1.6)),
+    "middle": ((-0.6, -9.0), (4.4, 2.6, 1.7)),
+    "ring": ((1.3, -8.6), (4.1, 2.5, 1.7)),
+    "pinky": ((3.0, -7.8), (3.2, 1.8, 1.6)),
+}
+_ANAT_BASE = {"index": INDEX_FINGER_MCP, "middle": MIDDLE_FINGER_MCP,
+              "ring": RING_FINGER_MCP, "pinky": PINKY_MCP}
+# Degrees of flexion (MCP, PIP, DIP) per finger for the named poses. A
+# finger's flexion is the bend AWAY from straight: 0 = fully straight.
+FLEX_STRAIGHT = (0.0, 0.0, 0.0)
+FLEX_CURLED = (80.0, 100.0, 60.0)
+
+
+def _finger_chain_3d(
+    mcp: tuple[float, float], lengths: tuple[float, float, float],
+    flex: tuple[float, float, float], spread_deg: float,
+) -> list[Point3D]:
+    """MCP, PIP, DIP, TIP in cm. Flexion bends toward -Z (the palm side,
+    which faces the camera at rotation 0); spread rotates in the palm plane."""
+    pts = [Point3D(mcp[0], mcp[1], 0.0)]
+    heading = 0.0
+    x, y, z = mcp[0], mcp[1], 0.0
+    sp = math.radians(spread_deg)
+    for length, bend in zip(lengths, flex, strict=True):
+        heading += math.radians(bend)
+        # direction: along -Y rotated by spread in XY, tilted toward -Z by heading
+        dy = -math.cos(heading) * math.cos(sp)
+        dx = math.cos(heading) * math.sin(sp)
+        dz = -math.sin(heading)
+        x, y, z = x + dx * length, y + dy * length, z + dz * length
+        pts.append(Point3D(x, y, z))
+    return pts
+
+
+def make_posed_hand(
+    flex: dict[str, tuple[float, float, float]],
+    *,
+    pitch: float = 0.0,
+    yaw: float = 0.0,
+    roll: float = 0.0,
+    thumb: Literal["out", "folded"] = "out",
+    spread: float = 8.0,
+    depth_scale: float = 1.0,
+    distance_cm: float = 50.0,
+    handedness: str = "RIGHT",
+) -> Hand:
+    """A kinematic hand posed by per-finger (MCP, PIP, DIP) flexion angles.
+
+    ``pitch``/``yaw``/``roll`` rotate the whole hand (degrees) about the
+    wrist. ``depth_scale`` < 1 compresses the WORLD landmarks' camera-axis
+    component, modelling a landmark model that underestimates depth; the image
+    landmarks are unaffected. ``distance_cm`` is the wrist-to-camera distance.
+    """
+    canon: dict[int, Point3D] = {WRIST: Point3D(0.0, 0.0, 0.0)}
+    spreads = {"index": -spread, "middle": 0.0, "ring": spread * 0.7, "pinky": spread * 1.5}
+    for name, (mcp, lengths) in _ANAT_FINGERS.items():
+        chain = _finger_chain_3d(mcp, lengths, flex.get(name, FLEX_STRAIGHT), spreads[name])
+        base = _ANAT_BASE[name]
+        for k, p in enumerate(chain):
+            canon[base + k] = p
+    if thumb == "out":
+        canon[THUMB_CMC] = Point3D(-2.2, -2.2, -0.3)
+        canon[THUMB_MCP] = Point3D(-4.2, -3.8, -0.6)
+        canon[THUMB_IP] = Point3D(-5.8, -5.4, -0.8)
+        canon[THUMB_TIP] = Point3D(-7.0, -6.8, -0.9)
+    else:  # folded across the palm, over the curled middle phalanges
+        canon[THUMB_CMC] = Point3D(-2.2, -2.2, -0.5)
+        canon[THUMB_MCP] = Point3D(-3.4, -4.4, -1.8)
+        canon[THUMB_IP] = Point3D(-2.2, -6.2, -3.0)
+        canon[THUMB_TIP] = Point3D(-0.4, -7.2, -3.4)
+
+    world_cm = {i: _rotate(p, pitch, yaw, roll) for i, p in canon.items()}
+    focal = 0.9  # normalized image units per (cm / cm): hand ~ 0.18 of frame at 50 cm
+    image = {
+        i: Point3D(
+            0.5 + focal * p.x / (distance_cm + p.z),
+            0.75 + focal * p.y / (distance_cm + p.z),
+            focal * p.z / distance_cm,
+        )
+        for i, p in world_cm.items()
+    }
+    world = {i: Point3D(p.x / 100.0, p.y / 100.0, p.z * depth_scale / 100.0) for i, p in world_cm.items()}
+    return Hand(
+        points=tuple(image[i] for i in range(21)),
+        handedness=handedness,
+        score=0.95,
+        world_landmarks=tuple(world[i] for i in range(21)),
+    )

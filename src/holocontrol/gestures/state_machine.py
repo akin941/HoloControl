@@ -35,7 +35,7 @@ from holocontrol.gestures.types import (
     HandFeatures,
     Pose,
 )
-from holocontrol.vision.landmarks import Hand
+from holocontrol.vision.landmarks import Hand, Point3D
 
 
 class _PinchStateMachine:
@@ -371,6 +371,38 @@ class HandGestureTracker:
         self._frames_since_appear = 0
         self._last_pinch_action = Action.NONE
         self._hold_count = 0
+        # The exact per-pose scores the last classification compared against
+        # min_pose_score / pose_min_margin (smoothed, veto applied). Pose
+        # calibration measures these, so its thresholds are in the same units
+        # as the runtime decision.
+        self._decision_scores: dict[str, float] = {}
+        # Landmark EMA feeding the pose classifier only (not the pinch FSMs).
+        self._pose_points: tuple[Point3D, ...] | None = None
+        self._pose_world: tuple[Point3D, ...] | None = None
+
+    @property
+    def decision_scores(self) -> dict[str, float]:
+        return dict(self._decision_scores)
+
+    def _smoothed_pose_landmarks(
+        self, hand: Hand
+    ) -> tuple[tuple[Point3D, ...], tuple[Point3D, ...] | None]:
+        a = config.POSE_LANDMARK_EMA_ALPHA
+
+        def ema(new: tuple[Point3D, ...], prev: tuple[Point3D, ...] | None) -> tuple[Point3D, ...]:
+            if prev is None or len(prev) != len(new):
+                return new
+            return tuple(
+                Point3D(a * n.x + (1 - a) * o.x, a * n.y + (1 - a) * o.y, a * n.z + (1 - a) * o.z)
+                for n, o in zip(new, prev, strict=True)
+            )
+
+        self._pose_points = ema(hand.points, self._pose_points)
+        if hand.world_landmarks is None:
+            self._pose_world = None
+        else:
+            self._pose_world = ema(hand.world_landmarks, self._pose_world)
+        return self._pose_points, self._pose_world
 
     @staticmethod
     def _build_channel_sm(
@@ -469,10 +501,14 @@ class HandGestureTracker:
             return self._reset_and_report_none()
 
         features = compute_features(hand.points, hand.world_landmarks)
+        # The pose classifier sees temporally smoothed landmarks; the pinch
+        # channels below keep the raw ones so click timing is unchanged.
+        pose_points, pose_world = self._smoothed_pose_landmarks(hand)
+        pose_features = compute_features(pose_points, pose_world)
 
         # --- Pose pipeline: EMA-smoothed scores ---
         alpha = config.EMA_ALPHA
-        new_scores = compute_gesture_scores(features)
+        new_scores = compute_gesture_scores(pose_features)
         if not self._has_history:
             self._smoothed = dict(new_scores)
             self._has_history = True
@@ -484,7 +520,7 @@ class HandGestureTracker:
                 )
 
         self._frames_since_appear += 1
-        pose = self._classify_pose_from_smoothed(features)
+        pose = self._classify_pose_from_smoothed(pose_features)
 
         # --- Action pipeline: PINCH state machines (index=left, middle=right,
         # ring=scroll mode, T20) ---
@@ -510,10 +546,10 @@ class HandGestureTracker:
             middle_action=middle_action,
             pinch_ratio=features.pinch_ratio,
             middle_pinch_ratio=features.middle_pinch_ratio,
-            index_extended=features.index_extended,
-            middle_extended=features.middle_extended,
-            ring_extended=features.ring_extended,
-            pinky_extended=features.pinky_extended,
+            index_extended=pose_features.index_extended,
+            middle_extended=pose_features.middle_extended,
+            ring_extended=pose_features.ring_extended,
+            pinky_extended=pose_features.pinky_extended,
             pinch_2d=features.pinch_2d,
             pinch_3d=features.pinch_3d,
             middle_pinch_2d=features.middle_pinch_2d,
@@ -522,16 +558,16 @@ class HandGestureTracker:
             thumb_middle_dist=features.thumb_middle_dist,
             thumb_ring_dist=features.thumb_ring_dist,
             thumb_pinky_dist=features.thumb_pinky_dist,
-            point_score=features.point_score,
-            fist_score=features.fist_score,
+            point_score=pose_features.point_score,
+            fist_score=pose_features.fist_score,
             pinch_score=0.0,
             middle_pinch_score=0.0,
-            two_finger_score=features.two_finger_score,
-            open_palm_score=features.open_palm_score,
-            index_curl=features.index_curl,
-            middle_curl=features.middle_curl,
-            ring_curl=features.ring_curl,
-            pinky_curl=features.pinky_curl,
+            two_finger_score=pose_features.two_finger_score,
+            open_palm_score=pose_features.open_palm_score,
+            index_curl=pose_features.index_curl,
+            middle_curl=pose_features.middle_curl,
+            ring_curl=pose_features.ring_curl,
+            pinky_curl=pose_features.pinky_curl,
             pinch_contact_2d=features.pinch_contact_2d,
             pinch_support_3d=features.pinch_support_3d,
             pinch_state=self._pinch_sm.state,
@@ -548,13 +584,13 @@ class HandGestureTracker:
             ),
             thumb_ring_local_gap=features.thumb_ring_local_gap,
             scroll_pose_active=ring_action in (Action.PINCH_START, Action.PINCH_HOLD),
-            point_2d_evidence=features.point_2d_evidence,
-            point_3d_evidence=features.point_3d_evidence,
-            fist_2d_evidence=features.fist_2d_evidence,
-            fist_3d_evidence=features.fist_3d_evidence,
-            fist_veto=features.fist_veto,
-            fist_veto_reason=features.fist_veto_reason,
-            fist_veto_margin=features.fist_veto_margin,
+            point_2d_evidence=pose_features.point_2d_evidence,
+            point_3d_evidence=pose_features.point_3d_evidence,
+            fist_2d_evidence=pose_features.fist_2d_evidence,
+            fist_3d_evidence=pose_features.fist_3d_evidence,
+            fist_veto=pose_features.fist_veto,
+            fist_veto_reason=pose_features.fist_veto_reason,
+            fist_veto_margin=pose_features.fist_veto_margin,
             thumb_index_local_gap=features.thumb_index_local_gap,
             pinch_contact_3d=features.pinch_contact_3d,
             index_reach_3d=features.index_reach_3d,
@@ -578,9 +614,6 @@ class HandGestureTracker:
 
     def _classify_pose_from_smoothed(self, features: HandFeatures) -> Pose:
         """Select pose from EMA-smoothed scores with winner margin check."""
-        if self._frames_since_appear < config.GESTURE_CONFIRM_FRAMES:
-            return Pose.UNKNOWN
-
         # Apply veto to FIST score in EMA smoothing.
         fist_score = self._smoothed.get(Gesture.FIST, 0.0)
         if features.fist_veto:
@@ -592,6 +625,9 @@ class HandGestureTracker:
             Pose.POINT: self._smoothed.get(Gesture.POINT, 0.0),
             Pose.OPEN_PALM: self._smoothed.get(Gesture.OPEN_PALM, 0.0),
         }
+        self._decision_scores = {pose.value: score for pose, score in candidates.items()}
+        if self._frames_since_appear < config.GESTURE_CONFIRM_FRAMES:
+            return Pose.UNKNOWN
         sorted_scores = sorted(candidates.items(), key=lambda kv: kv[1], reverse=True)
 
         winner_pose, winner_score = sorted_scores[0]
@@ -645,6 +681,8 @@ class HandGestureTracker:
         self._frames_since_appear = 0
         self._last_pinch_action = Action.NONE
         self._hold_count = 0
+        self._pose_points = None
+        self._pose_world = None
 
     def _reset_and_report_none(self) -> GestureReading:
         self.reset()

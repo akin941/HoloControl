@@ -29,6 +29,8 @@ uv run holocontrol --cursor-calibrate
 uv run holocontrol --trace ~/session.jsonl ...    # record a numeric trace
 uv run holocontrol-replay ~/session.jsonl --verify
 uv run holocontrol-replay ~/session.jsonl --double-click-report
+uv run holocontrol --pose-calibrate --trace ~/pose.jsonl ...   # record pose-stage landmarks
+uv run holocontrol-pose-eval ~/pose.jsonl     # pose confusion matrix on recorded landmarks
 uv run ruff check src tests     # lint
 uv run mypy                     # type check
 ```
@@ -46,6 +48,7 @@ src/holocontrol/
   context.py         T30: advisory attention/fatigue/expression from face blendshapes; no clock, no OS
   trace.py           numeric session trace recorder (JSONL, numbers only)
   replay.py          offline trace replay driving the same Session as the live loop
+  pose_eval.py       replay a recorded pose calibration through the pose classifier (holocontrol-pose-eval)
   stage_collector.py shared warm-up/counting base for the pinch, pose and cursor-motion
                      calibration collectors (the only thing they had in common)
   app/               the per-frame pipeline and OS wiring
@@ -158,6 +161,16 @@ first thing to learn when something feels wrong.
   control-hand switch), fixed each with a regression test, and added
   pinch-end diagnostics. Its 3D thresholds come from synthetic geometry, so the
   next real trace of a drag is the first real check of them.
+- The first real pose calibration showed OPEN_PALM 57% (read as POINT) and
+  POINT 76% (read as FIST). `docs/analysis/POSE_CLASSIFIER.md` traced this to
+  definition cliffs and single-joint angle noise and fixed both (whole-finger
+  angle, pose-only landmark EMA, stricter POINT and bent-point-not-FIST gates;
+  OPEN_PALM stays strict because it engages real output); measured on a kinematic
+  hand model only, since no raw landmarks had been recorded. The next pose
+  calibration should use `--trace` so `holocontrol-pose-eval` can measure
+  the real before/after. Engage/disengage by OPEN_PALM/FIST dwell is flagged
+  there as a design weakness; arm+confirm and auto-disengage are recommended
+  but not implemented, pending the owner's decision.
 - The double-click fixes from T07–T11 are in the code but **have never been
   validated against a real camera**, so the thresholds are reasoned defaults
   rather than measured values. That last point matters more than anything else

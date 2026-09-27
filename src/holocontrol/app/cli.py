@@ -158,7 +158,9 @@ def main(argv: list[str] | None = None) -> int:
         default=None,
         metavar="PATH.jsonl",
         help="record a numeric session trace (landmarks and pipeline decisions, "
-        "never images) for offline analysis and replay",
+        "never images) for offline analysis and replay. With --pose-calibrate "
+        "(or --pinch-calibrate --calibrate-all) it records the pose stages' "
+        "landmarks instead, for holocontrol-pose-eval",
     )
     parser.add_argument(
         "--trace-face",
@@ -480,8 +482,13 @@ def main(argv: list[str] | None = None) -> int:
                 # It's a bare name, save to profiles dir
                 from holocontrol.app.paths import profiles_dir
                 save_to = str(profiles_dir() / f"{save_to}.json")
-            sys.exit(run_pinch_calibrate(args.device, save_profile=save_to, calibrate_all=args.calibrate_all))
-        sys.exit(run_pinch_calibrate(args.device, calibrate_all=args.calibrate_all))
+            sys.exit(run_pinch_calibrate(
+                args.device, save_profile=save_to, calibrate_all=args.calibrate_all,
+                record_path=args.trace,
+            ))
+        sys.exit(run_pinch_calibrate(
+            args.device, calibrate_all=args.calibrate_all, record_path=args.trace
+        ))
 
     if args.cursor_calibrate:
         sys.exit(run_cursor_calibrate(args.device))
@@ -495,7 +502,9 @@ def main(argv: list[str] | None = None) -> int:
                 from holocontrol.app.paths import profiles_dir
 
                 save_to = str(profiles_dir() / f"{save_to}.json")
-        sys.exit(run_pose_calibrate(args.device, save_profile=save_to, base_profile=base_profile))
+        sys.exit(run_pose_calibrate(
+            args.device, save_profile=save_to, base_profile=base_profile, record_path=args.trace
+        ))
 
     # Resolve calibration profile
     profile, profile_source = _resolve_profile(args, settings)

@@ -66,6 +66,17 @@ MIN_GESTURE_SCORE: float = 0.35
 # EMA alpha for temporal score smoothing.
 EMA_ALPHA: float = 0.4
 
+# EMA alpha for the landmarks the POSE classifier sees (not the pinch
+# detector, which keeps raw landmarks for click latency). Smoothing the
+# landmarks before the extended/curled gates averages noise out before it
+# can cross a gate; the score EMA above can only average gate outcomes (0/1),
+# which is what turned noisy open palms into UNKNOWN/POINT. 0.4 halves
+# independent per-frame noise (sd factor sqrt(a / (2 - a)) = 0.5) for about
+# one extra frame of pose latency (docs/analysis/POSE_CLASSIFIER.md). An
+# average of two poses of a rigid straight finger is still straight, so the
+# lag during rotation does not bend fingers.
+POSE_LANDMARK_EMA_ALPHA: float = 0.4
+
 # ------------------------------------------------------------------ #
 # Phase 2.3: Pose / Action Separation
 # ------------------------------------------------------------------ #

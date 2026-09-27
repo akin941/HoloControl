@@ -22,6 +22,7 @@ dev = [
 holocontrol = "holocontrol.main:main"
 holocontrol-replay = "holocontrol.replay:main"
 holocontrol-scenario = "holocontrol.scenario_cli:main"
+holocontrol-pose-eval = "holocontrol.pose_eval:main"
 
 [build-system]
 requires = ["setuptools>=68", "wheel"]

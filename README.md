@@ -63,6 +63,16 @@ uv run holocontrol --cursor-debug --real-cursor --real-left-button --pinch-profi
 | Thumb + ring held, move up/down | Scroll (`--real-scroll`) |
 | `q` / `Esc` in the window, or Ctrl-C | Quit (any held button is released first) |
 
+### If a pose is misread
+
+Recalibrate the poses and record their landmarks (numbers only, never images)
+so the classifier can be evaluated on your real hand:
+
+```bash
+uv run holocontrol --pose-calibrate --pinch-profile pinch_profile_v2.json --save-profile pinch_profile_v3.json --trace ~/holo_pose.jsonl
+uv run holocontrol-pose-eval ~/holo_pose.jsonl
+```
+
 ### If a drag drops or a click is missed
 
 The `--cursor-debug` overlay shows the reason live:

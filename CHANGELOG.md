@@ -6,6 +6,20 @@ this project uses semantic versioning from 0.2.0 onward.
 ## [Unreleased]
 
 ### Fixed
+- Pose classifier: an ordinary relaxed open hand read as POINT (or
+  TWO_FINGER), and a slightly bent pointing index read as FIST -- long
+  enough, under landmark noise, to trigger the disengage hold. Root causes:
+  a binary extended/not-extended finger test with no "relaxed" state, and a
+  single-joint PIP angle that a few millimetres of landmark noise swings by
+  8-14 degrees. Fingers are now measured over the whole finger, the pose
+  classifier sees temporally smoothed landmarks (pinch timing unchanged),
+  POINT requires the other three fingers genuinely folded, and a half-bent
+  index over three folded fingers is no longer a FIST. OPEN_PALM (the engage
+  gesture) deliberately keeps its strict all-fingers-extended definition, and
+  the fist escape and TWO_FINGER behave as before; both are covered by
+  non-regression tests. See `docs/analysis/POSE_CLASSIFIER.md`.
+- Pose calibration now measures the same smoothed scores the runtime
+  compares against its thresholds (it used single-frame raw scores).
 - Pose calibration could save an impossible `pose_min_margin` (>= 1.0) when
   some frames were confidently misclassified, which made every pose --
   including the engage (open palm) and disengage (fist) gestures -- read as
@@ -22,6 +36,9 @@ this project uses semantic versioning from 0.2.0 onward.
   the launching terminal app, and where to enable it.
 
 ### Added
+- `--trace FILE` with `--pose-calibrate` (or `--calibrate-all`) records the
+  pose stages' numeric landmarks; `holocontrol-pose-eval FILE` replays them
+  through the pose classifier and prints the confusion matrix.
 - Pinch reliability diagnostics: the overlay, session summary, trace and web
   panel report how each pinch ended (opened / fist / interrupted), dropouts
   bridged, label flips kept, and frames kept by the tilt-invariant 3D check.

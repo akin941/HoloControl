@@ -21,6 +21,7 @@ Key additions:
 
 from __future__ import annotations
 
+import bisect
 import math
 
 from holocontrol import config
@@ -658,12 +659,69 @@ def middle_pinch_ratio(
 # ------------------------------------------------------------------ #
 
 
+def _straightness_table() -> tuple[list[float], list[float]]:
+    """(straightness, PIP flexion degrees) pairs for an anatomical finger.
+
+    Straightness = |TIP - MCP| / (|PIP - MCP| + |DIP - PIP| + |TIP - DIP|):
+    1.0 for a straight finger, lower as it curls. The finger is modelled with
+    typical phalanx proportions (proximal : middle : distal = 3.9 : 2.2 : 1.6,
+    an index finger) and the natural DIP-follows-PIP coupling (DIP flexion ~
+    0.6 x PIP flexion), so a straightness value maps back to the PIP flexion
+    that would produce it. Finger-to-finger differences are <= 0.03 in
+    straightness (docs/analysis/POSE_CLASSIFIER.md).
+    """
+    lengths = (3.9, 2.2, 1.6)
+    pairs = []
+    for tenth in range(0, 1801):
+        flex = tenth / 10.0
+        x = y = 0.0
+        heading = 0.0
+        for length, bend in zip(lengths, (0.0, flex, flex * 0.6), strict=True):
+            heading += math.radians(bend)
+            x += math.cos(heading) * length
+            y += math.sin(heading) * length
+        pairs.append((math.hypot(x, y) / sum(lengths), flex))
+    pairs.sort()
+    return [p[0] for p in pairs], [p[1] for p in pairs]
+
+
+_STRAIGHTNESS, _STRAIGHTNESS_FLEX = _straightness_table()
+
+
+def _equivalent_pip_angle(
+    pts: tuple[Point3D, ...], mcp: int, pip: int, dip: int, tip: int
+) -> float:
+    """PIP angle equivalent to the whole finger's straightness.
+
+    The single-joint PIP angle is measured from one ~2 cm segment pair, so a
+    few millimetres of landmark noise swing it by 8-14 degrees and bias it
+    downward -- across the 145 degree "extended" line a relaxed open finger
+    sits near. Straightness uses the whole chain (MCP to TIP). On a clean
+    finger with natural DIP coupling it reproduces the PIP angle, so every
+    existing threshold keeps its meaning; it is just far less noise-sensitive.
+    """
+    chain = dist3(pts[mcp], pts[pip]) + dist3(pts[pip], pts[dip]) + dist3(pts[dip], pts[tip])
+    if chain < 1e-12:
+        return 180.0
+    s = dist3(pts[mcp], pts[tip]) / chain
+    i = bisect.bisect_left(_STRAIGHTNESS, s)
+    i = min(len(_STRAIGHTNESS) - 1, i)
+    return 180.0 - _STRAIGHTNESS_FLEX[i]
+
+
 def _finger_curl(
     pts: tuple[Point3D, ...], mcp: int, pip: int, dip: int, tip: int
 ) -> tuple[float, bool]:
     """Return (curl_score, is_extended) for one non-thumb finger."""
-    angle = _pip_angle(pts, mcp, pip, dip)
+    angle = _equivalent_pip_angle(pts, mcp, pip, dip, tip)
     return _curl_from_pip(angle), _is_extended(angle)
+
+
+def _is_curled(curl: float) -> bool:
+    """Finger genuinely folded: PIP (equivalent) angle at or below
+    config.PIP_CURLED_THRESHOLD. Between that and PIP_EXTENDED_THRESHOLD a
+    finger is "relaxed" -- neither extended nor folded."""
+    return curl >= _curl_from_pip(config.PIP_CURLED_THRESHOLD) - 1e-9
 
 
 def _thumb_extension_ratio(pts: tuple[Point3D, ...], *, use_3d: bool = False) -> float:
@@ -688,8 +746,15 @@ def _score_point(
     pinky_curl: float,
     index_ext: bool,
 ) -> float:
-    """POINT score: index extended + others curled, relative advantage."""
+    """POINT score: index extended + others curled, relative advantage.
+
+    The other three must be genuinely curled, not merely "not extended": a
+    relaxed ring or pinky in an open hand is not a folded finger, and
+    treating it as one made open palms read as POINT.
+    """
     if not index_ext:
+        return 0.0
+    if not (_is_curled(middle_curl) and _is_curled(ring_curl) and _is_curled(pinky_curl)):
         return 0.0
     others_avg = (middle_curl + ring_curl + pinky_curl) / 3.0
     advantage = others_avg - index_curl
@@ -713,6 +778,17 @@ def _score_fist(
     if curled_count < 3:
         return 0.0
     if index_ext or middle_ext:
+        return 0.0
+    if (
+        not _is_curled(index_curl)
+        and _is_curled(middle_curl)
+        and _is_curled(ring_curl)
+        and _is_curled(pinky_curl)
+    ):
+        # A half-bent index over three genuinely folded fingers is a bent
+        # POINT, not a fist. A fist the landmark model under-reads has ALL
+        # fingers similarly half-bent and stays a fist, so the disengage
+        # gesture is exactly as reachable as before.
         return 0.0
     curl_score = min(1.0, avg_finger_curl * 1.3)
     full_bonus = 0.2 if curled_count == 4 else 0.0
@@ -748,7 +824,12 @@ def _score_open_palm(
     ring_curl: float,
     pinky_curl: float,
 ) -> float:
-    """OPEN_PALM: all four fingers extended."""
+    """OPEN_PALM: all four fingers extended.
+
+    Deliberately strict: OPEN_PALM is the engage gesture, so a hand with ring
+    and pinky half folded (a lazy V) must never pass it. A relaxed open hand
+    that misses this reads UNKNOWN -- the safe failure -- not POINT.
+    """
     if not (index_ext and middle_ext and ring_ext and pinky_ext):
         return 0.0
     ext_evidence = (index_curl + middle_curl + ring_curl + pinky_curl) / 4.0

@@ -262,10 +262,14 @@ class TestTrackerPoses:
         result = feed(t, CONFIRM + 1, FingerStates(False, False, False, False))
         assert result[-1] == Gesture.FIST
 
-    def test_unusual_combo_gets_point(self):
+    def test_unusual_combo_is_not_forced_into_a_pose(self):
+        # Index + pinky extended (the "horns" sign) used to be reported as
+        # POINT because POINT only required the other fingers "not extended".
+        # POINT now requires middle, ring AND pinky genuinely curled
+        # (docs/analysis/POSE_CLASSIFIER.md), so this is honestly UNKNOWN.
         t = HandGestureTracker()
         result = feed(t, CONFIRM + 1, FingerStates(index=True, middle=False, ring=False, pinky=True))
-        assert result[-1] == Gesture.POINT
+        assert result[-1] == Gesture.UNKNOWN
 
     def test_debounce_blocks_single_frame(self):
         t = HandGestureTracker()
