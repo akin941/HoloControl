@@ -212,3 +212,39 @@ def test_on_capability_revoked_ignores_other_capabilities():
     real, log = _build()
     real.on_capability_revoked(Capability.CURSOR_MOVE)
     assert log == []
+
+
+def test_an_emergency_release_leaves_the_button_usable():
+    """Regression: every emergency (hand lost, disarm, capability revoked)
+    used to disable the real button backend for the rest of the session, so
+    the next click after re-activation was silently dropped."""
+    real, log = _build()
+    real.apply(_FrameStub(emergency="hand lost"), real_frame=None)
+    assert log.count("up") == 1
+    assert real._real_button.disabled is False
+    real.apply(_FrameStub(button_event="LEFT_DOWN"), real_frame=None)
+    assert log.count("down") == 1
+
+
+def test_a_failing_backend_is_still_disabled_by_an_emergency_release():
+    button = _RaisingButton()
+    real = RealOutput(enabled=True, dry_run=True, button_enabled=True)
+    real.install(real_cursor=_OrderTrackingCursor(_GEOMETRY, []), real_button=button, drag_gate=None)
+    real.apply(_FrameStub(emergency="hand lost"), real_frame=None)
+    assert button.disabled is True
+
+
+def test_revoking_and_restoring_mouse_buttons_restores_clicks():
+    from holocontrol.capabilities import Capability, CapabilitySet
+
+    real, log = _build()
+    caps = CapabilitySet(mouse_buttons=True)
+    real.set_capabilities(caps)
+    caps.request({Capability.MOUSE_BUTTONS: False}, confirmed=True)
+    real.on_capability_revoked(Capability.MOUSE_BUTTONS)
+    # The fake logs before its disabled check, so assert the backend state
+    # itself: a disabled backend would silently drop this press for real.
+    assert real._real_button.disabled is False
+    caps.request({Capability.MOUSE_BUTTONS: True}, confirmed=True)
+    real.apply(_FrameStub(button_event="LEFT_DOWN"), real_frame=None)
+    assert log.count("down") == 1

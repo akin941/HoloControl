@@ -428,6 +428,7 @@ class RealOutput:
     def force_release_all(self, click_states: dict[str, int] | None = None) -> None:
         """Best-effort release of every configured button channel (T19).
 
+        Releases only; it does not disable a healthy backend (see below).
         Iterates ``_button_channels()`` instead of naming the left button,
         so this list grows (or the right button disappears) without any
         emergency/teardown path needing a second copy of the release logic.
@@ -437,9 +438,15 @@ class RealOutput:
         """
         click_states = click_states or {}
         for name, backend, _down_name, up_name in self._button_channels():
-            with contextlib.suppress(Exception):
+            try:
                 getattr(backend, up_name)(click_states.get(name, 1))
-            backend.disable()
+            except Exception:
+                # Only a backend that actually failed is switched off. A
+                # healthy one stays usable: an emergency release (hand lost,
+                # disarm, capability revoked) used to disable it too, so
+                # every later click was silently dropped until restart --
+                # including after re-activating or re-enabling mouse_buttons.
+                backend.disable()
 
     def apply(self, frame: SessionFrame, real_frame) -> None:
         """Perform the decisions in ``frame`` in the required order.
