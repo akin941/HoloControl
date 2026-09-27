@@ -149,3 +149,84 @@ def test_engine_uses_the_profile_thresholds_when_present():
         reading = readings["RIGHT"]
     assert reading is not None
     assert reading.pose.value == "UNKNOWN"
+
+
+# --------------------------------------------------------------------- #
+# Regression: a real calibration (2026-09-27) produced pose_min_margin=1.05.
+# Margin is winner minus runner-up, both in [0, 1], so 1.05 can never be met:
+# every pose -- including the engage (OPEN_PALM) and disengage (FIST)
+# gestures -- became UNKNOWN. Cause: POINT frames CONFIDENTLY misread as FIST
+# (margin 1.0) fed the "p90 of misclassified margins" rule.
+# --------------------------------------------------------------------- #
+
+
+def _users_real_stages() -> dict[str, PoseStageCollector]:
+    """The shape of the user's actual confusion matrix."""
+    def stage(held: str, rows: list[tuple[str, float, int]]) -> PoseStageCollector:
+        n = sum(count for _, _, count in rows)
+        collector = PoseStageCollector(held, sample_frames=n, warmup_frames=2)
+        samples = []
+        for classified, margin, count in rows:
+            winner = classified if classified != "UNKNOWN" else held
+            scores = {name: (0.9 if name == winner else 0.9 - margin) for name in POSE_NAMES}
+            samples += [(scores, classified, margin)] * count
+        _fill_stage(collector, samples)
+        return collector
+
+    return {
+        "OPEN_PALM": stage("OPEN_PALM", [("OPEN_PALM", 0.8, 90)]),
+        "FIST": stage("FIST", [("FIST", 0.7, 89), ("UNKNOWN", 0.05, 1)]),
+        "POINT": stage("POINT", [("POINT", 0.35, 47), ("FIST", 1.0, 32), ("UNKNOWN", 0.05, 11)]),
+        "TWO_FINGER": stage("TWO_FINGER", [("TWO_FINGER", 0.5, 65), ("POINT", 0.6, 15), ("UNKNOWN", 0.05, 10)]),
+    }
+
+
+def test_confidently_wrong_frames_never_produce_an_impossible_margin():
+    from holocontrol import config
+
+    result = calibrate_poses(_users_real_stages())
+    assert result.pose_min_margin < 1.0
+    assert result.pose_min_margin <= config.POSE_MIN_MARGIN_MAX
+    assert result.pose_min_margin_capped_by in ("correct_frames", "absolute_max")
+    assert result.n_confident_errors >= 32
+
+
+def test_calibrated_margin_keeps_most_correctly_classified_frames():
+    stages = _users_real_stages()
+    result = calibrate_poses(stages)
+    correct = [
+        s.margin for name, c in stages.items() for s in c.samples if s.classified == name
+    ]
+    kept = sum(1 for m in correct if m >= result.pose_min_margin) / len(correct)
+    assert kept >= 0.90
+
+
+def test_report_explains_confident_errors():
+    from holocontrol.gestures.calibration import render_pose_calibration_report
+
+    text = render_pose_calibration_report(calibrate_poses(_users_real_stages()))
+    assert "CONFIDENTLY wrong" in text
+    assert "1.05" not in text
+
+
+def test_engage_and_disengage_poses_survive_the_calibrated_profile():
+    result = calibrate_poses(_users_real_stages())
+    profile = CalibrationProfile(min_pose_score=result.min_pose_score, pose_min_margin=result.pose_min_margin)
+    for fingers, expected in ((FingerStates(True, True, True, True), "OPEN_PALM"),
+                              (FingerStates(False, False, False, False), "FIST")):
+        engine = GestureEngine(profile=profile)
+        for _ in range(10):
+            reading = engine.update([make_hand(fingers, thumb_anchor=None, world_rotation=(0, 0, 0))])["RIGHT"]
+        assert reading.pose.value == expected
+
+
+def test_an_already_saved_impossible_margin_is_clamped_at_runtime():
+    """The user's existing pinch_profile_v2.json holds 1.05; it must work
+    without recalibrating."""
+    profile = CalibrationProfile(min_pose_score=0.6301, pose_min_margin=1.05)
+    for fingers, expected in ((FingerStates(True, True, True, True), "OPEN_PALM"),
+                              (FingerStates(False, False, False, False), "FIST")):
+        engine = GestureEngine(profile=profile)
+        for _ in range(10):
+            reading = engine.update([make_hand(fingers, thumb_anchor=None, world_rotation=(0, 0, 0))])["RIGHT"]
+        assert reading.pose.value == expected

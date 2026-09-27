@@ -703,6 +703,12 @@ class PoseCalibrationResult:
     pose_min_margin: float = config.POSE_MIN_MARGIN
     pose_min_margin_from_default: bool = True
     n_misclassified: int = 0
+    pose_min_margin_capped_by: str = ""
+    """Why the margin was lowered below the misclassified-frame p90: ""
+    (not capped), "correct_frames" or "absolute_max"."""
+    n_confident_errors: int = 0
+    """Misclassified frames whose margin is above the final threshold: wrong
+    with a confidence no margin threshold can reject."""
     verdicts: dict[str, PoseVerdict] = field(default_factory=dict)
     reason: str = ""
 
@@ -739,19 +745,40 @@ def calibrate_poses(stages: dict[str, PoseStageCollector]) -> PoseCalibrationRes
     # -- confusion matrix + misclassified-frame margins.
     confusion: dict[str, dict[str, int]] = {}
     misclassified_margins: list[float] = []
+    correct_margins: list[float] = []
     for stage_name, collector in stages.items():
         row: dict[str, int] = {name: 0 for name in (*POSE_NAMES, "UNKNOWN")}
         for sample in collector.samples:
             row[sample.classified] = row.get(sample.classified, 0) + 1
-            if sample.classified != stage_name and sample.classified != "UNKNOWN":
+            if sample.classified == stage_name:
+                correct_margins.append(sample.margin)
+            elif sample.classified != "UNKNOWN":
                 misclassified_margins.append(sample.margin)
         confusion[stage_name] = row
     result.confusion = confusion
 
     if misclassified_margins:
-        result.pose_min_margin = percentile(misclassified_margins, 90) + _POSE_MIN_MARGIN_MARGIN
+        # Above the margin of most misclassified frames, so an ambiguous frame
+        # becomes UNKNOWN -- but never so high that it also rejects the poses
+        # the classifier gets right. A confidently wrong frame (margin near 1)
+        # cannot be fixed by any margin; chasing it produced an impossible
+        # threshold (>= 1) that made every pose UNKNOWN.
+        candidate = percentile(misclassified_margins, 90) + _POSE_MIN_MARGIN_MARGIN
+        margin = candidate
+        if correct_margins:
+            keep_correct = percentile(
+                correct_margins, config.POSE_CALIB_MAX_CORRECT_REJECTION * 100
+            )
+            if margin > keep_correct:
+                margin = keep_correct
+                result.pose_min_margin_capped_by = "correct_frames"
+        if margin > config.POSE_MIN_MARGIN_MAX:
+            margin = config.POSE_MIN_MARGIN_MAX
+            result.pose_min_margin_capped_by = "absolute_max"
+        result.pose_min_margin = max(0.0, margin)
         result.pose_min_margin_from_default = False
         result.n_misclassified = len(misclassified_margins)
+        result.n_confident_errors = sum(1 for m in misclassified_margins if m > result.pose_min_margin)
     else:
         result.pose_min_margin = config.POSE_MIN_MARGIN
         result.pose_min_margin_from_default = True
@@ -835,10 +862,20 @@ def render_pose_calibration_report(result: PoseCalibrationResult) -> str:
     if result.pose_min_margin_from_default:
         lines.append(f"  pose_min_margin  = {result.pose_min_margin:.3f}   (no misclassified frames; kept default)")
     else:
-        lines.append(
-            f"  pose_min_margin  = {result.pose_min_margin:.3f}   "
-            f"(from the p90 margin of {result.n_misclassified} misclassified frames)"
-        )
+        source = {
+            "": f"from the p90 margin of {result.n_misclassified} misclassified frames",
+            "correct_frames": "capped so >= 90% of correctly classified frames still pass",
+            "absolute_max": "capped at the maximum usable margin",
+        }[result.pose_min_margin_capped_by]
+        lines.append(f"  pose_min_margin  = {result.pose_min_margin:.3f}   ({source})")
+        if result.n_confident_errors:
+            lines.append(
+                f"  {result.n_confident_errors} of {result.n_misclassified} misclassified frames were "
+                "CONFIDENTLY wrong (margin above the threshold):"
+            )
+            lines.append(
+                "  no threshold can reject those -- the classifier itself confuses these poses."
+            )
     lines.append("")
     for stage in POSE_NAMES:
         verdict = result.verdicts.get(stage)

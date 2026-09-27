@@ -73,6 +73,18 @@ EMA_ALPHA: float = 0.4
 # Pose classification: minimum margin between winner and second-place.
 POSE_MIN_SCORE: float = 0.25
 POSE_MIN_MARGIN: float = 0.15
+# Upper bound on a calibrated POSE_MIN_MARGIN (T18 profiles). The margin is
+# winner minus runner-up, both in [0, 1], so a value >= 1 can never be met and
+# turns every pose into UNKNOWN -- which is what a real calibration produced
+# (1.05) when some frames were CONFIDENTLY misclassified: the engage gesture
+# (OPEN_PALM) and the disengage gesture (FIST) then never registered. A margin
+# threshold only resolves ambiguous frames; a confidently wrong one means the
+# classifier cannot tell those poses apart, which calibration reports instead.
+# 0.5 already demands the runner-up score under half the winner's.
+POSE_MIN_MARGIN_MAX: float = 0.5
+# ...and the calibrated margin may not reject more than this fraction of the
+# frames the classifier got RIGHT during calibration.
+POSE_CALIB_MAX_CORRECT_REJECTION: float = 0.10
 
 # 2D contact thresholds for pinch action state machine.
 PINCH_CONTACT_ENTER_2D: float = 0.35

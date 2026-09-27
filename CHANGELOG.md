@@ -6,6 +6,13 @@ this project uses semantic versioning from 0.2.0 onward.
 ## [Unreleased]
 
 ### Fixed
+- Pose calibration could save an impossible `pose_min_margin` (>= 1.0) when
+  some frames were confidently misclassified, which made every pose --
+  including the engage (open palm) and disengage (fist) gestures -- read as
+  UNKNOWN. The calibrated margin is now capped so that at least 90% of
+  correctly classified frames pass (and never above 0.5), the report explains
+  confidently wrong frames, and profiles already saved with such a value are
+  clamped at load with a warning.
 - A held pinch (drag) no longer drops mid-drag when the hand tilts, when
   MediaPipe loses the hand for a frame or two, when the hand's LEFT/RIGHT
   label flips, or when a second hand comes into view. The RELEASING state

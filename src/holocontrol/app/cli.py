@@ -507,6 +507,19 @@ def main(argv: list[str] | None = None) -> int:
             profile.contact_exit_2d,
             profile.local_gap_enter,
         )
+        if (
+            profile.pose_min_margin is not None
+            and profile.pose_min_margin > config.POSE_MIN_MARGIN_MAX
+        ):
+            logger.warning(
+                "profile pose_min_margin=%.3f is above the usable maximum %.2f "
+                "(it would make every pose UNKNOWN); using %.2f. Re-run "
+                "--pose-calibrate with --pinch-profile and --save-profile to "
+                "replace it.",
+                profile.pose_min_margin,
+                config.POSE_MIN_MARGIN_MAX,
+                config.POSE_MIN_MARGIN_MAX,
+            )
 
     if args.real_left_click and not (args.real_cursor or args.real_cursor_dry_run):
         print(

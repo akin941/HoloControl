@@ -604,7 +604,9 @@ class HandGestureTracker:
             else config.MIN_GESTURE_SCORE
         )
         min_margin = (
-            self._profile.pose_min_margin
+            # Clamped: profiles written before the calibration fix could hold
+            # an impossible margin (>= 1) that made every pose UNKNOWN.
+            min(self._profile.pose_min_margin, config.POSE_MIN_MARGIN_MAX)
             if self._profile.pose_min_margin is not None
             else config.POSE_MIN_MARGIN
         )
