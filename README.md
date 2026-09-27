@@ -24,6 +24,74 @@ uv run pytest           # run unit tests (no camera needed)
 Dependency integrity: all runtime dependencies are resolved once into
 `uv.lock` with hashes; installs reproduce that file exactly.
 
+## Daily use
+
+### First time (once)
+
+1. **Camera permission.** The first run asks for camera access for the app you
+   launched from (Terminal, iTerm, VS Code, ...), not for Python. If it
+   failed with `could not open camera device 0`, enable that app under
+   **System Settings → Privacy & Security → Camera** and run again.
+2. **Calibrate** with the camera you will actually use, in your usual light.
+   One session covers the index (left click), middle (right click) and ring
+   (scroll) fingers plus the four poses:
+   ```bash
+   uv run holocontrol --pinch-calibrate --calibrate-all --save-profile pinch_profile_v2.json
+   ```
+   Older profiles (e.g. `pinch_profile_mp01021.json`) only contain the index
+   finger, so right click and scroll refuse to run with them.
+
+### Every time
+
+Start in **virtual mode** (a cursor inside the preview window only; your real
+mouse is never touched), check that it feels right, then switch to real output:
+
+```bash
+uv run holocontrol --cursor-debug --pinch-profile pinch_profile_v2.json
+uv run holocontrol --cursor-debug --real-cursor --real-left-button --pinch-profile pinch_profile_v2.json
+```
+
+| Gesture | What it does |
+|---|---|
+| Hold an open palm still ~1.5 s | Engage (real output only starts after this) |
+| Hold a fist ~1.5 s | Disengage |
+| Move an open hand | Move the cursor |
+| Thumb + index touch, then open | Left click |
+| The same twice, quickly | Double-click |
+| Thumb + index held, move the hand | Drag |
+| Thumb + middle | Right click (`--real-right-button`) |
+| Thumb + ring held, move up/down | Scroll (`--real-scroll`) |
+| `q` / `Esc` in the window, or Ctrl-C | Quit (any held button is released first) |
+
+### If a drag drops or a click is missed
+
+The `--cursor-debug` overlay shows the reason live:
+
+- **`PINCH ST`**: the pinch state. `(3D)` means the tilt-proof 3D check is what
+  keeps the pinch held right now. `BRIDGING` means the camera briefly lost
+  your hand and the drag is being held for it (up to 0.15 s).
+- **`PINCH END`**: how the last pinch ended. `opened` is normal. `fist` means
+  you closed your hand. `interrupted` means it ended without your fingers
+  opening, which is what a dropped drag is.
+
+The same counts are printed in the session summary when you quit. If
+`interrupted` keeps going up, record a trace and send it for analysis:
+
+```bash
+uv run holocontrol --cursor-debug --pinch-profile pinch_profile_v2.json --trace ~/holo_drag.jsonl
+uv run holocontrol-replay ~/holo_drag.jsonl
+```
+
+**Retest checklist for drags** (virtual mode is enough):
+
+1. Pinch and drag slowly left and right for ~5 s: `PINCH ST` stays `HOLD`.
+2. The same while tilting the hand forward and back: stays `HOLD`, and may
+   show `(3D)`.
+3. Drag quickly across the camera's view: at most brief `BRIDGING`, no
+   `interrupted`.
+4. Open your fingers: the pinch ends within about 0.2 s, reason `opened`.
+5. Pinch, then close the hand into a fist: the pinch ends, reason `fist`.
+
 ## Run
 
 Three modes, in increasing order of how much they touch the real Mac.

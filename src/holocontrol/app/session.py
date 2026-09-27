@@ -112,6 +112,23 @@ class SessionFrame:
     # None, which is the structural proof this rule holds.
     face: FaceReading | None = None
 
+    # Drag reliability (docs/analysis/DRAG_RELIABILITY.md).
+    dropout_bridged: tuple[str, ...] = ()
+    """Hand labels whose landmarks were re-used this frame because MediaPipe
+    briefly lost a hand that was holding a pinch (bounded by
+    config.HAND_DROPOUT_GRACE_SECONDS)."""
+    label_flips: int = 0
+    """Running count of LEFT/RIGHT label flips whose pinch state was kept."""
+    pinch_hold_rescued_3d: bool = False
+    """The control hand's index hold survived this frame only via 3D."""
+    pinch_end_reason: str = ""
+    """Why the control hand's index pinch last ended ("opened"/"fist"/"interrupted")."""
+
+
+def _wrist_dist(a: Hand, b: Hand) -> float:
+    pa, pb = a.points[0], b.points[0]
+    return float(((pa.x - pb.x) ** 2 + (pa.y - pb.y) ** 2) ** 0.5)
+
 
 class Session:
     """The per-frame pipeline: hands in, decisions out.
@@ -186,6 +203,60 @@ class Session:
         # so the "a completed clickState=2 pair resets the history" rule on
         # LEFT_UP can actually see that this pair was the promoted one.
         self._current_click_state = 1
+        # Dropout bridge state: the last real landmarks of every hand label,
+        # which labels were holding a pinch on the previous frame, and how
+        # long each bridged label has been missing.
+        self._last_hand_by_label: dict[str, Hand] = {}
+        self._held_labels: set[str] = set()
+        self._last_seen_t: dict[str, float] = {}
+
+    def _clear_bridge(self) -> None:
+        self._last_hand_by_label.clear()
+        self._held_labels.clear()
+        self._last_seen_t.clear()
+
+    def _bridge_dropouts(
+        self, hands: list[Hand], t: float, dt: float
+    ) -> tuple[list[Hand], tuple[str, ...]]:
+        """Re-use the last landmarks of a pinch-holding hand MediaPipe just lost.
+
+        Only a hand that was holding a pinch (or whose button was down) is
+        bridged, only while no current hand sits where it was (that is a label
+        flip, which the gesture engine carries over itself), and only for
+        config.HAND_DROPOUT_GRACE_SECONDS. The stale landmarks keep the gesture
+        state (the pinch stays held); the cursor is told to hold exactly still
+        (``dropout_hold``) rather than fed them, and re-baselines on the first
+        real frame, so it neither drifts during the gap nor jumps after it.
+        Once the grace expires the hand is reported lost and the normal
+        emergency release runs, so the bound on how long a button can outlive
+        its hand is the grace period itself.
+        """
+        present = {h.handedness for h in hands}
+        bridged: list[str] = []
+        out = list(hands)
+        for label, last in list(self._last_hand_by_label.items()):
+            if label in present:
+                continue
+            # Measured against the caller's clock, not by summing dt, so a
+            # zero or missing dt can never stretch the bridge; a
+            # non-advancing clock ends it instead.
+            missing = t - self._last_seen_t.get(label, t)
+            relabelled = any(_wrist_dist(h, last) <= config.GESTURE_LABEL_FLIP_MAX_DIST for h in hands)
+            if (
+                label in self._held_labels
+                and not relabelled
+                and dt > 0.0
+                and 0.0 < missing <= config.HAND_DROPOUT_GRACE_SECONDS
+            ):
+                out.append(last)
+                bridged.append(label)
+            else:
+                self._last_hand_by_label.pop(label, None)
+                self._last_seen_t.pop(label, None)
+        for hand in hands:
+            self._last_hand_by_label[hand.handedness] = hand
+            self._last_seen_t[hand.handedness] = t
+        return out, tuple(bridged)
 
     @property
     def engine(self) -> GestureEngine:
@@ -251,6 +322,10 @@ class Session:
             if self._right_button is not None and self._right_button.is_down:
                 _force_release(self._right_button, None)
                 emergency = emergency or "hand_tracking disabled"
+            self._clear_bridge()
+            # Forget the engine's per-label state too, so re-enabling tracking
+            # can never hand an old HOLD to whatever hand appears next.
+            self._engine.clear()
             return SessionFrame(
                 seq=seq,
                 t=t,
@@ -277,6 +352,7 @@ class Session:
         if self._clicks is not None:
             self._engine.set_primed(self._clicks.pending_within_window(t))
 
+        hands, dropout_bridged = self._bridge_dropouts(list(hands), t, dt)
         readings = self._engine.update(hands)
 
         # Mirror for display only; the cursor controller always gets the
@@ -290,7 +366,10 @@ class Session:
             display_hands = list(hands)
         self._last_display_hands = display_hands
 
-        cursor = self._controller.update(display_hands, readings, dt)
+        control_bridged = self._controller.control_label in dropout_bridged
+        cursor = self._controller.update(
+            display_hands, readings, dt, dropout_hold=control_bridged
+        )
 
         # Control-hand selection, action and pose.
         control = cursor.control_hand or "RIGHT"
@@ -314,8 +393,17 @@ class Session:
         gate_progress = 0.0
         gate_hint = ""
         if self._gate is not None:
+            # Curled middle/ring/pinky fingers during a pinch can make the pose
+            # classifier read FIST, and a long drag would then count as the
+            # disengage gesture and drop the button mid-drag. When the world
+            # landmarks confirm a genuine held pinch the hand is provably not
+            # a fist, so that FIST reading does not count. A real fist fails
+            # the 3D check (the index curls in), so disengaging still works.
+            gate_pose = pose
+            if pose is Pose.FIST and reading is not None and reading.pinch_genuine_3d:
+                gate_pose = Pose.UNKNOWN
             gate_status = self._gate.update(
-                pose, cursor.velocity, dt, hand_present=cursor.active
+                gate_pose, cursor.velocity, dt, hand_present=cursor.active
             )
             control_state = gate_status.state.value
             output_allowed = gate_status.output_allowed
@@ -480,7 +568,14 @@ class Session:
             # keeps the ring channel from arming while a button owns the
             # interaction, but scrolling must never fire while a button is
             # down no matter why -- so it is re-checked here independently.
-            effective_active = scroll_pose_active and output_allowed and scroll_capability_allowed and not button_held
+            # No scrolling from a bridged (stale) hand: nothing is in view.
+            effective_active = (
+                scroll_pose_active
+                and output_allowed
+                and scroll_capability_allowed
+                and not button_held
+                and not control_bridged
+            )
             scroll_decision = self._scroll.update(effective_active, cursor.hand_dx, cursor.hand_dy, dt)
             scroll_lines_y = scroll_decision.lines_y
             scroll_lines_x = scroll_decision.lines_x
@@ -489,6 +584,13 @@ class Session:
             assert not (button_held and (scroll_lines_y != 0.0 or scroll_lines_x != 0.0)), (
                 "scroll must never fire while a button is held"
             )
+
+        # Which labels to bridge if MediaPipe loses them on the next frame.
+        self._held_labels = {label for label, r in readings.items() if r.any_pinch_held}
+        if (self._button is not None and self._button.is_down) or (
+            self._right_button is not None and self._right_button.is_down
+        ):
+            self._held_labels.add(control)
 
         return SessionFrame(
             seq=seq,
@@ -521,4 +623,8 @@ class Session:
             scroll_state=scroll_state,
             scroll_capped=scroll_capped,
             face=face,
+            dropout_bridged=dropout_bridged,
+            label_flips=self._engine.label_flips,
+            pinch_hold_rescued_3d=reading.pinch_hold_rescued_3d if reading is not None else False,
+            pinch_end_reason=reading.pinch_end_reason if reading is not None else "",
         )

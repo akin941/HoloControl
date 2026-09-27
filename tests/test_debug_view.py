@@ -8,7 +8,12 @@ import inspect
 
 import numpy as np
 
+from holocontrol import config
 from holocontrol.vision.debug_view import DebugView, render
+
+# The overlay draws on a display canvas at least OVERLAY_CANVAS_MIN_HEIGHT
+# tall (a 640x480 capture frame becomes 1200x900), so text panels fit.
+DISPLAY_SHAPE = (config.OVERLAY_CANVAS_MIN_HEIGHT, round(640 * config.OVERLAY_CANVAS_MIN_HEIGHT / 480), 3)
 
 
 def _make_frame() -> np.ndarray:
@@ -19,7 +24,7 @@ class TestDebugViewNoCrash:
     def test_empty_hands_empty_readings(self):
         view = DebugView()
         result = view.draw(_make_frame(), [], {}, 30.0, 10.0, 1.0)
-        assert result.shape == (480, 640, 3)
+        assert result.shape == DISPLAY_SHAPE
 
     def test_hands_present_no_readings(self):
         from holocontrol.vision.landmarks import Hand, Point3D
@@ -31,7 +36,7 @@ class TestDebugViewNoCrash:
         )
         view = DebugView()
         result = view.draw(_make_frame(), [hand], {}, 30.0, 10.0, 1.0)
-        assert result.shape == (480, 640, 3)
+        assert result.shape == DISPLAY_SHAPE
 
     def test_readings_without_matching_hand(self):
         from holocontrol.gestures.types import Action, Gesture, GestureReading, Pose
@@ -50,11 +55,11 @@ class TestDebugViewNoCrash:
         )
         view = DebugView()
         result = view.draw(_make_frame(), [], {"RIGHT": reading}, 30.0, 10.0, 1.0)
-        assert result.shape == (480, 640, 3)
+        assert result.shape == DISPLAY_SHAPE
 
     def test_stateless_render_empty(self):
         result = render(_make_frame(), [], {}, 30.0, 10.0, 1.0)
-        assert result.shape == (480, 640, 3)
+        assert result.shape == DISPLAY_SHAPE
 
     def test_repeated_draws_with_none_readings(self):
         view = DebugView()
@@ -114,7 +119,7 @@ class TestDebugViewNoCrash:
         view = DebugView()
         result = view.draw(_make_frame(), [hand], {"RIGHT": reading}, 30.0, 10.0, 1.0,
                            gesture_debug=True)
-        assert result.shape == (480, 640, 3)
+        assert result.shape == DISPLAY_SHAPE
 
     def test_action_overlay_color(self):
         """Verify action display doesn't crash."""
@@ -135,7 +140,7 @@ class TestDebugViewNoCrash:
         )
         view = DebugView()
         result = view.draw(_make_frame(), [hand], {"RIGHT": reading}, 30.0, 10.0, 1.0)
-        assert result.shape == (480, 640, 3)
+        assert result.shape == DISPLAY_SHAPE
 
 
 def test_pinch_act_line_shows_control_hand_action():
@@ -166,10 +171,60 @@ def test_pinch_act_line_shows_control_hand_action():
         _make_frame(), [hand], {"RIGHT": reading}, 30.0, 10.0, 1.0,
         cursor=cursor, cursor_debug=True,
     )
-    assert result.shape == (480, 640, 3)
+    assert result.shape == DISPLAY_SHAPE
 
 
 def test_draw_cursor_metrics_receives_readings():
     """_draw_cursor_metrics must be given readings, not rely on a global."""
     sig = inspect.signature(DebugView._draw_cursor_metrics)
     assert "readings" in sig.parameters
+
+
+def test_every_overlay_line_fits_on_screen_even_with_all_sections():
+    """Regression: at 640x480 the bottom-anchored cursor panel was taller than
+    the frame, so its first lines (MODE, STATE, ...) were drawn above the top
+    edge and never visible. Panels now wrap into columns instead."""
+    from holocontrol.vision import debug_view as dv
+
+    drawn: list[tuple[str, tuple[int, int]]] = []
+    real_put_text = dv.cv2.putText
+
+    def spy(img, text, org, *args, **kwargs):
+        drawn.append((text, org))
+        return real_put_text(img, text, org, *args, **kwargs)
+
+    from holocontrol.cursor.types import CursorSnapshot, VirtualScreenPoint
+
+    cursor = CursorSnapshot(active=True, control_hand="RIGHT", position=VirtualScreenPoint(0.5, 0.5))
+    dv.cv2.putText = spy
+    try:
+        out = DebugView().draw(
+            _make_frame(), [], {}, 30.0, 10.0, 1.0, cursor=cursor, cursor_debug=True,
+            button_enabled=True, right_button_enabled=True, scroll_enabled=True,
+            pinch_diag=("PINCH ST    HOLD", "PINCH END   last -", "TRACK KEEP  bridges 0"),
+        )
+    finally:
+        dv.cv2.putText = real_put_text
+    height, width = out.shape[:2]
+    texts = [t for t, _ in drawn]
+    assert "--- CURSOR DEBUG ---" in texts
+    assert "PINCH ST    HOLD" in texts
+    for text, (x, y) in drawn:
+        assert 0 <= y <= height and 0 <= x < width, f"{text!r} drawn off-screen at {(x, y)}"
+
+
+def test_pinch_lines_are_shown_in_virtual_mode():
+    from holocontrol.cursor.types import CursorSnapshot, VirtualScreenPoint
+    from holocontrol.vision import debug_view as dv
+
+    drawn: list[str] = []
+    real_put_text = dv.cv2.putText
+    dv.cv2.putText = lambda img, text, *a, **k: drawn.append(text) or real_put_text(img, text, *a, **k)
+    try:
+        cursor = CursorSnapshot(active=True, control_hand="RIGHT", position=VirtualScreenPoint(0.5, 0.5))
+        DebugView().draw(_make_frame(), [], {}, 30.0, 10.0, 1.0, cursor=cursor, cursor_debug=True,
+                         real_mode=False, pinch_diag=("PINCH ST    HOLD",))
+    finally:
+        dv.cv2.putText = real_put_text
+    assert any(t.startswith("PINCH ACT") for t in drawn)
+    assert "PINCH ST    HOLD" in drawn

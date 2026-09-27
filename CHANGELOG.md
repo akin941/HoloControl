@@ -5,7 +5,22 @@ this project uses semantic versioning from 0.2.0 onward.
 
 ## [Unreleased]
 
+### Fixed
+- A held pinch (drag) no longer drops mid-drag when the hand tilts, when
+  MediaPipe loses the hand for a frame or two, when the hand's LEFT/RIGHT
+  label flips, or when a second hand comes into view. The RELEASING state
+  now honours the ENTER..EXIT hysteresis band, and closing the hand into a
+  fist always ends a drag. See `docs/analysis/DRAG_RELIABILITY.md`.
+- The camera error on macOS now explains that camera access is granted to
+  the launching terminal app, and where to enable it.
+
 ### Added
+- Pinch reliability diagnostics: the overlay, session summary, trace and web
+  panel report how each pinch ended (opened / fist / interrupted), dropouts
+  bridged, label flips kept, and frames kept by the tilt-invariant 3D check.
+  These work in virtual mode as well.
+- Scenario steps can drop the hand mid-hold (`dropout_at`/`dropout_frames`).
+
 - Numeric session tracing (`--trace`) writes one JSON line per frame with
   timestamp, dt, per-hand landmarks (normalized + world), `HandFeatures`
   numbers, pose, action, pinch FSM state, `CursorSnapshot` fields, button

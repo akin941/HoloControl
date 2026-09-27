@@ -128,7 +128,9 @@ class DebugView:
         scroll_pending_y: float = 0.0,
         scroll_capped: bool = False,
         face_active: bool = False,
+        pinch_diag: tuple[str, ...] = (),
     ) -> np.ndarray:
+        frame = _display_canvas(frame)
         annotated = self._draw_hands(frame, hands, readings)
         if gate_active:
             annotated = self._draw_control_banner(
@@ -169,6 +171,7 @@ class DebugView:
             scroll_pending_y=scroll_pending_y,
             scroll_capped=scroll_capped,
             face_active=face_active,
+            pinch_diag=pinch_diag,
         )
         return self._draw_overlay(
             annotated, readings, hands, fps, latency_ms, gesture_latency_ms,
@@ -346,6 +349,17 @@ class DebugView:
             lines.append((f"  ENTER    {self._enter:.3f}", _COLOR_ACTION))
             lines.append((f"  EXIT     {self._exit:.3f}", _COLOR_ACTION))
             lines.append((f"  3D SUP   {primary.pinch_support_3d:.1f}", _COLOR_ACTION))
+            hold_exit = max(self._exit, self._enter * config.PINCH_HOLD_EXIT_MIN_RATIO)
+            lines.append((f"  HOLD EXIT {hold_exit:.3f}", _COLOR_ACTION))
+            c3 = primary.pinch_contact_3d
+            r3 = primary.index_reach_3d
+            lines.append((
+                f"  3D CONT  {'-' if c3 is None else f'{c3:.3f}'}  REACH "
+                f"{'-' if r3 is None else f'{r3:.2f}'}"
+                f"{'  (3D HOLD)' if primary.pinch_hold_rescued_3d else ''}",
+                _COLOR_ACTION,
+            ))
+            lines.append((f"  LAST END {primary.pinch_end_reason or '-'}", _COLOR_ACTION))
             lines.append(("", _COLOR_DIM))
             lines.append(("--- POSE SCORES ---", _COLOR_SCORE))
             lines.append((f"  POINT    {primary.point_score:.3f}", _COLOR_SCORE))
@@ -363,17 +377,7 @@ class DebugView:
                           f"R={primary.thumb_ring_dist:.3f}  "
                           f"P={primary.thumb_pinky_dist:.3f}", _COLOR_SCORE))
 
-        line_height = config.OVERLAY_LINE_SPACING
-        padding = 8
-        panel_w = 340
-        panel_h = line_height * len(lines) + padding * 2
-        panel = frame.copy()
-        cv2.rectangle(panel, (0, 0), (panel_w, panel_h), _COLOR_PANEL, -1)
-        frame = cv2.addWeighted(panel, 0.6, frame, 0.4, 0)
-
-        for i, (text, color) in enumerate(lines):
-            y = padding + line_height * (i + 1) - 6
-            cv2.putText(frame, text, (padding, y), _FONT, 0.5, color, 1, cv2.LINE_AA)
+        _draw_text_columns(frame, lines, panel_w=340, side="left")
         return frame
 
     # ------------------------------------------------------------------ #
@@ -425,6 +429,7 @@ class DebugView:
         scroll_pending_y: float = 0.0,
         scroll_capped: bool = False,
         face_active: bool = False,
+        pinch_diag: tuple[str, ...] = (),
     ) -> np.ndarray:
         height, width = frame.shape[:2]
 
@@ -554,6 +559,7 @@ class DebugView:
                 scroll_pending_y=scroll_pending_y,
                 scroll_capped=scroll_capped,
                 face_active=face_active,
+                pinch_diag=pinch_diag,
             )
         return frame
 
@@ -600,8 +606,8 @@ class DebugView:
         scroll_pending_y: float = 0.0,
         scroll_capped: bool = False,
         face_active: bool = False,
+        pinch_diag: tuple[str, ...] = (),
     ) -> None:
-        height, width = frame.shape[:2]
         fmt_ok = "ACTIVE" if cursor.active else "IDLE"
         freeze = "FROZEN (FIST)" if cursor.frozen else "-"
         x_min, x_max, y_min, y_max = cursor.region
@@ -668,14 +674,20 @@ class DebugView:
                 lines.append(f"OUTPUT      DISABLED ({ff})")
             else:
                 lines.append("OUTPUT      ACTIVE")
-            action_label = "-"
-            control = cursor.control_hand
-            if readings and control is not None:
-                reading = readings.get(control)
-                if reading is not None:
-                    action_label = reading.action.value
-            lines.append(f"PINCH ACT   {action_label}")
-            lines.append("Keys: 1=PALM 2=INDEX 3=HYBRID | q/ESC=QUIT")
+        # The pinch lines are shown in every mode: virtual mode is exactly
+        # where a user tries gestures first, and these lines used to sit
+        # inside the real-mode block above, so they were never visible there.
+        lines.append("--- PINCH ---")
+        action_label = "-"
+        control = cursor.control_hand
+        if readings and control is not None:
+            reading = readings.get(control)
+            if reading is not None:
+                action_label = reading.action.value
+        lines.append(f"PINCH ACT   {action_label}")
+        for diag_line in pinch_diag:
+            lines.append(diag_line)
+        lines.append("Keys: 1=PALM 2=INDEX 3=HYBRID | q/ESC=QUIT")
         if button_enabled:
             lines.append("--- BUTTON OUTPUT (LEFT) ---")
             lines.append(f"STATE       {button_state}")
@@ -714,17 +726,62 @@ class DebugView:
             # T29: the one indicator that must never be silently missing --
             # a face model must never run without this showing somewhere.
             lines.append("FACE: ON")
-        line_height = config.OVERLAY_LINE_SPACING
-        padding = 8
-        panel_w = 330
-        panel_h = line_height * len(lines) + padding * 2
-        panel = frame.copy()
-        cv2.rectangle(panel, (width - panel_w, height - panel_h), (width, height), _COLOR_PANEL, -1)
-        cv2.addWeighted(panel, 0.6, frame, 0.4, 0, dst=frame)
-        for i, text in enumerate(lines):
-            color = _COLOR_TEXT if not text.startswith("---") else _COLOR_HIGHLIGHT
-            y = height - panel_h + padding + line_height * (i + 1) - 6
-            cv2.putText(frame, text, (width - panel_w + padding, y), _FONT, 0.5, color, 1, cv2.LINE_AA)
+        colored = [
+            (text, _COLOR_HIGHLIGHT if text.startswith("---") else _COLOR_TEXT) for text in lines
+        ]
+        _draw_text_columns(frame, colored, panel_w=330, side="right")
+
+
+def _display_canvas(frame: np.ndarray) -> np.ndarray:
+    """Upscale a small capture frame for display so the overlay text fits.
+
+    Display only: the frame is never stored, and every overlay element is
+    drawn from normalized coordinates, so scaling the canvas first changes
+    nothing but legibility.
+    """
+    height, width = frame.shape[:2]
+    target_h = config.OVERLAY_CANVAS_MIN_HEIGHT
+    if height >= target_h or height == 0:
+        return frame
+    scale = target_h / height
+    return cv2.resize(frame, (round(width * scale), target_h), interpolation=cv2.INTER_LINEAR)
+
+
+def _draw_text_columns(
+    frame: np.ndarray,
+    lines: list[tuple[str, tuple[int, int, int]]],
+    *,
+    panel_w: int,
+    side: str,
+) -> None:
+    """Draw a text panel, wrapping into extra columns instead of clipping.
+
+    ``side="left"`` anchors to the top-left and adds columns rightwards;
+    ``side="right"`` anchors to the bottom-right and adds columns leftwards,
+    keeping reading order left to right in both cases.
+    """
+    if not lines:
+        return
+    height, width = frame.shape[:2]
+    line_height = config.OVERLAY_LINE_SPACING
+    padding = 8
+    per_col = max(1, (height - 2 * padding) // line_height)
+    columns = [lines[i:i + per_col] for i in range(0, len(lines), per_col)]
+    total_w = panel_w * len(columns)
+    x_start = 0 if side == "left" else max(0, width - total_w)
+    panel = frame.copy()
+    boxes = []
+    for c, col in enumerate(columns):
+        x0 = x_start + c * panel_w
+        panel_h = line_height * len(col) + padding * 2
+        y0 = 0 if side == "left" else max(0, height - panel_h)
+        boxes.append((x0, y0, col))
+        cv2.rectangle(panel, (x0, y0), (min(width, x0 + panel_w), y0 + panel_h), _COLOR_PANEL, -1)
+    cv2.addWeighted(panel, 0.6, frame, 0.4, 0, dst=frame)
+    for x0, y0, col in boxes:
+        for i, (text, color) in enumerate(col):
+            y = y0 + padding + line_height * (i + 1) - 6
+            cv2.putText(frame, text, (x0 + padding, y), _FONT, 0.5, color, 1, cv2.LINE_AA)
 
 
 def fmt3(v) -> str:

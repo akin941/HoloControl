@@ -502,6 +502,28 @@ def _compute_ring_pinch_contact_2d(
     return contact_2d, support_3d
 
 
+def _compute_world_pinch_3d(
+    world_pts: tuple[Point3D, ...] | None,
+    finger_tip: int,
+    finger_mcp: int,
+) -> tuple[float | None, float | None]:
+    """Tilt-invariant (contact_3d, reach_3d) for one thumb<->finger channel.
+
+    Both are world-space distances divided by the world wrist-to-middle-MCP
+    length, so rotating the hand relative to the camera changes neither --
+    unlike the 2D contact ratio, whose palm-length denominator foreshortens
+    as the palm pitches (docs/analysis/DRAG_RELIABILITY.md).
+    """
+    if world_pts is None:
+        return None, None
+    palm = dist3(world_pts[WRIST], world_pts[MIDDLE_FINGER_MCP])
+    if palm < HAND_SCALE_MIN:
+        return None, None
+    contact = dist3(world_pts[THUMB_TIP], world_pts[finger_tip]) / palm
+    reach = dist3(world_pts[finger_tip], world_pts[finger_mcp]) / palm
+    return contact, reach
+
+
 def _compute_local_tip_gap_for(
     image_pts: tuple[Point3D, ...], other_tip: int, other_dip: int
 ) -> float:
@@ -785,6 +807,16 @@ def compute_features(
     # T20: thumb<->ring local gap, for the scroll-mode channel.
     ring_local_tip_gap = _compute_ring_local_tip_gap(image_pts)
 
+    index_contact_3d, index_reach_3d = _compute_world_pinch_3d(
+        world_pts, INDEX_FINGER_TIP, INDEX_FINGER_MCP
+    )
+    middle_contact_3d, middle_reach_3d = _compute_world_pinch_3d(
+        world_pts, MIDDLE_FINGER_TIP, MIDDLE_FINGER_MCP
+    )
+    ring_contact_3d, ring_reach_3d = _compute_world_pinch_3d(
+        world_pts, RING_FINGER_TIP, RING_FINGER_MCP
+    )
+
     # Contact distances (2D primary for reliability).
     scale = hand_scale(image_pts, world_pts)
     c_idx, c_mid, c_rng, c_pnk = _compute_contact_distances(
@@ -846,6 +878,12 @@ def compute_features(
         thumb_index_local_gap=local_tip_gap,
         thumb_middle_local_gap=middle_local_tip_gap,
         thumb_ring_local_gap=ring_local_tip_gap,
+        pinch_contact_3d=index_contact_3d,
+        index_reach_3d=index_reach_3d,
+        middle_pinch_contact_3d=middle_contact_3d,
+        middle_reach_3d=middle_reach_3d,
+        ring_pinch_contact_3d=ring_contact_3d,
+        ring_reach_3d=ring_reach_3d,
     )
 
 

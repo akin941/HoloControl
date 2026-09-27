@@ -142,6 +142,9 @@ class CursorController:
         self._fy = OneEuroFilter(min_cutoff, beta, d_cutoff)
         self._shaper = shaper or MotionShaper()
         self._frame_pinching = False
+        # Set while a tracking dropout is being bridged; the first real frame
+        # afterwards re-baselines so the returning hand causes no jump.
+        self._rebaseline_after_dropout = False
         self._switch_confirm = switch_confirm_frames
         self._max_raw_jump = max_raw_jump
 
@@ -198,6 +201,11 @@ class CursorController:
     @property
     def anchor_mode(self) -> str:
         return self._anchor_mode.value
+
+    @property
+    def control_label(self) -> str | None:
+        """Label of the hand currently in control, or None."""
+        return self._control
 
     @property
     def clutch_active(self) -> bool:
@@ -264,6 +272,12 @@ class CursorController:
             if self._control is None or self._control == self._preferred:
                 self._pref_seen = 0
                 return pref
+            if self._frame_pinching and self._control in by_label:
+                # Never hand control to the preferred hand in the middle of a
+                # pinch: that ownership switch force-releases the button, so a
+                # second hand wandering into view would end the drag.
+                self._pref_seen = 0
+                return by_label[self._control]
             self._pref_seen += 1
             if self._pref_seen >= self._switch_confirm:
                 self._pref_seen = 0
@@ -398,12 +412,33 @@ class CursorController:
         hands: list[Hand],
         readings: dict[str, GestureReading],
         dt: float | None = None,
+        *,
+        dropout_hold: bool = False,
     ) -> CursorSnapshot:
         dt = _clamp_dt(dt)
         self._clock += dt
 
+        if dropout_hold and self._control is not None:
+            # The control hand is being bridged through a tracking dropout
+            # (Session._bridge_dropouts): hold the cursor exactly still. The
+            # filters are not advanced -- feeding them the stale landmarks
+            # would let the smoothing keep easing the cursor, i.e. move it
+            # (and drag with the button down) with no hand in view.
+            self._rebaseline_after_dropout = True
+            return self._snapshot(
+                active=True,
+                movement_state="DROPOUT_HOLD",
+                suppress_reason="DROPOUT",
+            )
+
         if not hands:
             return self._on_hand_lost()
+
+        if self._rebaseline_after_dropout:
+            # First real frame after a bridge: start from a fresh baseline so
+            # the hand's movement during the gap is not applied as one jump.
+            self._rebaseline_after_dropout = False
+            self._reset_hand_baseline()
 
         hand = self._select(hands)
         if hand is None:

@@ -26,6 +26,13 @@ MIN_TRACKING_CONFIDENCE: float = 0.5
 # Debug overlay.
 WINDOW_NAME: str = "HOLOCONTROL - VISION DEBUG"
 OVERLAY_LINE_SPACING: int = 22
+# The debug overlay is drawn on a display-only canvas at least this tall. At
+# the 640x480 capture size the cursor panel alone (~33 lines x 22 px, ~50 with
+# the button sections) was taller than the frame, and because it is anchored
+# to the bottom its first lines were drawn above the top edge and never seen.
+# 900 px fits ~40 lines per column and a 1200x900 window on a 13" MacBook.
+# Panels that still do not fit wrap into extra columns instead of clipping.
+OVERLAY_CANVAS_MIN_HEIGHT: int = 900
 
 # Gesture engine.  All ratios are distances divided by hand scale
 # (wrist <-> middle MCP), so they are camera-distance invariant.
@@ -136,6 +143,52 @@ PINCH_TRAJECTORY_MAX_INCREASE: float = 0.15
 # Hold flicker safety: EXIT must be confirmed over multiple frames
 # while in HOLD state before transitioning to RELEASING.
 PINCH_HOLD_EXIT_CONFIRM_FRAMES: int = 2
+
+# ------------------------------------------------------------------ #
+# Drag reliability: keeping an established pinch held
+# (docs/analysis/DRAG_RELIABILITY.md)
+# ------------------------------------------------------------------ #
+# Everything in this section only affects a pinch that is ALREADY held
+# (PINCHED / HOLD / RELEASING). Arming a new pinch is unchanged, so none of
+# it can create a click that the calibrated ENTER threshold would not.
+
+# Floor for the release threshold of an established hold, as a multiple of
+# ENTER. Calibration measures EXIT on a still hand; a moving, tilting hand is
+# noisier, and the calibrated band can be very narrow (the user's profile:
+# ENTER 0.1857 / EXIT 0.2006, an 8% band). 1.25 keeps a touching pinch held up
+# to ~50 degrees of palm pitch in the tilt experiment (contact_2d 0.144 -> 0.217
+# at 50 degrees) while a genuinely opened pinch (0.51+) still clears it by 2x.
+# Reasoned from synthetic geometry, not yet from a real-camera trace.
+PINCH_HOLD_EXIT_MIN_RATIO: float = 1.25
+
+# 3D rescue: while held, a frame whose 2D reading has drifted above the hold
+# threshold still counts as touching when the metric world landmarks say the
+# fingertips touch. The 3D ratio (tip distance / wrist-to-middle-MCP, both in
+# world space) is invariant to hand tilt, unlike the 2D one: in the tilt
+# experiment a touching pinch read 0.144 and an opened one 0.513 at every
+# pitch. 0.35 is the value the 3D "support" signal already uses for "3D agrees
+# close" (PINCH_CONTACT_ENTER_2D), roughly the midpoint of those two readings.
+PINCH_HOLD_EXIT_3D: float = 0.35
+
+# The 3D rescue alone would also accept a closed fist (tip-to-tip read 0.216 in
+# the same experiment), so it additionally requires the pinching finger to be
+# reaching out: its tip-to-MCP distance over palm length (3D, tilt-invariant)
+# was 0.856 for a pinch and 0.457 for a fist. The rescue needs >= 0.65; a held
+# pinch is released outright when the pose is FIST and reach is <= 0.55, so
+# closing the hand into a fist always ends a drag. Between the two, neither
+# rule applies and the plain 2D decision stands.
+PINCH_HOLD_MIN_REACH_3D: float = 0.65
+PINCH_FIST_MAX_REACH_3D: float = 0.55
+
+# Tracking dropout bridge: MediaPipe routinely loses a fast-moving hand for a
+# frame or two. While a pinch is held, a hand that vanishes is bridged by
+# re-using its last landmarks for the gesture state (button kept, cursor held
+# exactly still and re-baselined when the hand returns) for at most this
+# long; past it, the ordinary hand-loss emergency release runs. 0.15 s is
+# ~4-5 frames at 30 fps: longer than a typical 1-3 frame dropout, short enough
+# that a hand genuinely leaving the frame still releases the button promptly.
+HAND_DROPOUT_GRACE_SECONDS: float = 0.15
+
 
 # ------------------------------------------------------------------ #
 # Phase 2.5: Pinch Contact Calibration Correctness
@@ -329,6 +382,14 @@ CURSOR_FLIP_MAX_ALTERNATIONS: int = 2
 # apart (palm width ~0.1-0.15 normalized), so 0.08 separates the two cases.
 CURSOR_HAND_CONTINUITY_ENABLED: bool = True
 CURSOR_HAND_CONTINUITY_DIST: float = 0.08
+# MediaPipe's LEFT/RIGHT label can flip for a frame on the same physical hand.
+# The gesture engine keys its per-hand state by label, so a flip used to reset
+# an in-progress pinch. A newly labelled hand within this distance of a hand
+# that just vanished inherits that hand's gesture state. Deliberately the SAME
+# value as the cursor's continuity test above: with a larger one, a flip in
+# between would keep the pinch but be a cursor ownership switch, which
+# force-releases the button anyway -- the drag would still drop.
+GESTURE_LABEL_FLIP_MAX_DIST: float = CURSOR_HAND_CONTINUITY_DIST
 
 # Rolling hand-speed statistics window for --cursor-debug (speed p50/p90/max).
 CURSOR_SPEED_HISTORY: int = 60

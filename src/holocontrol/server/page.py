@@ -343,7 +343,14 @@ table.kv td:last-child { font-family: var(--mono); text-align: right; }
       ["control hand", t.control_hand || "—"],
       ["pose", t.pose],
       ["action", t.action],
-      ["pinch state", t.pinch_state || "—"],
+      ["pinch state", (t.pinch_state || "—") + (t.pinch_hold_3d ? " (kept by 3D)" : "")
+        + (t.dropout_bridging ? " · bridging dropout" : "")],
+      ["pinch ends (opened / fist / interrupted)", (function (e) {
+        e = e || {};
+        return (e.opened || 0) + " / " + (e.fist || 0) + " / " + (e.interrupted || 0);
+      })(t.pinch_ends)],
+      ["tracking kept (dropouts / label flips)",
+        (t.dropouts_bridged || 0) + " / " + (t.label_flips || 0)],
       ["cursor active", t.cursor_active],
       ["movement state", t.movement_state],
       ["button state", t.button_state],

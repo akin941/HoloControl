@@ -134,6 +134,19 @@ class HandFeatures:
     # T20: thumb<->ring local fingertip gap, for the scroll-mode channel.
     thumb_ring_local_gap: float = 0.0
 
+    # Drag reliability: tilt-invariant world-space readings per pinch
+    # channel, used only to keep an ALREADY-held pinch held (never to arm
+    # one). None when the hand has no world landmarks.
+    # contact_3d = thumb tip to fingertip distance / wrist-to-middle-MCP.
+    # reach_3d   = fingertip to its own MCP / wrist-to-middle-MCP (high for
+    #              a pinch "O", low for a finger curled into a fist).
+    pinch_contact_3d: float | None = None
+    index_reach_3d: float | None = None
+    middle_pinch_contact_3d: float | None = None
+    middle_reach_3d: float | None = None
+    ring_pinch_contact_3d: float | None = None
+    ring_reach_3d: float | None = None
+
     @property
     def middle_folded(self) -> bool:
         return not self.middle_extended
@@ -228,6 +241,19 @@ class GestureReading:
 
     # Phase 2.5: local fingertip gap feature for debug overlay.
     thumb_index_local_gap: float = 0.0
+
+    # Drag reliability (docs/analysis/DRAG_RELIABILITY.md).
+    pinch_contact_3d: float | None = None
+    index_reach_3d: float | None = None
+    pinch_hold_rescued_3d: bool = False
+    """This frame's index hold was kept only by the tilt-invariant 3D test."""
+    pinch_end_reason: str = ""
+    """Why the index pinch last ended: "opened", "fist", "interrupted", or ""."""
+    pinch_genuine_3d: bool = False
+    """The world landmarks confirm a held index pinch (tips touch, finger
+    reaching out) -- i.e. whatever the pose classifier says, this is not a fist."""
+    any_pinch_held: bool = False
+    """Some channel (index/middle/ring) is PINCHED/HOLD/RELEASING."""
 
 
 @dataclass(frozen=True)

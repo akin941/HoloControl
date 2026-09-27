@@ -10,6 +10,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
+from holocontrol import config
 from holocontrol.app.session import Session
 from holocontrol.control_gate import ControlGate
 from tests.hand_factory import FingerStates, make_hand
@@ -90,7 +91,16 @@ def test_step_reports_emergency_on_hand_loss_while_button_is_down():
     assert down_seen
     assert session.button.is_down
 
-    # Hand vanishes mid-pinch.
+    # Hand vanishes mid-pinch. The first frames are bridged (a brief
+    # MediaPipe dropout must not end a drag); once the grace period is over
+    # the hand counts as lost and the button is force-released.
+    bridge_frames = int(config.HAND_DROPOUT_GRACE_SECONDS / dt + 1e-9)
+    for _ in range(bridge_frames):
+        frame = session.step([], t, dt, 0, cursor_position=(500.0, 500.0))
+        t += dt
+        assert frame.emergency == ""
+        assert frame.dropout_bridged == ("RIGHT",)
+        assert session.button.is_down
     frame = session.step([], t, dt, 0, cursor_position=(500.0, 500.0))
     assert frame.emergency == "hand lost"
     assert session.button.is_down is False
@@ -122,12 +132,13 @@ def test_emergency_does_not_trigger_a_second_time_for_the_same_episode():
         session.step([hand], t, dt, 0, cursor_position=(500.0, 500.0))
         t += dt
 
-    first = session.step([], t, dt, 0, cursor_position=(500.0, 500.0))
-    t += dt
-    second = session.step([], t, dt, 0, cursor_position=(500.0, 500.0))
+    frames = []
+    for _ in range(12):
+        frames.append(session.step([], t, dt, 0, cursor_position=(500.0, 500.0)))
+        t += dt
 
-    assert first.emergency == "hand lost"
-    assert second.emergency == ""
+    emergencies = [f.emergency for f in frames if f.emergency]
+    assert emergencies == ["hand lost"]
 
 
 def test_session_touches_no_os_module():

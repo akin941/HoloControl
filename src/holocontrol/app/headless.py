@@ -54,3 +54,27 @@ def make_stop_signal_handler(stop_event: threading.Event) -> Any:
         stop_event.set()
 
     return _handler
+
+
+def format_pinch_diag(frame: Any, metrics: Any) -> tuple[str, ...]:
+    """Overlay lines explaining the control hand's pinch (drag reliability).
+
+    ``frame`` is a SessionFrame, ``metrics`` a SessionMetrics. Pure, so the
+    exact text a user reads while diagnosing a dropped drag is testable.
+    """
+    control = frame.cursor.control_hand
+    reading = frame.readings.get(control) if control is not None else None
+    state = reading.pinch_state if reading is not None else "-"
+    if frame.pinch_hold_rescued_3d:
+        state += " (3D)"
+    if frame.dropout_bridged:
+        state += " BRIDGING " + ",".join(frame.dropout_bridged)
+    ends = metrics.pinch_ends
+    return (
+        f"PINCH ST    {state}",
+        f"PINCH END   last {frame.pinch_end_reason or '-'}  "
+        f"opened {ends.get('opened', 0)}  fist {ends.get('fist', 0)}  "
+        f"interrupted {ends.get('interrupted', 0)}",
+        f"TRACK KEEP  bridges {metrics.dropout_bridges}  flips {metrics.label_flips}  "
+        f"3D frames {metrics.hold_rescue_frames}",
+    )

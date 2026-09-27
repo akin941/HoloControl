@@ -76,6 +76,10 @@ class _PinchStateMachine:
         self._primed = False
         # Temporal trajectory: recent contact_2d values.
         self._trajectory: list[float] = []
+        # Drag-reliability observability: whether this frame's hold was kept
+        # only by the 3D rescue, and why the most recent pinch ended.
+        self._hold_rescued_3d = False
+        self._end_reason = ""
 
     def set_primed(self, primed: bool) -> None:
         """Shorten the confirmation counts for an expected follow-up pinch."""
@@ -92,6 +96,55 @@ class _PinchStateMachine:
     @property
     def armed(self) -> bool:
         return self._state in (self.FAR_ARMED, self.CLOSING)
+
+    @property
+    def held(self) -> bool:
+        """True while a pinch is established, including its release window."""
+        return self._state in (self.PINCHED, self.HOLD, self.RELEASING)
+
+    @property
+    def hold_rescued_3d(self) -> bool:
+        return self._hold_rescued_3d
+
+    @property
+    def end_reason(self) -> str:
+        """Why the most recent pinch ended: "opened", "fist", or "" if none yet."""
+        return self._end_reason
+
+    def _hold_exit_threshold(self) -> float:
+        profile = self._profile
+        return max(
+            profile.contact_exit_2d,
+            profile.contact_enter_2d * config.PINCH_HOLD_EXIT_MIN_RATIO,
+        )
+
+    def _still_held(
+        self,
+        contact_2d: float,
+        contact_3d: float | None,
+        reach_3d: float | None,
+        pose: Pose,
+    ) -> tuple[bool, bool, bool]:
+        """Decide one held frame: (held, rescued_by_3d, fist_release).
+
+        A fist always ends the hold, whatever the 2D reading says, when the
+        world landmarks confirm the finger is curled in -- so closing the hand
+        can never keep a drag alive. Otherwise the frame is held when the 2D
+        ratio is under the (floored) hold threshold, or when the tilt-invariant
+        3D reading says the tips touch AND the finger is reaching out.
+        """
+        if pose is Pose.FIST and reach_3d is not None and reach_3d <= config.PINCH_FIST_MAX_REACH_3D:
+            return False, False, True
+        if contact_2d <= self._hold_exit_threshold():
+            return True, False, False
+        if (
+            contact_3d is not None
+            and reach_3d is not None
+            and contact_3d <= config.PINCH_HOLD_EXIT_3D
+            and reach_3d >= config.PINCH_HOLD_MIN_REACH_3D
+        ):
+            return True, True, False
+        return False, False, False
 
     def _record_trajectory(self, contact_2d: float) -> None:
         """Record contact_2d for temporal trajectory analysis."""
@@ -127,14 +180,21 @@ class _PinchStateMachine:
         support_3d: float,
         pose: Pose,
         local_gap: float = 0.0,
+        contact_3d: float | None = None,
+        reach_3d: float | None = None,
     ) -> Action:
         """Advance the state machine and return the current action event.
 
         `local_gap` (Phase 2.5) normalizes the tip-tip spacing by distal
         phalanx length; both global contact_2d AND local_gap must agree
         below their enter thresholds for a frame to count toward arming.
+
+        `contact_3d` / `reach_3d` (drag reliability) are the tilt-invariant
+        world-space readings. They are consulted only while a pinch is
+        already held, never to arm one.
         """
         self._blocked = pose in (Pose.FIST, Pose.TWO_FINGER)
+        self._hold_rescued_3d = False
         self._record_trajectory(contact_2d)
 
         profile = self._profile
@@ -199,42 +259,43 @@ class _PinchStateMachine:
                 self._confirm_count = 0
             return Action.NONE
 
-        if self._state == self.PINCHED:
-            if contact_2d > exit_threshold:
-                self._hold_exit_count += 1
-                if self._hold_exit_count >= exit_confirm:
-                    self._state = self.RELEASING
-                    self._confirm_count = 0
-                    self._hold_exit_count = 0
-                    return Action.NONE
-                return Action.NONE  # Not confirmed yet.
-            self._hold_exit_count = 0
-            self._state = self.HOLD
-            return Action.PINCH_HOLD
+        # --- Held states: the release side uses its own, stickier test ---
+        held, rescued, fist_release = self._still_held(contact_2d, contact_3d, reach_3d, pose)
 
-        if self._state == self.HOLD:
-            if contact_2d > exit_threshold:
+        if self._state in (self.PINCHED, self.HOLD):
+            if not held:
                 self._hold_exit_count += 1
                 if self._hold_exit_count >= exit_confirm:
                     self._state = self.RELEASING
                     self._confirm_count = 0
                     self._hold_exit_count = 0
                     return Action.NONE  # Transition frame.
-                return Action.PINCH_HOLD  # Not confirmed yet.
+                # Not confirmed yet: PINCHED has not emitted a HOLD yet, so it
+                # keeps reporting nothing; HOLD keeps reporting HOLD.
+                return Action.PINCH_HOLD if self._state == self.HOLD else Action.NONE
             self._hold_exit_count = 0
+            self._hold_rescued_3d = rescued
+            self._state = self.HOLD
             return Action.PINCH_HOLD
 
         if self._state == self.RELEASING:
-            if contact_frame():
+            # Any frame that is still held -- including one in the band
+            # between ENTER and EXIT -- cancels the release. Requiring a fresh
+            # ENTER-level contact here (the old rule) let a reading hovering
+            # just above ENTER count toward releasing, collapsing the
+            # hysteresis band exactly when a moving hand is noisiest.
+            if held:
                 self._state = self.HOLD
                 self._confirm_count = 0
                 self._hold_exit_count = 0
+                self._hold_rescued_3d = rescued
                 return Action.PINCH_HOLD
             self._confirm_count += 1
             if self._confirm_count >= confirm:
                 self._state = self.FAR_ARMED
                 self._confirm_count = 0
                 self._trajectory = [contact_2d]
+                self._end_reason = "fist" if fist_release else "opened"
                 return Action.PINCH_RELEASE
             return Action.NONE
 
@@ -244,12 +305,17 @@ class _PinchStateMachine:
         return Action.NONE
 
     def reset(self) -> None:
+        if self.held:
+            # Ended without the fingers opening (hand lost, channel ownership
+            # arbitration): the case the drag-reliability work is about.
+            self._end_reason = "interrupted"
         self._state = self.UNARMED
         self._confirm_count = 0
         self._blocked = False
         self._hold_exit_count = 0
         self._primed = False
         self._trajectory = []
+        self._hold_rescued_3d = False
 
 
 def _closest_contact_owner(candidates: list[tuple[str, float]]) -> str:
@@ -341,29 +407,36 @@ class HandGestureTracker:
         a fresh FAR reading before it can arm again -- exactly the "forced
         back to its unarmed state" behavior the tie-break relies on.
         """
-        channels: dict[str, tuple[_PinchStateMachine | None, float, float, float]] = {
+        channels: dict[
+            str,
+            tuple[_PinchStateMachine | None, float, float, float, float | None, float | None],
+        ] = {
             "index": (
                 self._pinch_sm, features.pinch_contact_2d,
                 features.pinch_support_3d, features.thumb_index_local_gap,
+                features.pinch_contact_3d, features.index_reach_3d,
             ),
             "middle": (
                 self._middle_pinch_sm, features.middle_pinch_contact_2d,
                 features.middle_pinch_support_3d, features.thumb_middle_local_gap,
+                features.middle_pinch_contact_3d, features.middle_reach_3d,
             ),
             "ring": (
                 self._ring_pinch_sm, features.ring_pinch_contact_2d,
                 features.ring_pinch_support_3d, features.thumb_ring_local_gap,
+                features.ring_pinch_contact_3d, features.ring_reach_3d,
             ),
         }
 
         actions: dict[str, Action] = {}
-        for name, (sm, contact, support, local_gap) in channels.items():
+        for name, (sm, contact, support, local_gap, contact_3d, reach_3d) in channels.items():
             if sm is None:
                 actions[name] = Action.NONE
                 continue
             if self._pinch_owner in (None, name):
                 actions[name] = sm.update(
                     contact_2d=contact, support_3d=support, pose=pose, local_gap=local_gap,
+                    contact_3d=contact_3d, reach_3d=reach_3d,
                 )
             else:
                 sm.reset()
@@ -483,6 +556,24 @@ class HandGestureTracker:
             fist_veto_reason=features.fist_veto_reason,
             fist_veto_margin=features.fist_veto_margin,
             thumb_index_local_gap=features.thumb_index_local_gap,
+            pinch_contact_3d=features.pinch_contact_3d,
+            index_reach_3d=features.index_reach_3d,
+            pinch_hold_rescued_3d=self._pinch_sm.hold_rescued_3d,
+            pinch_end_reason=self._pinch_sm.end_reason,
+            pinch_genuine_3d=(
+                self._pinch_sm.held
+                and features.pinch_contact_3d is not None
+                and features.index_reach_3d is not None
+                and features.pinch_contact_3d <= config.PINCH_HOLD_EXIT_3D
+                and features.index_reach_3d >= config.PINCH_HOLD_MIN_REACH_3D
+            ),
+            any_pinch_held=self._any_channel_held(),
+        )
+
+    def _any_channel_held(self) -> bool:
+        return any(
+            sm is not None and sm.held
+            for sm in (self._pinch_sm, self._middle_pinch_sm, self._ring_pinch_sm)
         )
 
     def _classify_pose_from_smoothed(self, features: HandFeatures) -> Pose:
@@ -571,6 +662,7 @@ class HandGestureTracker:
                 self._ring_pinch_sm.state if self._ring_pinch_sm is not None else ""
             ),
             scroll_pose_active=False,
+            pinch_end_reason=self._pinch_sm.end_reason,
         )
 
 
@@ -585,6 +677,20 @@ class GestureEngine:
         self._profile = profile
         self._trackers: dict[str, HandGestureTracker] = {}
         self._primed = False
+        # Wrist position of each label seen on the previous frame, used to
+        # recognise a LEFT/RIGHT label flip of the same physical hand.
+        self._last_wrist: dict[str, tuple[float, float]] = {}
+        self._label_flips = 0
+
+    def clear(self) -> None:
+        """Forget every hand: per-label trackers and the label-flip memory."""
+        self._trackers.clear()
+        self._last_wrist.clear()
+
+    @property
+    def label_flips(self) -> int:
+        """Label flips whose gesture state was carried over, since creation."""
+        return self._label_flips
 
     def set_primed(self, primed: bool) -> None:
         """Prime every tracked hand for an expected follow-up pinch."""
@@ -592,9 +698,39 @@ class GestureEngine:
         for tracker in self._trackers.values():
             tracker.set_primed(self._primed)
 
+    def _carry_over_label_flips(self, hands: list[Hand]) -> None:
+        """Move a vanished label's state to a new label on the same hand.
+
+        MediaPipe can relabel one physical hand LEFT<->RIGHT for a frame.
+        Without this, the old label's tracker is reset (hand "lost") and the
+        new label starts UNARMED -- which, with the fingers still touching,
+        cannot re-arm until they open: a held drag silently ends.
+        """
+        present = {hand.handedness for hand in hands}
+        vanished = [label for label in self._last_wrist if label not in present]
+        if not vanished:
+            return
+        for hand in hands:
+            if hand.handedness in self._last_wrist:
+                continue  # Not a new label.
+            wrist = hand.points[0]
+            best: str | None = None
+            best_dist = config.GESTURE_LABEL_FLIP_MAX_DIST
+            for label in vanished:
+                lx, ly = self._last_wrist[label]
+                d = ((wrist.x - lx) ** 2 + (wrist.y - ly) ** 2) ** 0.5
+                if d <= best_dist:
+                    best, best_dist = label, d
+            if best is not None and best in self._trackers:
+                self._trackers[hand.handedness] = self._trackers.pop(best)
+                vanished.remove(best)
+                self._label_flips += 1
+
     def update(self, hands: list[Hand]) -> dict[str, GestureReading]:
         readings: dict[str, GestureReading] = {}
+        self._carry_over_label_flips(hands)
         present = {hand.handedness for hand in hands}
+        self._last_wrist = {hand.handedness: (hand.points[0].x, hand.points[0].y) for hand in hands}
         for hand in hands:
             tracker = self._trackers.setdefault(
                 hand.handedness, HandGestureTracker(profile=self._profile)

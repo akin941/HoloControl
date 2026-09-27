@@ -13,6 +13,7 @@ from holocontrol import config
 from holocontrol.gestures.detector import resolve_gesture
 from holocontrol.gestures.state_machine import GestureEngine, HandGestureTracker, _PinchStateMachine
 from holocontrol.gestures.types import Action, Gesture, Pose
+from holocontrol.vision.landmarks import Hand, Point3D
 from tests.hand_factory import FingerStates, make_hand
 
 CONFIRM = config.GESTURE_CONFIRM_FRAMES
@@ -384,11 +385,17 @@ class TestResetAndMultiHand:
         assert readings["LEFT"].gesture == Gesture.OPEN_PALM
 
     def test_new_hand_does_not_inherit_old_state(self):
+        # The new hand appears well away from where the old one vanished: a
+        # different physical hand, not a LEFT/RIGHT label flip of the same one
+        # (a flip at the same spot deliberately DOES carry state over; see
+        # tests/test_drag_reliability.py).
         engine = GestureEngine()
         for _ in range(CONFIRM + 3):
             engine.update([make_hand(FingerStates(True, False, False, False), handedness="RIGHT", thumb_gap=0.05)])
+        left = make_hand(FingerStates(True, True, True, True), handedness="LEFT")
+        left = Hand(tuple(Point3D(p.x - 0.3, p.y, p.z) for p in left.points), "LEFT", left.score)
         for _ in range(CONFIRM + 2):
-            readings = engine.update([make_hand(FingerStates(True, True, True, True), handedness="LEFT")])
+            readings = engine.update([left])
         assert readings["LEFT"].gesture == Gesture.OPEN_PALM
         assert readings["RIGHT"].gesture == Gesture.NONE
 

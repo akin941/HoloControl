@@ -18,7 +18,12 @@ import time
 import numpy as np
 
 from holocontrol import config
-from holocontrol.app.headless import format_status_line, make_stop_signal_handler, print_status_line
+from holocontrol.app.headless import (
+    format_pinch_diag,
+    format_status_line,
+    make_stop_signal_handler,
+    print_status_line,
+)
 from holocontrol.app.metrics import SessionMetrics
 from holocontrol.app.outputs import (
     DryRunButtonOutput,
@@ -774,6 +779,12 @@ def run_loop(
                     "pose": primary.pose.value if primary is not None else "NONE",
                     "action": primary.action.value if primary is not None else "NONE",
                     "pinch_state": primary.pinch_state if primary is not None else "",
+                    "pinch_hold_3d": sf.pinch_hold_rescued_3d,
+                    "pinch_end_reason": sf.pinch_end_reason,
+                    "pinch_ends": dict(metrics.pinch_ends),
+                    "dropout_bridging": bool(sf.dropout_bridged),
+                    "dropouts_bridged": metrics.dropout_bridges,
+                    "label_flips": metrics.label_flips,
                     "cursor_active": cursor_snapshot.active,
                     "movement_state": cursor_snapshot.movement_state,
                     "control_state": sf.control_state,
@@ -920,6 +931,7 @@ def run_loop(
                 scroll_pending_y=session.scroll.pending_y if session.scroll is not None else 0.0,
                 scroll_capped=sf.scroll_capped,
                 face_active=face_tracker is not None,
+                pinch_diag=format_pinch_diag(sf, metrics),
             )
             renderer.show(annotated)
             key = renderer.poll_key()

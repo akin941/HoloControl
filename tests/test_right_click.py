@@ -139,14 +139,19 @@ def test_right_button_released_on_hand_loss():
         )
     assert frame is not None and frame.right_button_state == "DOWN"
 
-    # Hand disappears -> emergency release. Checked via the controller's own
-    # is_down (not frame.right_button_state): on the frame the emergency
-    # fires, the SessionFrame's state string is captured from on_action()
-    # before force_up() runs -- the same pre-existing characteristic the
-    # left button has (see test_session.py's equivalent hand-loss test).
-    t += 1 / 30
-    frame = session.step([], t, 1 / 30)
-    assert frame.emergency
+    # Hand disappears -> emergency release once the dropout bridge
+    # (config.HAND_DROPOUT_GRACE_SECONDS) is exhausted. Checked via the
+    # controller's own is_down (not frame.right_button_state): on the frame
+    # the emergency fires, the SessionFrame's state string is captured from
+    # on_action() before force_up() runs -- the same pre-existing
+    # characteristic the left button has (see test_session.py).
+    emergencies = []
+    for _ in range(10):
+        t += 1 / 30
+        frame = session.step([], t, 1 / 30)
+        if frame.emergency:
+            emergencies.append(frame.emergency)
+    assert emergencies == ["hand lost"]
     assert session.right_button is not None
     assert session.right_button.is_down is False
 

@@ -107,6 +107,12 @@ first thing to learn when something feels wrong.
 3. **Never a stuck button / never a jump**: every hand-loss, ownership switch,
    mapping guard, backend failure and shutdown path must release the button and
    must not warp the cursor. Real output starts UNARMED and baselines first.
+   "Hand loss" means absent for longer than `config.HAND_DROPOUT_GRACE_SECONDS`
+   (0.15 s): a pinch-holding hand that MediaPipe drops for a frame or two is
+   bridged with its last landmarks by `Session._bridge_dropouts` (the cursor is
+   held exactly still, `DROPOUT_HOLD`, and re-baselines when the hand returns),
+   so the bound on how long a button can outlive its hand is that grace period.
+   See `docs/analysis/DRAG_RELIABILITY.md`.
 4. **Pure core, thin OS shell**: gesture, cursor and button logic must be pure
    Python (monotonic time passed in, no globals), unit-testable with fakes.
    Only the backend touches the OS.
@@ -144,8 +150,14 @@ first thing to learn when something feels wrong.
 
 ## Known state (September 2026)
 
-- T01–T12 are committed (604 tests pass, ruff and mypy clean).
-- T13 and T14 are written but not implemented.
+- All thirty prompts (T01–T30) are implemented and committed; the suite, ruff
+  and mypy are clean. The prompt pack's status table is `docs/prompts/README.md`.
+- The first real-use report (late September 2026: a pinch-drag dropping
+  mid-drag in virtual mode) led to `docs/analysis/DRAG_RELIABILITY.md`. It
+  found five causes (tilt, RELEASING hysteresis, dropouts, label flips,
+  control-hand switch), fixed each with a regression test, and added
+  pinch-end diagnostics. Its 3D thresholds come from synthetic geometry, so the
+  next real trace of a drag is the first real check of them.
 - The double-click fixes from T07–T11 are in the code but **have never been
   validated against a real camera**, so the thresholds are reasoned defaults
   rather than measured values. That last point matters more than anything else

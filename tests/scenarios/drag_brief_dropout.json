@@ -1,0 +1,16 @@
+{
+  "name": "drag_brief_dropout",
+  "fps": 30,
+  "hand": "RIGHT",
+  "steps": [
+    {"op": "hold", "pose": "open_palm", "at": [0.0, 0.0], "frames": 8},
+    {"op": "pinch", "at": [0.0, 0.0], "close_frames": 4, "hold_frames": 16,
+     "hold_move_to": [0.2, 0.0], "dropout_at": 6, "dropout_frames": 3, "open_frames": 8}
+  ],
+  "expect": [
+    {"event": "LEFT_DOWN", "click_state": 1, "reason": "FIRST_CLICK"},
+    {"event": "PINCH_START"},
+    {"event": "LEFT_UP", "click_state": 1},
+    {"event": "PINCH_RELEASE"}
+  ]
+}

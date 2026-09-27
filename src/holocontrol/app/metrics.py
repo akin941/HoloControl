@@ -43,10 +43,24 @@ class SessionMetrics:
     click_travel_points: list[float] = field(default_factory=list)
     """Cursor travel while the button was held, per interaction."""
 
+    # Pinch-level reliability (docs/analysis/DRAG_RELIABILITY.md). Measured
+    # from the gesture layer, so they are meaningful in virtual mode too,
+    # where there is no button and therefore no click counts at all.
+    pinches: int = 0
+    pinch_ends: dict[str, int] = field(default_factory=dict)
+    """How each held index pinch ended: opened / fist / interrupted."""
+    pinch_hold_ms: list[float] = field(default_factory=list)
+    hold_rescue_frames: int = 0
+    dropout_bridges: int = 0
+    """Tracking dropouts bridged (episodes, not frames)."""
+    label_flips: int = 0
+
     # -- internal state, not part of the public summary ------------------
     _first_t: float | None = field(default=None, repr=False)
     _last_t: float | None = field(default=None, repr=False)
     _last_up_t: float | None = field(default=None, repr=False)
+    _pinch_held_since: float | None = field(default=None, repr=False)
+    _was_bridging: bool = field(default=False, repr=False)
 
     def observe(self, frame) -> None:
         """Accumulate one ``SessionFrame``.  Called once per processed frame."""
@@ -99,6 +113,35 @@ class SessionMetrics:
         self.outlier_rejections = frame.cursor.outlier_count
         self.hand_switches = frame.cursor.hand_switch_count
 
+        self._observe_pinch(frame)
+
+    def _observe_pinch(self, frame) -> None:
+        # getattr defaults: callers (and older tests) may pass frame stubs
+        # that predate these fields.
+        readings = getattr(frame, "readings", None) or {}
+        control = getattr(frame.cursor, "control_hand", None)
+        reading = readings.get(control) if control is not None else None
+        held = reading is not None and reading.pinch_state in ("PINCHED", "HOLD", "RELEASING")
+
+        if held and self._pinch_held_since is None:
+            self.pinches += 1
+            self._pinch_held_since = frame.t
+        elif not held and self._pinch_held_since is not None:
+            self.pinch_hold_ms.append((frame.t - self._pinch_held_since) * 1000.0)
+            reason = getattr(frame, "pinch_end_reason", "") or "interrupted"
+            if not frame.cursor.active or reading is None:
+                reason = "interrupted"
+            self.pinch_ends[reason] = self.pinch_ends.get(reason, 0) + 1
+            self._pinch_held_since = None
+
+        if getattr(frame, "pinch_hold_rescued_3d", False):
+            self.hold_rescue_frames += 1
+        bridging = bool(getattr(frame, "dropout_bridged", ()))
+        if bridging and not self._was_bridging:
+            self.dropout_bridges += 1
+        self._was_bridging = bridging
+        self.label_flips = max(self.label_flips, int(getattr(frame, "label_flips", 0) or 0))
+
     @property
     def duration_seconds(self) -> float:
         if self._first_t is None or self._last_t is None:
@@ -138,6 +181,26 @@ class SessionMetrics:
             lines.append(f"  hand present        {hand_pct}% of frames")
         else:
             lines.append("  hand present        no data")
+
+        lines.append("")
+        lines.append(f"  pinches             {self.pinches}")
+        if self.pinches > 0:
+            for reason in ("opened", "fist", "interrupted"):
+                count = self.pinch_ends.get(reason, 0)
+                if count > 0:
+                    lines.append(f"    ended: {reason:<11} {count}")
+            if self.pinch_ends.get("interrupted", 0) > 0:
+                lines.append("    (interrupted = the pinch ended without the fingers")
+                lines.append("     opening: the hand was lost for longer than the")
+                lines.append("     dropout bridge -- this is what a dropped drag is)")
+        if self.pinch_hold_ms:
+            lines.append(
+                f"  pinch hold          p50 {percentile(self.pinch_hold_ms, 0.50):.0f} ms   "
+                f"max {max(self.pinch_hold_ms):.0f} ms"
+            )
+        lines.append(f"  3D-kept hold frames {self.hold_rescue_frames}")
+        lines.append(f"  dropouts bridged    {self.dropout_bridges}")
+        lines.append(f"  label flips kept    {self.label_flips}")
 
         lines.append("")
         lines.append(f"  clicks              {self.clicks}")

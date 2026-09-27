@@ -11,6 +11,7 @@ path does not crash on first-frame values and formats floats correctly.
 
 import numpy as np
 
+from holocontrol import config
 from holocontrol.cursor.types import CursorSnapshot
 from holocontrol.gestures.types import Action
 from holocontrol.platform import ButtonController, ButtonState
@@ -41,7 +42,7 @@ def test_first_frame_render_does_not_crash():
         button_down_count=0, button_up_count=0, button_emergency_count=0,
         drag_event_count=0,
     )
-    assert out.shape == frame.shape
+    assert out.shape == (config.OVERLAY_CANVAS_MIN_HEIGHT, round(frame.shape[1] * config.OVERLAY_CANVAS_MIN_HEIGHT / frame.shape[0]), 3)
 
 
 def test_render_accepts_float_drag_dist():
@@ -58,7 +59,7 @@ def test_render_accepts_float_drag_dist():
         button_down_count=0, button_up_count=0, button_emergency_count=0,
         drag_event_count=0,
     )
-    assert out.shape == frame.shape
+    assert out.shape == (config.OVERLAY_CANVAS_MIN_HEIGHT, round(frame.shape[1] * config.OVERLAY_CANVAS_MIN_HEIGHT / frame.shape[0]), 3)
 
 
 def test_button_debug_field_types_are_canonical():

@@ -225,6 +225,9 @@ class _Generator:
 
         flip_at = f.get("label_flip_at")
         flip_frames = int(f.get("label_flip_frames", 1))
+        # Optional: MediaPipe loses the hand for a few frames mid-hold.
+        dropout_at = f.get("dropout_at")
+        dropout_frames = int(f.get("dropout_frames", 1))
         other_hand = "LEFT" if self._default_hand == "RIGHT" else "RIGHT"
 
         # Optional: move while holding the pinch, for drag scenarios.  The
@@ -252,6 +255,9 @@ class _Generator:
                 pos[0] + (hold_target[0] - pos[0]) * ht,
                 pos[1] + (hold_target[1] - pos[1]) * ht,
             )
+            if dropout_at is not None and dropout_at <= i < dropout_at + dropout_frames:
+                out.append([])
+                continue
             out.append(
                 [self._hand_at(closing_fingers, _TOUCH_GAP, hold_pos, jitter, handedness=hd)]
             )

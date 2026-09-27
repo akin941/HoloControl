@@ -177,6 +177,10 @@ def build_frame_record(
             "local_gap": float(r.thumb_index_local_gap),
             "support_3d": float(r.pinch_support_3d),
             "fist_veto": bool(r.fist_veto),
+            "contact_3d": None if r.pinch_contact_3d is None else float(r.pinch_contact_3d),
+            "reach_3d": None if r.index_reach_3d is None else float(r.index_reach_3d),
+            "hold_rescued_3d": bool(r.pinch_hold_rescued_3d),
+            "end_reason": r.pinch_end_reason,
         }
         for label, r in readings.items()
     }

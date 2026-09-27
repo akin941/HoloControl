@@ -265,3 +265,94 @@ def make_hand(
         score=score,
         world_landmarks=world_pts,
     )
+
+
+# ------------------------------------------------------------------ #
+# Physically consistent 3D hands (drag reliability)
+# ------------------------------------------------------------------ #
+# ``make_hand`` builds image landmarks that are flat and independent of the
+# world landmarks, which cannot show what tilting a hand does to the 2D
+# contact ratio. ``make_hand_3d`` builds ONE rigid 3D hand in metres, rotates
+# it, and derives both the world landmarks and an orthographic image
+# projection from it, so the 2D and 3D readings agree the way a camera's do.
+# Used by docs/analysis/DRAG_RELIABILITY.md's tilt experiment and its tests.
+
+Shape3D = Literal["pinch", "open_pinch", "fist"]
+
+
+def _chain(start: Point3D, steps: tuple[tuple[float, float, float], ...]) -> list[Point3D]:
+    pts = [start]
+    p = start
+    for dx, dy, dz in steps:
+        p = Point3D(p.x + dx, p.y + dy, p.z + dz)
+        pts.append(p)
+    return pts
+
+
+def _canonical_3d(shape: Shape3D) -> dict[int, Point3D]:
+    pts: dict[int, Point3D] = {WRIST: Point3D(0.0, 0.0, 0.0)}
+    if shape == "fist":
+        for base, mx, my in ((INDEX_FINGER_MCP, -0.025, -0.085), (MIDDLE_FINGER_MCP, 0.0, -0.088),
+                             (RING_FINGER_MCP, 0.022, -0.083), (PINKY_MCP, 0.040, -0.072)):
+            pts[base] = Point3D(mx, my, 0.0)
+            pts[base + 1] = Point3D(mx, my - 0.030, -0.015)
+            pts[base + 2] = Point3D(mx, my - 0.022, -0.038)
+            pts[base + 3] = Point3D(mx, my - 0.004, -0.040)
+        pts[THUMB_CMC] = Point3D(-0.030, -0.025, -0.005)
+        pts[THUMB_MCP] = Point3D(-0.042, -0.050, -0.020)
+        pts[THUMB_IP] = Point3D(-0.030, -0.075, -0.040)
+        pts[THUMB_TIP] = Point3D(-0.008, -0.092, -0.048)
+        return pts
+    # Pinch "O": index bent toward the thumb, the other fingers curled.
+    fingers = (
+        (INDEX_FINGER_MCP, Point3D(-0.025, -0.085, 0.0),
+         ((0.0, -0.035, -0.010), (0.004, -0.018, -0.014), (0.006, -0.010, -0.016))),
+        (MIDDLE_FINGER_MCP, Point3D(0.0, -0.088, 0.0),
+         ((0.0, -0.030, -0.018), (0.0, -0.005, -0.022), (0.0, 0.010, -0.015))),
+        (RING_FINGER_MCP, Point3D(0.022, -0.083, 0.0),
+         ((0.0, -0.027, -0.017), (0.0, -0.004, -0.020), (0.0, 0.009, -0.014))),
+        (PINKY_MCP, Point3D(0.040, -0.072, 0.0),
+         ((0.0, -0.022, -0.014), (0.0, -0.003, -0.016), (0.0, 0.008, -0.011))),
+    )
+    for base, mcp, steps in fingers:
+        for k, p in enumerate(_chain(mcp, steps)):
+            pts[base + k] = p
+    gap = 0.012 if shape == "pinch" else 0.045
+    itip = pts[INDEX_FINGER_TIP]
+    tip = Point3D(itip.x - gap, itip.y + 0.004, itip.z)
+    pts[THUMB_CMC] = Point3D(-0.030, -0.025, -0.005)
+    pts[THUMB_MCP] = Point3D(-0.045, -0.045, -0.012)
+    pts[THUMB_IP] = Point3D(
+        (pts[THUMB_MCP].x + tip.x) / 2 - 0.006, (pts[THUMB_MCP].y + tip.y) / 2,
+        (pts[THUMB_MCP].z + tip.z) / 2,
+    )
+    pts[THUMB_TIP] = tip
+    return pts
+
+
+def make_hand_3d(
+    shape: Shape3D,
+    *,
+    pitch: float = 0.0,
+    yaw: float = 0.0,
+    offset: tuple[float, float] = (0.0, 0.0),
+    handedness: str = "RIGHT",
+    score: float = 0.95,
+) -> Hand:
+    """One rigid 3D hand, rotated, with a matching orthographic projection.
+
+    ``shape`` is "pinch" (fingertips touching, ~1.2 cm apart centre to
+    centre), "open_pinch" (the same hand with the thumb ~4.5 cm away) or
+    "fist". ``pitch``/``yaw`` are degrees; ``offset`` moves the hand in
+    normalized image coordinates.
+    """
+    canon = _canonical_3d(shape)
+    world = {i: _rotate(p, pitch, yaw, 0.0) for i, p in canon.items()}
+    ox, oy = offset
+    image = {i: Point3D(0.5 + ox + p.x * 2.5, 0.6 + oy + p.y * 2.5, p.z * 2.5) for i, p in world.items()}
+    return Hand(
+        points=tuple(image[i] for i in range(21)),
+        handedness=handedness,
+        score=score,
+        world_landmarks=tuple(world[i] for i in range(21)),
+    )
