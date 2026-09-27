@@ -42,7 +42,18 @@ class Camera:
         self._cap.set(cv2.CAP_PROP_FPS, fps)
 
         if not self._cap.isOpened():
-            raise CameraError(f"could not open camera device {device!r}")
+            hint = ""
+            if platform.system() == "Darwin":
+                # By far the most common cause on macOS: camera access is
+                # granted per launching app (Terminal, iTerm, VS Code...), not
+                # to Python, and the first run only triggers the prompt.
+                hint = (
+                    ". On macOS this usually means the app you launched this from "
+                    "(Terminal, iTerm, VS Code, ...) has not been allowed to use the "
+                    "camera: accept the permission prompt, or enable it in System "
+                    "Settings > Privacy & Security > Camera, then run the command again"
+                )
+            raise CameraError(f"could not open camera device {device!r}{hint}")
 
         self._lock = threading.Lock()
         self._frame: np.ndarray | None = None
