@@ -153,6 +153,14 @@ def main(argv: list[str] | None = None) -> int:
         "session and save one combined profile",
     )
     parser.add_argument(
+        "--gesture-bench",
+        action="store_true",
+        help="guided, labelled recording (about 4 minutes): the preview shows "
+        "one task at a time (click, double click, drag, clutch, rest...) and "
+        "the trace labels every frame with it. Needs --trace and the preview "
+        "window; score it with holocontrol-bench-eval TRACE.",
+    )
+    parser.add_argument(
         "--trace",
         type=str,
         default=None,
@@ -334,6 +342,14 @@ def main(argv: list[str] | None = None) -> int:
         print(
             "error: --trace-face requires --trace (it adds a field to that "
             "trace; it does not record on its own).",
+            file=sys.stderr,
+        )
+        sys.exit(2)
+
+    if args.gesture_bench and (not args.trace or args.headless):
+        print(
+            "error: --gesture-bench needs --trace (it is a recording) and the "
+            "preview window (it shows the instructions), so not --headless.",
             file=sys.stderr,
         )
         sys.exit(2)
@@ -595,6 +611,7 @@ def main(argv: list[str] | None = None) -> int:
             hud_corner=args.hud_corner,
             face_tracking=args.face_tracking,
             trace_face=args.trace_face,
+            gesture_bench=args.gesture_bench,
         )
     )
 

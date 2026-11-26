@@ -245,6 +245,26 @@ PINCH_HOLD_EXIT_3D: float = 0.35
 PINCH_HOLD_MIN_REACH_3D: float = 0.65
 PINCH_FIST_MAX_REACH_3D: float = 0.55
 
+# Tip contact overrides FIST (docs/analysis/REAL_SESSION_2026_10.md). Many
+# people pinch with the other three fingers curled; the pose classifier then
+# reads the hand as FIST, and in the owner's real 182 s session that ended 6
+# held pinches as "fist", turned held pinches into 1-4 s clutches and blocked
+# new pinches from arming. What separates that pinch from a real fist is the
+# index: in a pinch its tip meets the thumb tip (the calibrated contact test
+# passes) while the finger still reaches out. Across every real fist frame
+# recorded (78 live + 110 calibration) a frame passing the contact test had
+# reach <= 0.45; the curled-finger pinches had median reach 0.51-0.53. So a
+# frame passing the calibrated (arming) contact test -- the test those real
+# fist frames were measured with, also while a pinch is held -- AND reach
+# above this is a pinch, never a
+# fist. 0.50 keeps a margin over the highest reach any real fist frame with
+# tip contact showed (0.45; the synthetic kinematic fist reads 0.457), because
+# a wrong call costs a click from a fist, or a fist that does not end a drag.
+# At 0.45 the rule would rescue 189 of 280 mis-clutched frames; at 0.50 it
+# rescues 107. The labelled gesture bench (holocontrol.bench) is what can
+# justify moving it.
+PINCH_TIP_MIN_REACH_3D: float = 0.50
+
 # Tracking dropout bridge: MediaPipe routinely loses a fast-moving hand for a
 # frame or two. While a pinch is held, a hand that vanishes is bridged by
 # re-using its last landmarks for the gesture state (button kept, cursor held
@@ -438,6 +458,17 @@ CURSOR_FIST_FAST_CONFIRM_FRAMES: int = 2
 # smoothed pose (3 frames behind) takes over holding the clutch.
 CURSOR_FIST_CLOSING_WINDOW_FRAMES: int = 5
 CURSOR_FIST_RELEASE_CONFIRM_FRAMES: int = 2
+
+# Press lock (candidate, OFF until the labelled gesture bench sets it): while
+# the index pinch is held, keep the cursor frozen until the hand has moved
+# more than this far from where the pinch started, in hand-scale units
+# (wrist-to-middle-MCP length). The 150 ms pinch lock alone let a still
+# press drift 30-60 pt in the owner's real session (holo_real.jsonl), which
+# made 12 of 29 first clicks too dirty to pair into a double-click. But that
+# session's clicks also jittered 0.14-0.53 hand-scales right at contact
+# while drags start slowly, so the value must come from labelled data, not
+# from this unlabelled trace. 0 disables it.
+CURSOR_PRESS_LOCK_SLOP: float = 0.0
 
 # Outlier protection (tuned to be consistent with the calibration data, see
 # docs/reports/PHASE_3_2_REPORT.md; PINCH_CALIB_MAX_JUMP uses the same 0.25 norm.

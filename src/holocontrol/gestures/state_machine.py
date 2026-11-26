@@ -629,8 +629,20 @@ class HandGestureTracker:
         # The same classifier on this frame's raw landmarks, unsmoothed: a
         # closing fist reads FIST here about three frames before `pose` does.
         pose_instant = self._classify_pose_instant(compute_gesture_scores(features))
-        fist_now = pose is Pose.FIST or pose_instant is Pose.FIST
-        fist_closing = pose_instant is Pose.FIST and any(
+        # A thumb tip on the index tip with the index reaching out is a pinch,
+        # whatever the pose classifier makes of the curled fingers around it
+        # (config.PINCH_TIP_MIN_REACH_3D): it never counts as a fist.
+        tip_pinch = (
+            features.index_reach_3d is not None
+            and features.index_reach_3d > config.PINCH_TIP_MIN_REACH_3D
+            and self._pinch_sm.is_contact(
+                features.pinch_contact_2d,
+                features.pinch_support_3d,
+                features.thumb_index_local_gap,
+            )
+        )
+        fist_now = (pose is Pose.FIST or pose_instant is Pose.FIST) and not tip_pinch
+        fist_closing = not tip_pinch and pose_instant is Pose.FIST and any(
             curl < config.FIST_AVG_CURL for curl in self._recent_curl
         )
         self._recent_curl.append(features.avg_finger_curl)
@@ -720,6 +732,7 @@ class HandGestureTracker:
             pose_instant=pose_instant,
             fist_now=fist_now,
             fist_closing=fist_closing,
+            tip_pinch=tip_pinch,
         )
 
     def _any_channel_held(self) -> bool:

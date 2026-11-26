@@ -168,6 +168,11 @@ class CursorController:
         self._pinch_lock_s = max(0.0, pinch_lock_ms / 1000.0)
         self._clock = 0.0
         self._pinch_lock_until = float("-inf")
+        # Press lock (config.CURSOR_PRESS_LOCK_SLOP): where the hand was when
+        # the held pinch started, and whether it has since moved far enough
+        # to count as a drag.
+        self._press_origin: NormalizedPoint | None = None
+        self._press_unlocked = False
 
         self._control: str | None = None
         self._pref_seen = 0
@@ -387,6 +392,41 @@ class CursorController:
             return True
         return self._clock < self._pinch_lock_until
 
+    def _update_press_lock(
+        self, pinch_state: str, hand: Hand, anchor: NormalizedPoint | None
+    ) -> bool:
+        """True while a held pinch has not yet moved far enough to be a drag.
+
+        Reads config at call time so an offline sweep can change it.
+        """
+        slop = config.CURSOR_PRESS_LOCK_SLOP
+        if slop > 0.0 and pinch_state == "RELEASING":
+            # A release that may still be cancelled: keep the press's state,
+            # so a noisy frame mid-drag cannot restart the lock.
+            return not self._press_unlocked
+        if slop <= 0.0 or pinch_state not in ("PINCHED", "HOLD"):
+            self._press_origin = None
+            self._press_unlocked = False
+            return False
+        if anchor is None:
+            return not self._press_unlocked
+        if self._press_origin is None:
+            self._press_origin = anchor
+            self._press_unlocked = False
+        if self._press_unlocked:
+            return False
+        wrist, middle_mcp = hand.points[0], hand.points[9]
+        scale = hypot(wrist.x - middle_mcp.x, wrist.y - middle_mcp.y)
+        if scale <= 0.0:
+            return True
+        travel = hypot(anchor.x - self._press_origin.x, anchor.y - self._press_origin.y)
+        if travel / scale > slop:
+            # Lifts like the pinch lock: the filters kept running, so the
+            # cursor resumes from here without a jump (the slop is not replayed).
+            self._press_unlocked = True
+            return False
+        return True
+
     @staticmethod
     def _is_scroll_locked(ring_pinch_state: str, scroll_pose_active: bool) -> bool:
         """T20: true while the scroll (ring-pinch) channel is engaged.
@@ -485,7 +525,10 @@ class CursorController:
         # fist on the unsmoothed classifier (GestureReading.fist_closing),
         # which stops the cursor about three frames before the smoothed pose
         # can (config: CURSOR_FIST_*).
-        pose_fist = self._freeze_on_fist and pose is Pose.FIST
+        # A tip-to-tip pinch is never a fist (GestureReading.tip_pinch), even
+        # when the curled fingers around it make the smoothed pose read FIST.
+        tip_pinch = reading is not None and reading.tip_pinch
+        pose_fist = self._freeze_on_fist and pose is Pose.FIST and not tip_pinch
         fist_fast = self._freeze_on_fist and reading is not None and reading.fist_closing
         pinch_override = pinch_active and (pose_fist or fist_fast)
 
@@ -497,6 +540,8 @@ class CursorController:
         scroll_locked = self._is_scroll_locked(ring_pinch_state, scroll_pose_active)
 
         anchor = get_anchor(hand.points, self._anchor_mode.value)
+        if self._update_press_lock(pinch_state, hand, anchor):
+            pinch_locked = True
 
         # Ownership / continuity.
         switch_suppress: str | None = None

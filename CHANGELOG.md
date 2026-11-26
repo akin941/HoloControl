@@ -5,6 +5,22 @@ this project uses semantic versioning from 0.2.0 onward.
 
 ## [Unreleased]
 
+### Added
+- **Gesture bench** (`--gesture-bench --trace FILE`): a guided, labelled
+  ~4.5 minute recording (rest, move, clicks, double clicks, drags,
+  clutches, holds, fist drops) and `holocontrol-bench-eval FILE`, which scores it against the
+  current code per stage, and can rescore with `--set NAME=VALUE` or
+  `--sweep NAME=V1,V2,...`. See `docs/analysis/REAL_SESSION_2026_10.md`.
+- `CURSOR_PRESS_LOCK_SLOP` (off by default): keep the cursor still during a
+  press until the hand clearly moves. To be set from bench data.
+
+### Fixed
+- A pinch made with the other fingers curled no longer counts as a fist:
+  with the thumb tip on the index tip and the index reaching out, the
+  pinch is not released, does not clutch, and can start. In the owner's
+  first real-mouse session that pinch was cut short six times (once into
+  an unwanted double-click) and read as 1-4 s clutches.
+
 ### Changed
 - **No activation step any more** (owner decision after a real dry run).
   A visible non-fist hand moves the cursor; a pinch is the left button

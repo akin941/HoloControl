@@ -78,6 +78,7 @@ def run_loop(
     hud_corner: str = "top-right",
     face_tracking: bool = False,
     trace_face: bool = False,
+    gesture_bench: bool = False,
 ) -> int:
     """Blocking main loop. Returns a process exit code.
 
@@ -383,6 +384,7 @@ def run_loop(
             trace_path,
             header={
                 "mirror": mirror_preview,
+                "gesture_bench": bool(gesture_bench),
                 "profile": (
                     {
                         "contact_enter_2d": profile.contact_enter_2d,
@@ -494,6 +496,14 @@ def run_loop(
 
     logger.info("vision + gesture debug loop started")
     exit_code = 0
+    # Gesture bench: elapsed time is measured from the first processed frame.
+    bench_start: float | None = None
+    bench_done_at: float | None = None
+    if gesture_bench:
+        from holocontrol import bench as bench_script
+
+        print(f"GESTURE BENCH: about {bench_script.total_seconds() / 60:.0f} minutes; "
+              "follow the instructions in the preview window.")
     try:
         while True:
             if stop_requested.is_set():
@@ -835,45 +845,57 @@ def run_loop(
                 else:
                     last_preview_encode_t = 0.0
 
+            bench_lines: tuple[str, ...] = ()
+            bench_stage = ""
+            if gesture_bench:
+                if bench_start is None:
+                    bench_start = t
+                bench_pos = bench_script.position(t - bench_start)
+                bench_stage = bench_pos.stage
+                bench_lines = bench_script.overlay_lines(bench_pos)
+                if bench_stage == "done" and bench_done_at is None:
+                    bench_done_at = t
+
             if trace_writer is not None:
-                trace_writer.write_frame(
-                    build_frame_record(
-                        seq=sequence,
-                        t=t,
-                        dt=dt,
-                        fps=fps_tracker.fps,
-                        hands=hands,
-                        readings=readings,
-                        cursor=cursor_snapshot,
-                        real_frame=real_frame,
-                        button=(
-                            {
-                                "state": button_state_label,
-                                "event": sf.button_event,
-                                "click_state": current_click_state,
-                                "down_age_ms": button_down_age_ms,
-                                "drag_dist": button_drag_dist,
-                                "emergency_count": button_emergency_count,
-                                "drag_gate_engaged": drag_gate_engaged,
-                                "drag_suppressed": drag_suppressed,
-                                "snap": snap_count,
-                                "dbl_window": dbl_window_open,
-                                "dbl_reason": dbl_reason,
-                                "dbl_age_ms": dbl_age_ms,
-                                "dbl_distance": dbl_distance,
-                            }
-                            if session.button is not None
-                            else None
-                        ),
-                        interaction={
-                            "state": sf.interaction,
-                            "fist_now": sf.fist_now,
-                            "index_dragging": sf.index_dragging,
-                            "pinch_travel": sf.pinch_travel_points,
-                        },
-                        face=(face_reading if trace_face else None),
-                    )
+                record = build_frame_record(
+                    seq=sequence,
+                    t=t,
+                    dt=dt,
+                    fps=fps_tracker.fps,
+                    hands=hands,
+                    readings=readings,
+                    cursor=cursor_snapshot,
+                    real_frame=real_frame,
+                    button=(
+                        {
+                            "state": button_state_label,
+                            "event": sf.button_event,
+                            "click_state": current_click_state,
+                            "down_age_ms": button_down_age_ms,
+                            "drag_dist": button_drag_dist,
+                            "emergency_count": button_emergency_count,
+                            "drag_gate_engaged": drag_gate_engaged,
+                            "drag_suppressed": drag_suppressed,
+                            "snap": snap_count,
+                            "dbl_window": dbl_window_open,
+                            "dbl_reason": dbl_reason,
+                            "dbl_age_ms": dbl_age_ms,
+                            "dbl_distance": dbl_distance,
+                        }
+                        if session.button is not None
+                        else None
+                    ),
+                    interaction={
+                        "state": sf.interaction,
+                        "fist_now": sf.fist_now,
+                        "index_dragging": sf.index_dragging,
+                        "pinch_travel": sf.pinch_travel_points,
+                    },
+                    face=(face_reading if trace_face else None),
                 )
+                if gesture_bench:
+                    record["bench_stage"] = bench_stage
+                trace_writer.write_frame(record)
 
             annotated = renderer.draw(
                 display_frame,
@@ -926,6 +948,7 @@ def run_loop(
                 scroll_capped=sf.scroll_capped,
                 face_active=face_tracker is not None,
                 pinch_diag=format_pinch_diag(sf, metrics) + format_interaction_diag(sf, metrics),
+                bench_lines=bench_lines,
             )
             renderer.show(annotated)
             key = renderer.poll_key()
@@ -959,6 +982,9 @@ def run_loop(
                     print_status_line(line, sys.stdout)
 
             if key in (ord("q"), 27):
+                break
+            if bench_done_at is not None and t - bench_done_at > 3.0:
+                print("gesture bench finished")
                 break
             if key == ord("1"):
                 session.controller.set_anchor_mode("PALM_CENTER")

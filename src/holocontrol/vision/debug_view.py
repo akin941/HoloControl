@@ -126,6 +126,7 @@ class DebugView:
         scroll_capped: bool = False,
         face_active: bool = False,
         pinch_diag: tuple[str, ...] = (),
+        bench_lines: tuple[str, ...] = (),
     ) -> np.ndarray:
         frame = _display_canvas(frame)
         # Text panels start below the banner so the one indicator that must
@@ -172,10 +173,27 @@ class DebugView:
             face_active=face_active,
             pinch_diag=pinch_diag,
         )
-        return self._draw_overlay(
+        annotated = self._draw_overlay(
             annotated, readings, hands, fps, latency_ms, gesture_latency_ms,
             gesture_debug=gesture_debug,
         )
+        if bench_lines:
+            annotated = self._draw_bench_box(annotated, bench_lines)
+        return annotated
+
+    @staticmethod
+    def _draw_bench_box(frame: np.ndarray, lines: tuple[str, ...]) -> np.ndarray:
+        """The gesture bench's current instruction, large, bottom centre."""
+        height, width = frame.shape[:2]
+        box_h = 30 + 34 * len(lines)
+        top = height - box_h - 20
+        cv2.rectangle(frame, (20, top), (width - 20, height - 20), (30, 30, 30), -1)
+        cv2.rectangle(frame, (20, top), (width - 20, height - 20), (0, 200, 255), 2)
+        for i, line in enumerate(lines):
+            scale = 0.8 if i == 0 else 0.7
+            cv2.putText(frame, line, (36, top + 38 + 34 * i), _FONT, scale,
+                        (255, 255, 255), 2, cv2.LINE_AA)
+        return frame
 
     # ------------------------------------------------------------------ #
 

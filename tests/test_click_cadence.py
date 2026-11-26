@@ -355,3 +355,57 @@ def test_macos_receives_two_click_cycles_with_click_state_2_on_the_second(monkey
     for frame in c.frames:
         real.apply(frame, real_frame=None)
     assert posted == [("DOWN", 1), ("UP", 1), ("DOWN", 2), ("UP", 2)]
+
+
+# --------------------------------------------------------------------- #
+# Press lock (config.CURSOR_PRESS_LOCK_SLOP; off by default)
+# --------------------------------------------------------------------- #
+
+
+def test_press_lock_is_off_by_default():
+    assert config.CURSOR_PRESS_LOCK_SLOP == 0.0
+
+
+def test_press_lock_keeps_a_jittery_press_still(monkeypatch):
+    monkeypatch.setattr(config, "CURSOR_PRESS_LOCK_SLOP", 0.3)
+    c = Clock()
+    settle(c)
+    c.run(PINCH, 6)
+    start = c.frames[-1].cursor.position
+    for i in range(30):  # +/- 0.004 image widths: well under 0.3 hand scales
+        c.step(shifted(PINCH, 0.004 if i % 2 else -0.004))
+    assert all(f.cursor.position == start for f in c.frames[-30:])
+    assert not c.frames[-1].index_dragging or c.frames[-1].pinch_travel_points == 0.0
+
+
+def test_press_lock_lifts_on_a_deliberate_move_without_a_jump(monkeypatch):
+    monkeypatch.setattr(config, "CURSOR_PRESS_LOCK_SLOP", 0.3)
+    c = Clock()
+    settle(c)
+    c.run(PINCH, 6)
+    start = c.frames[-1].cursor.position
+    for i in range(1, 40):
+        c.step(shifted(PINCH, 0.004 * i))
+    moved = [f for f in c.frames[-39:] if f.cursor.position != start]
+    assert moved, "a deliberate move must eventually drag"
+    first = moved[0].cursor.position
+    # No jump: the first moving frame is a small step, not the locked distance.
+    assert abs(first.x - start.x) * config.CURSOR_REAL_POINTS_PER_UNIT < 15.0
+
+
+def test_press_lock_does_not_restart_on_a_noisy_release_frame(monkeypatch):
+    """Once a drag has unlocked, a frame that flickers into RELEASING and
+    back to HOLD must not start a fresh lock mid-drag."""
+    monkeypatch.setattr(config, "CURSOR_PRESS_LOCK_SLOP", 0.3)
+    c = Clock()
+    settle(c)
+    c.run(PINCH, 6)
+    for i in range(1, 40):
+        c.step(shifted(PINCH, 0.004 * i))
+    c.step(shifted(OPEN, 0.16))  # one noisy open frame: RELEASING
+    for i in range(1, 6):
+        c.step(shifted(PINCH, 0.16 + 0.004 * i))
+    tail = c.frames[-4:]
+    assert all(f.cursor.movement_state == "MOVING" for f in tail[1:]), [
+        f.cursor.movement_state for f in tail
+    ]

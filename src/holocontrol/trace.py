@@ -173,6 +173,7 @@ def build_frame_record(
             "pose": r.pose.value,
             "pose_instant": r.pose_instant.value,
             "fist_now": bool(r.fist_now),
+            "tip_pinch": bool(r.tip_pinch),
             "action": r.action.value,
             "pinch_state": r.pinch_state,
             "contact_2d": float(r.pinch_contact_2d),

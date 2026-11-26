@@ -70,6 +70,17 @@ stops at once and a held button is released within 0.15 s. With
 `--control-server` you can also switch off `cursor_move` / `mouse_buttons`
 on its page.
 
+### Measure how well it works for you (gesture bench)
+
+About 4.5 minutes. The preview window tells you what to do (rest, click,
+double click, drag, clutch, hold), nothing reaches your real mouse, and every
+frame is labelled so the result can be scored and tuned offline:
+
+```bash
+uv run holocontrol --gesture-bench --cursor-debug --real-cursor-dry-run --real-left-button --pinch-profile pinch_profile_v3.json --trace ~/holo_bench.jsonl
+uv run holocontrol-bench-eval ~/holo_bench.jsonl
+```
+
 ### If a pose is misread
 
 Recalibrate the poses and record their landmarks (numbers only, never images)

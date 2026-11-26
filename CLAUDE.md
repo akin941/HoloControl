@@ -31,6 +31,8 @@ uv run holocontrol-replay ~/session.jsonl --verify
 uv run holocontrol-replay ~/session.jsonl --double-click-report
 uv run holocontrol --pose-calibrate --trace ~/pose.jsonl ...   # record pose-stage landmarks
 uv run holocontrol-pose-eval ~/pose.jsonl     # pose confusion matrix on recorded landmarks
+uv run holocontrol --gesture-bench --cursor-debug --real-cursor-dry-run --real-left-button --pinch-profile pinch_profile_v3.json --trace ~/holo_bench.jsonl
+uv run holocontrol-bench-eval ~/holo_bench.jsonl [--sweep NAME=V1,V2]   # labelled scorecard
 uv run ruff check src tests     # lint
 uv run mypy                     # type check
 ```
@@ -187,6 +189,12 @@ first thing to learn when something feels wrong.
   the 2nd open frame, a drag's UP unchanged), fist = clutch with a fast path
   that stops the cursor one frame after the hand is seen closed. Measured by
   replaying the owner's real landmarks; not yet exercised on the camera.
+- The first real-mouse session (2026-10-25, `docs/analysis/REAL_SESSION_2026_10.md`)
+  gave 3 of 22 double-clicks. Causes: the owner's curled-finger pinch read as
+  FIST (fixed with a measured tip-contact override), cursor drift during a
+  press (press lock built, OFF pending data), contact readings near the
+  thresholds. Next tuning MUST come from a labelled `--gesture-bench`
+  trace, never from unlabelled sessions.
 - The double-click path (T07–T09, T11, and the faster pinch above) is
   measured on replayed real landmarks, but a real double-click in Finder
   **has never been performed with it**. That matters more than anything else

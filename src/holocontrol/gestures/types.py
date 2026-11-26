@@ -271,6 +271,10 @@ class GestureReading:
     config.CURSOR_FIST_CLOSING_WINDOW_FRAMES frames: a hand that is closing
     into a fist right now, as opposed to one sitting in a fist-like pose.
     The clutch's fast path reads this."""
+    tip_pinch: bool = False
+    """Thumb tip on the index tip with the index reaching out
+    (config.PINCH_TIP_MIN_REACH_3D): a pinch, so neither fist signal is set
+    on this frame even if the pose classifier reads FIST."""
 
 
 @dataclass(frozen=True)
