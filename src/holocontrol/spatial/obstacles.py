@@ -110,9 +110,10 @@ class Scan:
 
 
 def _failed(i: int, scans: list[Scan]) -> bool:
-    """Whether too much of direction ``i`` was looked at but not measured."""
-    unsure = np.any([s.unsure[i] for s in scans], axis=0)
-    return bool(unsure.mean() > 1.0 - config.SPATIAL_CLEAR_COVERAGE)
+    """Whether part of direction ``i`` was looked at but could not be measured.
+
+    Harmless gaps were already left out where the sensor was read."""
+    return any(bool(s.unsure[i].any()) for s in scans)
 
 
 class ObstacleMap:
@@ -215,8 +216,7 @@ class ObstacleMap:
 
 def _is_free(i: int, scans: list[Scan]) -> bool:
     free = np.any([s.free[i] for s in scans], axis=0)
-    unsure = np.any([s.unsure[i] for s in scans], axis=0)
-    return bool((free & ~unsure).mean() >= config.SPATIAL_CLEAR_COVERAGE)
+    return bool(free.mean() >= config.SPATIAL_CLEAR_COVERAGE)
 
 
 def _reduce(reading: RangeReading, free_beyond: float, footprint: Footprint) -> Scan:

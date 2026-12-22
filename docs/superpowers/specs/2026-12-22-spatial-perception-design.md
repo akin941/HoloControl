@@ -101,7 +101,8 @@ assumed. The owner's camera has not been measured.
   each camera. Mount the camera lower, tilt it down, or add a distance sensor.
 - A direction whose reporting sensor died stays unknown until that sensor
   returns or the feature is switched off and on.
-- One unseen 5-degree slice in a direction is tolerated.
+- A gap of up to 5 degrees between a lidar's measured rays is tolerated (9 cm at
+  1 m from the sensor), and one unseen 5-degree slice in a direction.
 - **A camera on the nose of a vehicle seldom says `clear`.** It cannot see the
   corners beside itself: with a 65-degree view, a 0.6 x 0.4 m vehicle already
   stays at `unknown`. This errs on the safe side, but the vehicle layer (step 4)

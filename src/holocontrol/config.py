@@ -846,9 +846,13 @@ SPATIAL_WEAK_SUPPORT_DIVISOR: int = 8
 SPATIAL_WEAK_DISTANCE_SHARE: float = 0.7
 
 # Share of a direction that must be seen to be free before it may be called
-# clear. It is counted in nine 5-degree slices, so this allows one unseen slice:
-# 9 cm wide at 1 m. A single bad lidar ray must not hide the whole direction.
+# clear. It is counted in nine 5-degree slices, so this allows one unseen slice.
 SPATIAL_CLEAR_COVERAGE: float = 0.85
+
+# Failed lidar rays are ignored while the measured rays beside them are at most
+# this far apart, seen from the sensor: 9 cm at 1 m. Any wider gap makes the
+# direction unknown. A CHOICE, to be revisited with a real scanner.
+SPATIAL_FAILED_GAP_DEG: float = 5.0
 
 # Used for the main camera when no rig file describes it. GUESSES: neither has
 # been measured on the owner's camera. A wrong field of view shifts directions,

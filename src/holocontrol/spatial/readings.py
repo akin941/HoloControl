@@ -85,9 +85,8 @@ def from_lidar_scan(
     """A flat scan: angles in radians (positive left) and ranges in metres.
 
     Infinity means the ray met nothing. Zero, negative and NaN mean the sensor
-    could not tell (often: too close), which is not the same thing as clear. A
-    lone failed ray between two measured ones is left out: real scans are full
-    of them, and at most 5 degrees go unwatched.
+    could not tell (often: too close), which is not the same thing as clear.
+    Narrow gaps between measured rays are left out: real scans are full of them.
 
     The height band is not applied: a flat scanner is mounted at the height it
     is meant to watch.
@@ -99,7 +98,7 @@ def from_lidar_scan(
         sensor, t, mount.to_vehicle(_rays(angles[hit], ranges[hit])), _NO_POINTS,
         (mount.x, mount.y),
         _ray_bearings(angles[open_ray], mount),
-        _ray_bearings(angles[_failed_together(angles, hit | open_ray)], mount), config.SPATIAL_LIDAR_ERROR, 2,
+        _ray_bearings(angles[_wide_failures(angles, hit | open_ray)], mount), config.SPATIAL_LIDAR_ERROR, 2,
         config.SPATIAL_RANGE_VALID_SECONDS,
     )
 
@@ -127,12 +126,21 @@ def from_distance(
     )
 
 
-def _failed_together(angles: np.ndarray, measured: np.ndarray) -> np.ndarray:
-    """Failed rays, except a single one with measured neighbours close by."""
-    before, after = np.roll(angles, 1), np.roll(angles, -1)
-    gap = np.abs(np.angle(np.exp(1j * (after - before))))
-    alone = np.roll(measured, 1) & np.roll(measured, -1) & (gap <= math.radians(5.0) + 1e-9)
-    return np.asarray(~measured & ~alone)
+def _wide_failures(angles: np.ndarray, measured: np.ndarray) -> np.ndarray:
+    """Failed rays, except where the measured rays on both sides are at most
+    ``SPATIAL_FAILED_GAP_DEG`` apart, as seen from the sensor."""
+    if measured.all() or not measured.any():
+        return ~measured
+    order = np.argsort(angles % (2.0 * math.pi))
+    turn = angles[order] % (2.0 * math.pi)
+    good = turn[measured[order]]
+    after = np.searchsorted(good, turn) % len(good)
+    gap = (good[after] - good[after - 1]) % (2.0 * math.pi)
+    # With one measured ray in all, the gap is the whole turn, not zero.
+    gap = np.where(gap == 0.0, 2.0 * math.pi, gap)
+    wide = np.empty(len(angles), dtype=bool)
+    wide[order] = gap > math.radians(config.SPATIAL_FAILED_GAP_DEG) + 1e-9
+    return np.asarray(~measured & wide)
 
 
 def _rays(angles: np.ndarray, ranges: np.ndarray) -> np.ndarray:

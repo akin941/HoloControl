@@ -320,7 +320,7 @@ def test_scattered_failed_rays_do_not_hide_an_off_centre_lidars_view():
     ranges[[0, 20, 90, 200]] = math.nan
     for bad_pair, expected in ((False, "clear"), (True, "unknown")):
         if bad_pair:
-            ranges[1:4] = math.nan  # several together: something may be there
+            ranges[1:8] = math.nan  # several together: something may be there
         world = ObstacleMap(footprint=car)
         world.add(from_lidar_scan(
             "nose", 0.0, np.radians(np.arange(360)), ranges, Mount(x=2.25, z=0.5)
@@ -331,6 +331,25 @@ def test_scattered_failed_rays_do_not_hide_an_off_centre_lidars_view():
     coarse[0] = math.nan
     reading = from_lidar_scan("c", 0.0, np.radians(np.arange(36) * 10), coarse, Mount(z=0.2))
     assert len(reading.unsure_bearings) == 1
+
+
+@pytest.mark.parametrize(
+    ("car", "mount"),
+    [
+        (Footprint(), Mount(z=0.5)),
+        (Footprint(4.5, 1.8), Mount(x=2.25, z=0.5)),
+        (Footprint(4.5, 1.8), Mount(x=2.25, y=0.9, z=0.5)),
+        (Footprint(10.0, 3.0), Mount(x=5.0, z=0.5)),
+    ],
+)
+def test_no_gap_wider_than_five_degrees_is_ever_clear(car, mount):
+    angles = np.radians(np.arange(360))
+    for start in range(-18, 13):
+        ranges = np.full(360, math.inf)
+        ranges[[(start + k) % 360 for k in range(6)]] = math.nan
+        world = ObstacleMap(footprint=car)
+        world.add(from_lidar_scan("lidar", 0.0, angles, ranges, mount))
+        assert _state(world.evaluate(0.0), "ahead").state == "unknown", start
 
 
 def test_a_half_seen_direction_is_not_clear():
