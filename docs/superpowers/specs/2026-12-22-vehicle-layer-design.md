@@ -121,7 +121,7 @@ each now fixed and covered by a test:
 - Creeping can touch something that stands unseen right beside the body. Set
   `creep_speed` to 0 where that matters.
 - The vehicle's own count of its motion is trusted over the few seconds in which
-  free space is remembered. Slow drift did no harm (5 % in 320 runs); sudden jumps
+  free space is remembered. Slow drift did no harm (5 % in 240 runs); sudden jumps
   need a rule before a real vehicle is connected. Finding the goal in spite of
   drift: `2026-12-22-localization-design.md`.
 - The simulated vehicle moves by the same rules the governor predicts with, apart

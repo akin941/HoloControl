@@ -61,8 +61,15 @@ The vehicle has to start roughly facing as its map says (a compass will do).
 | ... losing satellites just before the goal | | 2.5 m |
 
 The receiver itself was off by about 1.1 m plus 0.5 m of noise per axis, so 1.6 m is
-about as good as it gets. Drift of 5 % did not lead to a collision with anything
-standing in 320 runs with thin dark posts and weakened brakes.
+about as good as it gets.
+
+Safety on the final code, 240 runs with everything hard at once (5 % of drift, thin
+dark posts, weakened brakes, moving obstacles, a 1-degree lidar): no collision with
+anything standing, one contact with something moving at 0.1 m/s, and 18 times
+something moving ran into the standing vehicle. The vehicles went 4 to 16 m on
+average, but **reached the goal in only 4 of 120 runs**: in such a place they are
+careful, not capable. In calm sparse worlds with the same drift a rover arrived in 18
+of 20 and a drone in 10 of 20; seven more drones stopped a little over a metre away.
 
 ## Limits
 
