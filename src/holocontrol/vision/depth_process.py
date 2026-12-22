@@ -13,6 +13,7 @@ from __future__ import annotations
 import contextlib
 import multiprocessing
 import signal
+import threading
 from collections.abc import Callable
 from multiprocessing.connection import Connection
 from typing import Any, Protocol
@@ -69,6 +70,20 @@ class DepthProcess:
             self.close()
             raise
 
+    def _exchange(self, frame_bgr: np.ndarray) -> Any:
+        # Sending has no time limit of its own, so a stuck child is killed; the
+        # broken pipe then ends whichever call was waiting.
+        watchdog = threading.Timer(_ESTIMATE_SECONDS, self._process.kill)
+        watchdog.daemon = True
+        watchdog.start()
+        try:
+            self._connection.send(frame_bgr)
+            return self._receive(_ESTIMATE_SECONDS + 5.0)
+        except OSError as exc:
+            raise RuntimeError("the depth process ended unexpectedly") from exc
+        finally:
+            watchdog.cancel()
+
     def _receive(self, seconds: float) -> Any:
         try:
             if not self._connection.poll(seconds):
@@ -81,11 +96,7 @@ class DepthProcess:
         return value
 
     def estimate(self, frame_bgr: np.ndarray) -> np.ndarray:
-        try:
-            self._connection.send(frame_bgr)
-        except OSError as exc:
-            raise RuntimeError("the depth process ended unexpectedly") from exc
-        return np.asarray(self._receive(_ESTIMATE_SECONDS))
+        return np.asarray(self._exchange(frame_bgr))
 
     def close(self) -> None:
         with contextlib.suppress(OSError):

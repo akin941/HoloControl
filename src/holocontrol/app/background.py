@@ -47,7 +47,10 @@ def run_inline(source_kind: str, *, real_output: bool) -> bool:
 class Processor[ResultT](Protocol):
     """Built, used and closed by the worker alone."""
 
-    def process(self, frame_bgr: np.ndarray, t: float) -> ResultT: ...
+    def process(self, frame_bgr: np.ndarray | None, t: float) -> ResultT:
+        """``None``: time passes but there is no new frame."""
+        ...
+
     def close(self) -> None: ...
 
 
@@ -107,7 +110,7 @@ class BackgroundRuntime[ResultT]:
             self._worker.stop()
             self._worker = None
 
-    def submit(self, frame_bgr: np.ndarray, t: float) -> None:
+    def submit(self, frame_bgr: np.ndarray | None, t: float) -> None:
         if self._worker is not None:
             self._worker.submit(frame_bgr, t)
 
@@ -149,7 +152,7 @@ class _Worker[ResultT]:
         self._error = ""
         self._results: list[ResultT] = []
         self._process_ms = 0.0
-        self._pending: tuple[np.ndarray, float] | None = None
+        self._pending: tuple[np.ndarray | None, float] | None = None
         self._busy = False
         self._stopped = False
         self._last_t: float | None = None
@@ -166,7 +169,7 @@ class _Worker[ResultT]:
 
     # -- called by the frame loop ------------------------------------------
 
-    def submit(self, frame_bgr: np.ndarray, t: float) -> None:
+    def submit(self, frame_bgr: np.ndarray | None, t: float) -> None:
         try:
             self._offer(frame_bgr, t)
         except Exception as exc:  # e.g. no memory for the copy
@@ -175,7 +178,7 @@ class _Worker[ResultT]:
         if self._synchronous and not self._process_pending():
             self._close_processor()
 
-    def _offer(self, frame_bgr: np.ndarray, t: float) -> None:
+    def _offer(self, frame_bgr: np.ndarray | None, t: float) -> None:
         with self._cond:
             if self._status != RUNNING or self._stopped:
                 return
@@ -186,7 +189,7 @@ class _Worker[ResultT]:
                 return
             self._last_t = t
             # Copied because the overlay may draw on the original meanwhile.
-            self._pending = (frame_bgr.copy(), t)
+            self._pending = (None if frame_bgr is None else frame_bgr.copy(), t)
             self._cond.notify()
 
     def poll(self) -> BackgroundView[ResultT]:
@@ -230,6 +233,8 @@ class _Worker[ResultT]:
                 # a camera or sensor that this one is about to open.
                 self._previous.join(timeout=30.0)
                 self._previous = None
+            if self._is_stopped():
+                return False
             self._prepare()
             if self._is_stopped():
                 return False

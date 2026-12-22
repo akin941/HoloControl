@@ -66,6 +66,15 @@ class CameraView:
         """Metres to the right, per metre ahead, at image position ``u`` (0 to 1)."""
         return (u - 0.5) * 2.0 * math.tan(math.radians(self.hfov_deg) / 2.0)
 
+    def low_blind_metres(self, mount: Mount, low: float, aspect: float = 0.75) -> float:
+        """How near something ``low`` metres tall must come to leave the picture
+        at the bottom. ``aspect`` is image height over width."""
+        half = math.degrees(math.atan(math.tan(math.radians(self.hfov_deg) / 2.0) * aspect))
+        below = half - mount.pitch_deg
+        if mount.z <= low or below >= 90.0:
+            return 0.0
+        return math.inf if below <= 0.0 else (mount.z - low) / math.tan(math.radians(below))
+
     def to_points(self, depth: np.ndarray) -> np.ndarray:
         """Depth image (metres along the view axis) to (N, 3) points, x forward."""
         h, w = depth.shape

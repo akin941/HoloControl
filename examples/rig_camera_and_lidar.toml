@@ -9,7 +9,8 @@
 near_metres = 1.5     # nearer than this is "near"
 min_height = 0.3      # lower than this is floor ...
 max_height = 1.8      # ... and higher than this passes over the vehicle
-# length = 0.6        # the vehicle's size: distances count from its edge
+# length = 0.6        # the vehicle's size: distances count from its edge. Needed
+                      # as soon as a sensor sits more than 0.5 m from the centre
 # width = 0.4
 
 [[sensor]]

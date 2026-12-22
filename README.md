@@ -294,9 +294,12 @@ animal and vehicle. With one camera that is only what is in front of it.
   camera sees only `ahead` in full; to its sides it reports obstacles, but never
   `clear`.
 - **A camera's metres are approximate.** On indoor photos with sensor ground
-  truth it reported 103 of 112 obstacles nearer than 1.5 m, and warned in 27 of
-  126 directions that had none. The distance was typically off by 17 %, and by
-  more than half in one case out of ten.
+  truth it reported 105 of 111 obstacles nearer than 1.5 m, and warned in 34 of
+  127 directions that had none. The distance was typically off by 14 %, and by
+  about half in one case out of ten.
+- **Low things disappear under the camera.** A level camera 1 m up cannot see a
+  0.3 m tall object nearer than about 1.5 m, so the warning ends when it gets
+  closer. The control page states the distance for each camera.
 - **Never let it be the only thing that stops a vehicle.**
 - Without calibration no distance is shown: raw values are about 1.6 times too
   far. The outdoor case has not been measured.

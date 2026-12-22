@@ -298,7 +298,7 @@ class _RigProcessor:
         if self._cancelled():
             raise RuntimeError("switched off while starting")
 
-    def process(self, frame_bgr: np.ndarray, t: float) -> _Round:
+    def process(self, frame_bgr: np.ndarray | None, t: float) -> _Round:
         scan = main_depth = None
         picked = self._next_camera(frame_bgr, t)
         if picked is not None and self._estimator is not None:
@@ -332,13 +332,15 @@ class _RigProcessor:
         )
 
     def _next_camera(
-        self, main_frame: np.ndarray, t: float
+        self, main_frame: np.ndarray | None, t: float
     ) -> tuple[CameraConfig, np.ndarray, float] | None:
         """The next camera in turn that has a frame not used before."""
         for _ in range(len(self._cameras)):
             camera = self._cameras[self._turn % len(self._cameras)]
             self._turn += 1
             if camera.name == self._main:
+                if main_frame is None:
+                    continue
                 return camera, main_frame, t
             try:
                 frame, frame_t, sequence = self._extra[camera.name].latest()
@@ -390,6 +392,11 @@ class SpatialRuntime:
         other camera has none. ``open_camera`` opens the cameras after the
         first; the first one's frames come from ``submit``."""
         self._uncalibrated = uncalibrated or {}
+        self._blind_note = {
+            c.name: f"cannot see {rig.band.low:.1f} m tall things nearer than {blind:.1f} m"
+            for c in rig.cameras
+            if (blind := c.view.low_blind_metres(c.mount, rig.band.low)) > 0.1
+        }
         self._rig = rig
         self._scales = scales
         calibrated = any(c.name in scales for c in rig.cameras)
@@ -436,7 +443,9 @@ class SpatialRuntime:
             self._reset()
         self._background.set_enabled(enabled)
 
-    def submit(self, frame_bgr: np.ndarray, t: float) -> None:
+    def submit(self, frame_bgr: np.ndarray | None, t: float) -> None:
+        """Offer the main camera's frame, or ``None`` while it is silent so that
+        the other cameras still get their turn."""
         self._background.submit(frame_bgr, t)
 
     def poll(self, t: float) -> SpatialView:
@@ -495,7 +504,9 @@ class SpatialRuntime:
         until = self._valid_until.get(name)
         if until is None:
             return SensorHealth(name, kind, WAITING)
-        return SensorHealth(name, kind, OK if t <= until else STALE)
+        if t > until:
+            return SensorHealth(name, kind, STALE)
+        return SensorHealth(name, kind, OK, self._blind_note.get(name, ""))
 
     def distance_of(self, box: Box, t: float) -> float | None:
         """Metres from the main camera to what fills ``box`` (unmirrored)."""

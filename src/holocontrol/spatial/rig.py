@@ -13,6 +13,8 @@ from dataclasses import dataclass, field, fields, replace
 from pathlib import Path
 from typing import Any
 
+import numpy as np
+
 from holocontrol import config
 from holocontrol.spatial.frames import CameraView, HeightBand, Mount
 from holocontrol.spatial.obstacles import Footprint
@@ -116,8 +118,9 @@ def load_rig(path: Path) -> Rig:
         raise RigError(f"{path}: [vehicle]: min_height must be below max_height")
     length = _number(vehicle, "length", 0.0, f"{path}: [vehicle]")
     width = _number(vehicle, "width", 0.0, f"{path}: [vehicle]")
-    if length < 0 or width < 0:
-        raise RigError(f"{path}: [vehicle]: length and width cannot be negative")
+    if length < 0 or width < 0 or (length == 0) != (width == 0):
+        raise RigError(f"{path}: [vehicle]: length and width are both needed, and above 0")
+    footprint = Footprint(length, width)
     if near <= 0:
         raise RigError(f"{path}: [vehicle]: near_metres must be above 0")
 
@@ -160,10 +163,16 @@ def load_rig(path: Path) -> Rig:
         if "z" not in block:
             # Left at zero, a camera would take what it sees nearby for floor.
             raise RigError(f"{where} needs z, its height above the ground in metres")
+        outside = float(footprint.distance(np.array([mount.x]), np.array([mount.y]))[0])
+        if outside > 0.5:
+            raise RigError(
+                f"{where} is {outside:.1f} m outside the vehicle: set its length and width "
+                "under [vehicle], or correct x and y"
+            )
     _reject_shared_devices(tuple(cameras), str(path))
     return Rig(
         tuple(cameras), tuple(sensors), HeightBand(low, high), near,
-        Footprint(length, width), path.parent,
+        footprint, path.parent,
     )
 
 

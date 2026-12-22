@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import dataclasses
 import math
 import pathlib
 import re
@@ -202,6 +203,100 @@ def test_a_few_near_cloud_points_or_a_thin_pole_are_not_clear():
     depth[:, 42][:45] = 0.5
     camera = from_depth_map("cam", 0.0, depth, VIEW, CAM, BAND)
     assert _state(_evaluate(camera), "ahead").state == "unknown"
+
+
+def _room(near_deg=(), near_range=0.4, wall=3.0):
+    ranges = [wall] * 360
+    for d in near_deg:
+        ranges[d] = near_range
+    return ranges
+
+
+def test_a_weak_near_return_is_not_hidden_by_the_wall_behind_it():
+    assert _state(_evaluate(_lidar(_room([0]))), "ahead").state == "unknown"
+    wall = np.array([[3.0, y, 1.0] for y in np.linspace(-1.2, 1.2, 200)])
+    cloud = from_point_cloud(
+        "cloud", 0.0, np.concatenate([wall, [[0.4, 0.0, 1.0]] * 4]), Mount(), BAND
+    )
+    assert _state(_evaluate(cloud), "ahead").state == "unknown"
+    depth = np.full((63, 84), 3.0)
+    depth[:46, 42] = 0.5  # a pole over 0.87 % of the picture
+    camera = from_depth_map("cam", 0.0, depth, VIEW, CAM, BAND)
+    assert _state(_evaluate(camera), "ahead").state == "unknown"
+
+
+def test_a_slanted_wall_is_an_obstacle_not_a_doubt():
+    # Its near end has few points, but they belong to the same surface.
+    y = np.linspace(-1.5, 1.5, 400)
+    cloud = from_point_cloud(
+        "cloud", 0.0, np.stack([2.0 + 0.3 * y, y, np.ones(400)], axis=1), Mount(), BAND
+    )
+    assert _state(_evaluate(cloud), "ahead").state == "obstacle"
+
+
+def test_a_sensor_that_became_blind_cannot_withdraw_its_warning():
+    world, seen = ObstacleMap(), []
+    for i in range(60):
+        t = i * 0.1
+        blind = i >= 10
+        world.add(_lidar(_room(range(-15, 15), 0.0 if blind else 0.8, math.inf), t=t))
+        low = _lidar([math.inf] * 360, t=t)
+        world.add(dataclasses.replace(low, sensor="low"))
+        snapshot = world.evaluate(t)
+        seen += [e.kind for e in snapshot.events if e.sector == "ahead"]
+    assert seen == ["near", "lost"]
+    assert _state(snapshot, "ahead").state == "unknown"
+
+
+def test_one_sensors_doubt_is_not_overruled_by_anothers_open_view():
+    close = from_distance("sonar", 0.0, -math.inf, Mount(), beam_deg=40)
+    assert _state(_evaluate(close, _lidar([math.inf] * 360)), "ahead").state == "unknown"
+    assert _state(_evaluate(close, _lidar([5.0] * 360)), "ahead").state == "unknown"
+
+
+def test_a_corner_sensor_cannot_vouch_for_the_whole_side():
+    car = Footprint(length=4.5, width=1.8)
+    angles = np.radians(np.arange(-40, 41))
+    side = from_lidar_scan(
+        "corner", 0.0, angles, np.full(81, math.inf), Mount(x=2.25, y=0.9, z=0.5, yaw_deg=90)
+    )
+    world = ObstacleMap(footprint=car)
+    world.add(side)
+    assert _state(world.evaluate(0.0), "left").state == "unknown"
+    # The same view from the middle of the side does see all of it.
+    world = ObstacleMap(footprint=car)
+    world.add(from_lidar_scan(
+        "side", 0.0, np.radians(np.arange(-90, 91)), np.full(181, math.inf),
+        Mount(y=0.9, z=0.5, yaw_deg=90),
+    ))
+    assert _state(world.evaluate(0.0), "left").state == "clear"
+
+
+def test_a_sensor_slightly_off_centre_can_still_see_clear():
+    for mount in (Mount(x=0.3, z=0.5), Mount(x=-0.1, y=0.1, z=0.5)):
+        reading = from_lidar_scan(
+            "lidar", 0.0, np.radians(np.arange(360)), np.full(360, math.inf), mount
+        )
+        assert _state(_evaluate(reading), "ahead").state == "clear"
+
+
+def test_distance_near_a_corner_is_to_the_outline_not_along_the_centre_line():
+    for length, width in ((4.5, 1.8), (10.0, 3.0)):
+        x, y = length / 2 - 0.5, width / 2 + 1.0  # one metre beside the vehicle
+        cloud = from_point_cloud("c", 0.0, np.array([[x, y, 1.0]] * 5), Mount(z=1.0), BAND)
+        cloud = dataclasses.replace(cloud, points=np.array([[x, y, 1.0]] * 5))
+        world = ObstacleMap(footprint=Footprint(length, width))
+        world.add(cloud)
+        found = [s for s in world.evaluate(0.0).sectors if s.distance is not None]
+        assert [(s.state, s.distance) for s in found] == [("near", pytest.approx(1.0))]
+
+
+def test_how_near_a_low_thing_can_come_unseen():
+    level = CameraView(65.0).low_blind_metres(Mount(z=1.0), 0.3)
+    assert level == pytest.approx(1.46, abs=0.02)
+    assert CameraView(65.0).low_blind_metres(Mount(z=1.0, pitch_deg=-30), 0.3) < 0.6
+    assert CameraView(65.0).low_blind_metres(Mount(z=0.2), 0.3) == 0.0
+    assert CameraView(65.0).low_blind_metres(Mount(z=1.0, pitch_deg=40), 0.3) == math.inf
 
 
 def test_failed_rays_in_the_middle_are_not_clear():

@@ -7,9 +7,10 @@ when a window is actually wanted, but that import happens only on the
 non-headless branch, so choosing headless never touches OpenCV's window
 machinery.
 
-Every renderer exposes the same four-method surface used by ``app/loop.py``:
+Every renderer exposes the same five-method surface used by ``app/loop.py``:
 ``draw`` (returns the annotated frame, or ``None`` when there is nothing to
-show), ``show`` (present it), ``poll_key`` (read a key, -1 if none), and
+show), ``show`` (present it), ``notice`` (write over the last picture when no
+new one comes), ``poll_key`` (read a key, -1 if none), and
 ``close`` (release any window resources; safe to call more than once).
 """
 
@@ -21,6 +22,7 @@ from typing import Any, Protocol
 class Renderer(Protocol):
     def draw(self, *args: Any, **kwargs: Any) -> Any: ...
     def show(self, frame: Any) -> None: ...
+    def notice(self, text: str) -> None: ...
     def poll_key(self) -> int: ...
     def close(self) -> None: ...
 
@@ -32,6 +34,9 @@ class NullRenderer:
         return None
 
     def show(self, frame: Any) -> None:
+        pass
+
+    def notice(self, text: str) -> None:
         pass
 
     def poll_key(self) -> int:

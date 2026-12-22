@@ -567,6 +567,31 @@ def run_loop(
             log_event("server", f"control server failed to start: {exc}", level=logging.ERROR)
             control_httpd = None
 
+    def apply_capability_requests() -> None:
+        """Apply what the control page asked for, on this thread."""
+        if control_bridge is None:
+            return
+        from holocontrol.server import capability_report_to_dict
+
+        for req in control_bridge.drain_requests():
+            changes = {Capability(k): v for k, v in req.changes.items()}
+            report = capabilities.request(
+                changes, by=req.by, confirmed=req.confirmed
+            )
+            if any(
+                c.capability is Capability.MOUSE_BUTTONS and not c.enabled
+                for c in report.applied
+            ):
+                real_output.on_capability_revoked(Capability.MOUSE_BUTTONS)
+            control_bridge.complete(req.id, capability_report_to_dict(report))
+            log_event(
+                "capability", "capability change applied",
+                by=req.by, changes=req.changes,
+                applied=[c.capability.value for c in report.applied],
+                rejected=[c[0].value for c in report.rejected],
+            )
+        control_bridge.publish_state(capabilities.as_dict())
+
     def update_spatial(now: float) -> SpatialView:
         """Read every sensor and report what changed. Also called while the main
         camera is silent, so that old distances expire and lidar is still read."""
@@ -635,9 +660,15 @@ def run_loop(
                     source_kind == "camera"
                     and prev_frame_t is not None
                     and now - max(prev_frame_t, last_silent_update) > 0.5
-                    and capabilities.is_enabled(Capability.SPATIAL)
                 ):
+                    # The main camera stopped delivering. Hands cannot be seen,
+                    # but the switches must work and old distances must expire.
                     last_silent_update = now
+                    renderer.notice("MAIN CAMERA SILENT - this picture is old")
+                    apply_capability_requests()
+                    env_runtime.set_enabled(capabilities.is_enabled(Capability.ENVIRONMENT))
+                    spatial_runtime.set_enabled(capabilities.is_enabled(Capability.SPATIAL))
+                    spatial_runtime.submit(None, now)
                     silent_view = update_spatial(now)
                     if control_bridge is not None:
                         control_bridge.publish_telemetry({
@@ -717,27 +748,7 @@ def run_loop(
             # runs every frame, so a request completes within one frame under
             # normal load -- comfortably inside the HTTP handler's poll
             # window -- without the server ever mutating CapabilitySet itself.
-            if control_bridge is not None:
-                from holocontrol.server import capability_report_to_dict
-
-                for req in control_bridge.drain_requests():
-                    changes = {Capability(k): v for k, v in req.changes.items()}
-                    report = capabilities.request(
-                        changes, by=req.by, confirmed=req.confirmed
-                    )
-                    if any(
-                        c.capability is Capability.MOUSE_BUTTONS and not c.enabled
-                        for c in report.applied
-                    ):
-                        real_output.on_capability_revoked(Capability.MOUSE_BUTTONS)
-                    control_bridge.complete(req.id, capability_report_to_dict(report))
-                    log_event(
-                        "capability", "capability change applied",
-                        by=req.by, changes=req.changes,
-                        applied=[c.capability.value for c in report.applied],
-                        rejected=[c[0].value for c in report.rejected],
-                    )
-                control_bridge.publish_state(capabilities.as_dict())
+            apply_capability_requests()
             # session.step() runs the gesture engine, the cursor controller,
             # and the button/click decisions in one call, so this timing
             # covers all three -- there is no separate "cursor" phase to

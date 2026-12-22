@@ -838,6 +838,13 @@ SPATIAL_MAX_HEIGHT_METRES: float = 1.8
 # a few stray pixels are not an obstacle.
 SPATIAL_CAMERA_SUPPORT: float = 0.01
 
+# Weak evidence of something near: an eighth of a sensor's usual support (at
+# least one point), at less than this share of the distance otherwise reported.
+# The share keeps the near end of one slanted surface from counting. NOT
+# measured beyond the NYUv2 check in the design document.
+SPATIAL_WEAK_SUPPORT_DIVISOR: int = 8
+SPATIAL_WEAK_DISTANCE_SHARE: float = 0.7
+
 # Share of a direction that must be seen to be free before it may be called
 # clear. It is counted in nine 5-degree slices, so this allows one unseen slice:
 # 9 cm wide at 1 m. A single bad lidar ray must not hide the whole direction.

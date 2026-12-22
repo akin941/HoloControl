@@ -246,6 +246,25 @@ def test_switched_off_during_the_download_the_model_is_never_built():
     assert not thread.is_alive() and built == []
 
 
+def test_no_download_starts_after_the_last_switch_off():
+    closing, prepared = threading.Event(), []
+
+    class SlowToClose(FakeDetector):
+        def close(self):
+            assert closing.wait(5)
+
+    rt = EnvironmentRuntime(SlowToClose, prepare=lambda: prepared.append(1))
+    rt.set_enabled(True)
+    _wait_running(rt)
+    rt.set_enabled(False)
+    rt.set_enabled(True)
+    thread = rt._background._worker.thread
+    rt.set_enabled(False)
+    closing.set()
+    thread.join(5)
+    assert prepared == [1]
+
+
 def test_a_thread_that_cannot_start_is_reported_not_raised(monkeypatch):
     def no_threads(self):
         raise RuntimeError("can't start new thread")

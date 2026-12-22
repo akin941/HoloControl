@@ -33,7 +33,7 @@ from holocontrol.spatial.calibration import (
 )
 from holocontrol.spatial.obstacles import ObstacleEvent, ObstacleSnapshot, SectorState
 from holocontrol.spatial.rig import default_rig, load_rig
-from holocontrol.vision.debug_view import DebugView
+from holocontrol.vision.debug_view import CvRenderer, DebugView
 
 
 @pytest.fixture(autouse=True)
@@ -148,7 +148,7 @@ def test_a_calibrated_run_reports_the_obstacle(monkeypatch, tmp_path, caplog):
     save_calibration(loop.distance_calibration_path(), "main", CameraCalibration(0.5, 0))
     with caplog.at_level(logging.INFO):
         assert _run(monkeypatch, tmp_path, _Wall, spatial=True) == 0
-    assert "sensor main: ok" in _messages(caplog)
+    assert any(m.startswith("sensor main: ok") for m in _messages(caplog))
     assert "obstacle ahead ~1.0 m (main)" in _messages(caplog)
 
 
@@ -232,6 +232,23 @@ def test_when_the_main_camera_freezes_the_other_sensors_go_on(monkeypatch, tmp_p
     messages = _messages(caplog)
     assert any(m.startswith("obstacle behind ~0.5 m (late)") for m in messages)
     assert "sensor main: stale" in messages
+
+
+def test_the_switches_work_while_the_main_camera_is_silent():
+    text = Path("src/holocontrol/app/loop.py").read_text()
+    silent = text.split("The main camera stopped delivering")[1].split("key = renderer.poll_key()")[0]
+    assert "apply_capability_requests()" in silent and "spatial_runtime.set_enabled(" in silent
+
+
+def test_the_old_picture_is_marked(monkeypatch):
+    shown = []
+    monkeypatch.setattr(cv2, "imshow", lambda name, frame: shown.append(frame.copy()))
+    renderer = CvRenderer()
+    renderer.notice("nothing to write on yet")
+    assert shown == []
+    renderer.show(np.zeros((200, 300, 3), dtype=np.uint8))
+    renderer.notice("MAIN CAMERA SILENT")
+    assert (shown[0] != shown[1]).any()
 
 
 def test_without_the_flag_nothing_is_loaded(monkeypatch, tmp_path):

@@ -103,8 +103,9 @@ class _TrackedDetector:
         self._tracker = EnvironmentTracker()
 
     def process(
-        self, frame_bgr: np.ndarray, t: float
+        self, frame_bgr: np.ndarray | None, t: float
     ) -> tuple[EnvironmentSnapshot, list[EnvironmentEvent]]:
+        assert frame_bgr is not None, "environment perception always submits a frame"
         return self._tracker.update(self._detector.detect(frame_bgr), t)
 
     def close(self) -> None:

@@ -35,8 +35,9 @@ file.
 
 1. **Unknown is not clear.** "Clear" means nearly all of a direction was seen to
    be free beyond the near distance. No sensor there, rays that could not
-   measure, floor seen only at one's feet, or a few near points too weak to call
-   an obstacle all give `unknown`.
+   measure, floor seen only at one's feet, a side seen only in part, or a few
+   near points too weak to call an obstacle all give `unknown`, even when a wall
+   behind them could be measured.
 2. **The nearest warning wins.** Each reading carries its expected error; the
    warning uses distance minus that error. A precise sensor never cancels a
    nearer reading from another, because a flat lidar scan cannot see a table top.
@@ -66,12 +67,13 @@ others, its own directions, height band and thresholds):
 
 | | result |
 |---|---|
-| obstacle truly nearer than 1.5 m, reported near | 103 of 112 |
+| obstacle truly nearer than 1.5 m, reported near | 105 of 111 |
 | truly nearer than 1 m, reported near | 34 of 35 |
-| nothing within 1.5 m, reported near anyway | 27 of 126 |
-| distance error per direction | median 17 %, 90th percentile 53 % |
+| nothing within 1.5 m, reported near anyway | 34 of 127 |
+| reported clear with something nearer than 1.8 m | 0 |
+| distance error per direction | median 14 %, 90th percentile 48 % |
 
-The photos come from another camera, indoors; the camera's height and tilt were
+The photos' white border was cut off first. They come from another camera, indoors; the camera's height and tilt were
 assumed. The owner's camera has not been measured.
 
 **It must not be the only thing that stops a moving vehicle.**
@@ -90,6 +92,16 @@ assumed. The owner's camera has not been measured.
 - Same rules as environment perception: off by default, confirmed, no images
   stored, shown on every surface, cannot influence the mouse, never blocks the
   frame loop.
+
+## Known limits
+
+- **Low things disappear under a camera.** A level camera 1 m up cannot see a
+  0.3 m tall object nearer than about 1.5 m, or a 0.5 m tall one nearer than 1 m.
+  When one gets that close its warning ends. The page states the distance for
+  each camera. Mount the camera lower, tilt it down, or add a distance sensor.
+- A direction whose reporting sensor died stays unknown until that sensor
+  returns or the feature is switched off and on.
+- One unseen 5-degree slice in a direction is tolerated.
 
 ## Not in this version
 

@@ -29,10 +29,12 @@ class RangeReading:
     passed: np.ndarray
     """(N, 3) metres: surfaces that are not in the way (floor, ceiling). They
     show that the path is free as far as they are, and no further."""
+    origin: tuple[float, float]
+    """x and y of the sensor: every measurement also shows the line from here."""
     open_bearings: np.ndarray
-    """Radians: directions in which a ray met nothing at all."""
+    """Radians, seen from ``origin``: rays that met nothing at all."""
     unsure_bearings: np.ndarray
-    """Radians: directions the sensor looked in but could not measure, often
+    """Radians, seen from ``origin``: directions the sensor looked in but could not measure, often
     because something is too close. Never evidence that the way is clear."""
     relative_error: float
     """Expected error as a share of the distance; 0.2 means 20 %."""
@@ -59,7 +61,7 @@ def from_depth_map(
     points = points[good.ravel()]
     inside = band.contains(points[:, 2])
     return RangeReading(
-        sensor, t, points[inside], points[~inside], _NOTHING, unsure, config.SPATIAL_CAMERA_ERROR,
+        sensor, t, points[inside], points[~inside], (mount.x, mount.y), _NOTHING, unsure, config.SPATIAL_CAMERA_ERROR,
         max(1, round(depth.size * config.SPATIAL_CAMERA_SUPPORT)), valid_for,
     )
 
@@ -72,7 +74,7 @@ def from_point_cloud(
     points = mount.to_vehicle(points[np.isfinite(points).all(axis=1)])
     inside = band.contains(points[:, 2])
     return RangeReading(
-        sensor, t, points[inside], points[~inside], _NOTHING, _NOTHING, config.SPATIAL_LIDAR_ERROR, 5,
+        sensor, t, points[inside], points[~inside], (mount.x, mount.y), _NOTHING, _NOTHING, config.SPATIAL_LIDAR_ERROR, 5,
         config.SPATIAL_RANGE_VALID_SECONDS,
     )
 
@@ -93,6 +95,7 @@ def from_lidar_scan(
     open_ray = np.isposinf(ranges)
     return RangeReading(
         sensor, t, mount.to_vehicle(_rays(angles[hit], ranges[hit])), _NO_POINTS,
+        (mount.x, mount.y),
         _ray_bearings(angles[open_ray], mount),
         _ray_bearings(angles[~hit & ~open_ray], mount), config.SPATIAL_LIDAR_ERROR, 2,
         config.SPATIAL_RANGE_VALID_SECONDS,
@@ -117,7 +120,7 @@ def from_distance(
     else:
         unsure = _ray_bearings(angles, mount)
     return RangeReading(
-        sensor, t, points, _NO_POINTS, open_rays, unsure, config.SPATIAL_DISTANCE_SENSOR_ERROR, 1,
+        sensor, t, points, _NO_POINTS, (mount.x, mount.y), open_rays, unsure, config.SPATIAL_DISTANCE_SENSOR_ERROR, 1,
         config.SPATIAL_RANGE_VALID_SECONDS,
     )
 

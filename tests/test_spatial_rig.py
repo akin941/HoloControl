@@ -94,6 +94,8 @@ def test_without_a_file_the_rig_is_the_main_camera():
         ('[[sensor]]\nname="a"\ntype="camera"\nz=nan\n', "z"),
         ("[vehicle]\nnear=1\n", "near"),
         ("[vehicle]\nlength=-1\n", "length"),
+        ("[vehicle]\nlength=4\n", "both needed"),
+        ('[[sensor]]\nname="a"\ntype="camera"\nz=1\nx=2\n', "outside the vehicle"),
         ('[[sensor]]\nname="a"\ntype="camera"\n', "needs z"),
         ('[[sensor]]\nname="a"\ntype="camera"\nz=1\ndevice=2\n[[sensor]]\nname="b"\ntype="camera"\nz=1\ndevice=2\n', "same device"),
         ("[vehicle]\nmin_height=2\nmax_height=1\n", "min_height"),

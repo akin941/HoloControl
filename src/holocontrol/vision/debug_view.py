@@ -932,12 +932,23 @@ class CvRenderer:
 
     def __init__(self, profile=None) -> None:
         self._view = DebugView(profile=profile)
+        self._last: np.ndarray | None = None
 
     def draw(self, *args, **kwargs) -> np.ndarray:
         return self._view.draw(*args, **kwargs)
 
     def show(self, frame: np.ndarray) -> None:
+        self._last = frame
         cv2.imshow(config.WINDOW_NAME, frame)
+
+    def notice(self, text: str) -> None:
+        if self._last is None:
+            return
+        height, width = self._last.shape[:2]
+        cv2.rectangle(self._last, (0, height // 2 - 30), (width, height // 2 + 30), (0, 0, 160), -1)
+        cv2.putText(self._last, text, (20, height // 2 + 10), _FONT, 0.8, (255, 255, 255), 2,
+                    cv2.LINE_AA)
+        cv2.imshow(config.WINDOW_NAME, self._last)
 
     def poll_key(self) -> int:
         return cv2.waitKey(1) & 0xFF

@@ -114,6 +114,25 @@ def test_two_cameras_take_turns_and_cover_front_and_back():
     assert _sector(view, "behind").distance == pytest.approx(3.0, abs=0.1)
 
 
+def test_the_other_camera_goes_on_while_the_main_one_is_silent():
+    rear = FakeCamera(30)
+    rt = _runtime(Rig((FRONT, REAR)), {"front": 1.0, "rear": 1.0}, FakeDepth(), open_camera=lambda d: rear)
+    rt.submit(_frame(20), 0.0)
+    for i in range(1, 12):
+        rear.sequence, rear.t = i, i * DT
+        rt.submit(None, i * DT)
+        view = rt.poll(i * DT)
+    assert _health(view) == {"front": "stale", "rear": "ok"}
+    assert _sector(view, "behind").state == "obstacle"
+    assert _sector(view, "ahead").state == "unknown"
+
+
+def test_the_blind_zone_under_a_camera_is_stated():
+    rt = _runtime(Rig((FRONT,)), {"front": 1.0}, FakeDepth())
+    rt.submit(_frame(20), 0.0)
+    assert "nearer than 1.5 m" in rt.poll(0.0).sensors[0].detail
+
+
 def test_a_camera_that_cannot_be_opened_leaves_the_others_working():
     def broken(device):
         raise RuntimeError(f"no camera {device}")
