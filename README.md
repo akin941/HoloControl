@@ -245,6 +245,39 @@ that stays low until its rolling window has filled. It greys out and reads
 "face tracking off" rather than disappearing, so the feature stays
 discoverable.
 
+### Environment perception (people, animals, vehicles)
+
+```bash
+uv run holocontrol --cursor-debug --environment
+# or on a recording, with no camera:
+uv run holocontrol --environment --headless --source video --source-path clip.mp4
+```
+
+Every person, animal and vehicle gets a box, a name and a number, and the log,
+the overlay and the control page report "dog #2 entered" and "dog #2 left after
+12 s". It can also be switched on and off on the control page.
+
+- **It says "a person", never who.** No face or appearance data is computed.
+- **Off by default** and needs confirmation. `ENV: ON` shows while it runs.
+- **Images stay in memory.** Events are log lines, so they reach disk only if
+  you pass `--log-file`. The `--trace` file never contains environment data.
+- **It cannot affect the mouse**, and it runs on its own thread at up to 5
+  detections per second so it does not slow hand tracking. On four cloud CPU
+  cores hand latency stayed at 24.5 ms, apart from one pause of about two
+  frames when it is switched on. Neither has been measured on a Mac.
+- **It is not an alarm.** It misses things and misnames things. The score
+  thresholds come from two sample photos and still need real footage.
+
+Recognized: person; bird, cat, dog, horse, sheep, cow, elephant, bear, zebra,
+giraffe; bicycle, car, motorcycle, airplane, bus, train, truck, boat.
+
+**Camera checklist:**
+
+1. Run the first command. Your own box appears as `person #1`.
+2. Move the cursor and pinch: it feels the same as without `--environment`.
+3. Leave the view for 3 seconds: `person #1 left` appears.
+4. Have a second person walk in: they get their own number, and yours stays.
+
 ## Permissions
 
 - **Camera** is requested on the first run ("`python would like to access the
@@ -262,7 +295,7 @@ discoverable.
   encoded into logs, or sent anywhere by HoloControl code. Face data (T29)
   is held to a stricter version of this same rule -- see above.
 - **No first-party runtime network** except the one-time, hash-pinned model
-  downloads (hand_landmarker, and since T29 face_landmarker); each entry's
+  downloads (hand_landmarker, face_landmarker, object_detector); each entry's
   SHA256 and size are pinned in `vision/model_store.py` and the cached file
   is re-verified on every run.
 - **OS input is opt-in and minimal.** Phases 1–3 import no Quartz or

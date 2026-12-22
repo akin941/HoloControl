@@ -6,6 +6,13 @@ this project uses semantic versioning from 0.2.0 onward.
 ## [Unreleased]
 
 ### Added
+- **Environment perception** (`--environment`, or the `environment` switch on
+  the control page): boxes, names and track numbers for people, animals and
+  vehicles, and "entered" / "left" events. Works on the live camera and on
+  `--source video|frames`. Off by default, needs confirmation, never says who
+  a person is, stores no image and cannot affect the mouse. Uses the detector
+  already in the pinned mediapipe; downloads one more hash-pinned model (7 MB)
+  on first use. Thresholds are provisional.
 - The project installs and passes its full suite on Linux: pyobjc is now a
   macOS-only dependency, `scripts/cloud_setup.sh` prepares a cloud session,
   and CI runs on both systems.
@@ -18,6 +25,9 @@ this project uses semantic versioning from 0.2.0 onward.
   press until the hand clearly moves. To be set from bench data.
 
 ### Fixed
+- Model downloads: switching a feature off and on during its download no longer
+  breaks the download, and a corrupt cached model is deleted so that the next
+  start recovers.
 - A pinch made with the other fingers curled no longer counts as a fist:
   with the thumb tip on the index tip and the index reaching out, the
   pinch is not released, does not clutch, and can start. In the owner's

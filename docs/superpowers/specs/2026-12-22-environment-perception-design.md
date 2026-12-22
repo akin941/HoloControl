@@ -59,7 +59,8 @@ With `--environment` (or the `environment` switch on the control page):
 
 - **Detector thread:** takes the newest frame only when it is idle and the
   interval has passed. Nothing queues. A file source runs detection inline
-  instead, so a recorded clip always gives the same result.
+  instead, so a recorded clip always gives the same result, except when real
+  mouse output is on, where nothing may block the loop.
 - **Tracking:** boxes are matched to tracks by overlap, within a group (person,
   animal, vehicle). The name shown is the one with the most accumulated score,
   so a dog read as "cat" for one frame stays a dog.

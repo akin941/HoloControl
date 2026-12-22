@@ -127,7 +127,25 @@ Both the live loop (`app/loop.py`) and `holocontrol-replay` drive the same
   `--double-click-report` summarizing why DOWN events were or were not
   promoted.
 
-## 6. Known structural debt
+## 6. Environment perception
+
+```
+frame ──▶ EnvironmentRuntime.submit   (returns at once; skipped while busy)
+             └─ worker thread: ObjectDetector ──▶ EnvironmentTracker
+loop  ◀── EnvironmentRuntime.poll     (snapshot + new events)
+             └─▶ overlay, HUD, status line, control page, log
+```
+
+`environment.py` is pure (no clock, no OS) and is the part meant to be reused
+on robots and vehicles. `vision/object_detector.py` produces its detections and
+sits behind the `Detector` protocol, so another model can replace it.
+`app/environment_runtime.py` keeps both off the frame loop's thread, because
+one detection outlasts a camera frame and the frame loop is what releases a
+held button. File sources detect inline, so a clip always gives the same
+result, unless real mouse output is on. Nothing flows into `Session` or `RealOutput`. Design:
+`docs/superpowers/specs/2026-12-22-environment-perception-design.md`.
+
+## 7. Known structural debt
 
 T16 moved the button, click, emergency and snap decisions into `Session.step`,
 so the live loop and replay no longer duplicate them.  What remains:
@@ -139,7 +157,7 @@ so the live loop and replay no longer duplicate them.  What remains:
 - Perception is hard-wired to hands.  A second modality (face) needs the
   plugin seam described in T29.
 
-## 7. Target architecture (after M1/M4/M6)
+## 8. Target architecture (after M1/M4/M6)
 
 ```
                   ┌────────────────────────────────────────────┐
@@ -172,7 +190,7 @@ Design rules for the target:
 - Configuration is a typed `Settings` object; `config.py` holds defaults and
   their derivations.
 
-## 8. Extension points
+## 9. Extension points
 
 - **New gesture**: add features in `geometry.py`, a scored pose or a new
   action FSM in `gestures/`, a calibration stage, an `Intent`, and an

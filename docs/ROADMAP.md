@@ -152,6 +152,23 @@ Acceptance: a friend installs a `.dmg`, grants permissions from the wizard, and 
 - Action protocol (`protocol/`): serializable `Intent` events (Move, Click, Scroll, Gesture) over a local socket; adapters for macOS, Linux/X11, ROS2, smart-home. The `Session` already emits these internally after M1.
 - 3D/AR: depth camera or two-camera triangulation; hand in world space; spatial UI prototypes.
 
+### M7 — Environment perception and vehicles (started 2026-12-22)
+
+The owner widened the goal: one perception core for the desktop and, later,
+for robots, drones and land, sea and air vehicles. Order:
+
+1. ~~People, animals, vehicles: detect, track, report.~~ **CODE DONE**, not yet
+   tried on the owner's camera; thresholds provisional.
+2. Fire and smoke. No ready model with a clear licence was found, so this
+   needs one trained by us, and evidence over several seconds. A warning aid,
+   never a replacement for a smoke detector.
+3. Distance and obstacles (monocular depth).
+4. Vehicle command layer (stop, forward, turn), simulator first. Stabilization
+   and emergency stop always stay in the vehicle's own controller.
+
+Identifying *who* a person is stays out until the owner decides on it
+separately. Libraries under AGPL (Ultralytics YOLO) are not used.
+
 ## 4. Decisions to record as ADRs (`docs/adr/`)
 
 1. Python + MediaPipe vs Apple Vision framework for landmarks. Folded into
