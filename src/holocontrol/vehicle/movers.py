@@ -31,7 +31,7 @@ class Mover:
     velocity: np.ndarray = field(default_factory=lambda: np.zeros(2))
     """Metres per second."""
     past: list[tuple[float, np.ndarray]] = field(default_factory=list)
-    """Recent times and centres, oldest first."""
+    """Recent times and extents (least x, least y, greatest x, greatest y), oldest first."""
     fresh: float = 0.0
     """Share of its cells that were free space a moment ago."""
 
@@ -60,37 +60,49 @@ class MoverTracker:
         cells, first = np.unique(cells, axis=0, return_index=True)
         recently = was_free[first] <= config.VEHICLE_MOVER_WATCH_SECONDS * 2.0
         old, self._groups = self._groups, []
-        for members in _groups(cells):
+        if len(cells) > config.VEHICLE_MOVER_MAX_CELLS:
+            return  # Rain, leaves, a dense cloud: nothing to follow in time.
+        found = _groups(cells)
+        if len(found) > config.VEHICLE_MOVER_MAX_GROUPS:
+            return
+        for members in found:
             points = (cells[members] + 0.5) * CELL
             if np.ptp(points, axis=0).max() > config.VEHICLE_MOVER_MAX_SIZE:
                 continue
             self._groups.append(self._follow(old, points, float(recently[members].mean()), t))
         # Not seen this time: kept for a moment, as others may pass in front.
-        self._groups += [
-            g for g in old if 0.0 <= t - g.seen_at <= config.VEHICLE_MOVER_WATCH_SECONDS
-        ]
+        waiting = [g for g in old if 0.0 <= t - g.seen_at <= config.VEHICLE_MOVER_WATCH_SECONDS]
+        waiting.sort(key=lambda g: g.seen_at, reverse=True)
+        self._groups += waiting[: config.VEHICLE_MOVER_MAX_GROUPS]
 
     def _follow(self, old: list[Mover], points: np.ndarray, fresh: float, t: float) -> Mover:
         """Continue the nearest group from before, or start a new one."""
-        centre = (points.min(axis=0) + points.max(axis=0)) / 2.0
+        low, high = points.min(axis=0), points.max(axis=0)
+        centre, extent = (low + high) / 2.0, np.concatenate([low, high])
+        points = _edge(points)
         best, nearest = None, config.VEHICLE_MOVER_MAX_JUMP
         for i, group in enumerate(old):
-            expected = group.centre + group.velocity * (t - group.seen_at)
-            gap = float(np.hypot(*(centre - expected)))
-            if gap < nearest and t > group.seen_at:
+            # Plain numbers: this runs for every pair, numpy would be ten times slower.
+            later = t - group.seen_at
+            gap = math.hypot(
+                centre[0] - group.centre[0] - group.velocity[0] * later,
+                centre[1] - group.centre[1] - group.velocity[1] * later,
+            )
+            if gap < nearest and later > 0.0:
                 best, nearest = i, gap
         if best is None:
-            return Mover(points, centre, t, past=[(t, centre)], fresh=fresh)
+            return Mover(points, centre, t, past=[(t, extent)], fresh=fresh)
         before = old.pop(best)
         past = [
             p for p in before.past if t - p[0] <= config.VEHICLE_MOVER_WATCH_SECONDS
         ] or before.past[-1:]
-        past = [*past, (t, centre)]
+        past = [*past, (t, extent)]
         times = np.array([p[0] for p in past]) - t
-        places = np.array([p[1] for p in past])
-        # The slope of a straight line through the recent places.
+        extents = np.array([p[1] for p in past])
+        # The slope of a straight line through the recent places of each side.
         spread = times - times.mean()
-        velocity = spread @ (places - places.mean(axis=0)) / max(1e-9, float(spread @ spread))
+        slopes = spread @ (extents - extents.mean(axis=0)) / max(1e-9, float(spread @ spread))
+        velocity = _common(slopes[:2], slopes[2:])
         return Mover(points, centre, t, velocity, past, 0.5 * before.fresh + 0.5 * fresh)
 
     def moving(self, t: float) -> list[Mover]:
@@ -99,6 +111,26 @@ class MoverTracker:
             g for g in self._groups
             if g.is_moving and 0.0 <= t - g.seen_at <= config.VEHICLE_MOVER_FORGET_SECONDS
         ]
+
+
+def _common(low: np.ndarray, high: np.ndarray) -> np.ndarray:
+    """What both sides of a thing do. When more or less of it comes into view only
+    one side shifts, or they part: that is no motion."""
+    slower = np.where(np.abs(low) < np.abs(high), low, high)
+    return np.asarray(np.where(low * high > 0.0, slower, 0.0))
+
+
+def _edge(points: np.ndarray) -> np.ndarray:
+    """Without the cells that have others on all four sides: the vehicle would
+    meet the edge first."""
+    if len(points) < 9:
+        return points
+    cells = np.floor(points / CELL).astype(int)
+    known = set(map(tuple, cells.tolist()))
+    inner = [
+        {(i + 1, j), (i - 1, j), (i, j + 1), (i, j - 1)} <= known for i, j in cells.tolist()
+    ]
+    return np.asarray(points[~np.array(inner)])
 
 
 def _groups(cells: np.ndarray) -> list[list[int]]:
@@ -142,5 +174,8 @@ def nearest_approach(
         py = mover.points[None, :, 1] + mover.velocity[1] * later - y[:, None]
         gap = outline_distance(cos * px + sin * py, -sin * px + cos * py)
         doubt = CELL * 0.71 + config.VEHICLE_MOVER_DOUBT * later
-        least = min(least, float((gap - doubt).min()))
+        closest = float((gap - doubt).min())
+        if not math.isfinite(closest):
+            return -math.inf  # Not a number: assume the worst.
+        least = min(least, closest)
     return least

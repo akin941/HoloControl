@@ -16,10 +16,14 @@ import numpy as np
 from holocontrol.vehicle.commands import STOP, DriveCommand, Odometry, VehicleProfile
 from holocontrol.vehicle.grid import CELL, LocalGrid
 
+# Further ahead than this nobody goes on in a straight line.
+_FORESIGHT_SECONDS = 10.0
+
 _COARSE = 2  # planning cells are this many grid cells wide
 _STEP = CELL * _COARSE
 _UNSEEN_COST = 1.0
 _NEAR_COST = 3.0
+_MEET_COST = 10.0  # where something will be when the vehicle gets there
 
 
 class Planner:
@@ -74,11 +78,32 @@ class Planner:
                 return []
             goal = tuple(open_cells[np.abs(open_cells - np.array(goal)).sum(axis=1).argmin()])
         cost = 1.0 + _UNSEEN_COST * unseen + _NEAR_COST * close
+        cost += _MEET_COST * self._meets(grid, now, t, n, half)
         cells = _cheapest(walls, cost, start, goal)
         return [
             ((i + 0.5) * _STEP + grid.corner[0] * CELL, (j + 0.5) * _STEP + grid.corner[1] * CELL)
             for i, j in cells
         ]
+
+    def _meets(self, grid: LocalGrid, now: Odometry, t: float, n: int, half: float) -> np.ndarray:
+        """Planning cells where something that moves will be about when the vehicle
+        could be there. Costly, not closed: this is a guess."""
+        out = np.zeros((n, n), dtype=bool)
+        x = (np.arange(n)[:, None] + 0.5) * _STEP + grid.corner[0] * CELL
+        y = (np.arange(n)[None, :] + 0.5) * _STEP + grid.corner[1] * CELL
+        # Rarely straight and rarely at full speed.
+        arrives = 1.5 * np.hypot(x - now.x, y - now.y) / self._profile.max_speed
+        for mover in grid.movers(t):
+            low, high = mover.points.min(axis=0), mover.points.max(axis=0)
+            later = np.minimum(arrives, _FORESIGHT_SECONDS) + t - mover.seen_at
+            away_x = x - mover.velocity[0] * later
+            away_y = y - mover.velocity[1] * later
+            gap = np.hypot(
+                np.maximum(0.0, np.maximum(low[0] - away_x, away_x - high[0])),
+                np.maximum(0.0, np.maximum(low[1] - away_y, away_y - high[1])),
+            )
+            out |= (arrives <= _FORESIGHT_SECONDS) & (gap <= half + 0.3 + 0.1 * later)
+        return out
 
     # -- following it ------------------------------------------------------
 

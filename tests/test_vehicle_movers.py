@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import dataclasses
 import math
+import time
 
 import numpy as np
 import pytest
@@ -14,7 +15,8 @@ from holocontrol.sim.world import Obstacle, SimSensor, World
 from holocontrol.spatial.frames import Mount
 from holocontrol.vehicle.commands import PROFILES, DriveCommand, Odometry
 from holocontrol.vehicle.governor import GO, Governor
-from holocontrol.vehicle.movers import MoverTracker
+from holocontrol.vehicle.movers import Mover, MoverTracker, nearest_approach
+from holocontrol.vehicle.planner import Planner
 
 ROVER = PROFILES["rover"]
 
@@ -124,6 +126,25 @@ def test_readings_that_cannot_be_ordered_do_no_harm():
     assert all(np.isfinite(m.velocity).all() for m in tracker._groups)
 
 
+@pytest.mark.parametrize(("cells", "apart"), [(90, 5), (400, 5), (20000, 1)])
+def test_a_storm_of_points_does_not_hold_up_the_stop(cells, apart):
+    random, tracker, slowest = np.random.default_rng(0), MoverTracker(), 0.0
+    for i in range(12):
+        side = int(math.sqrt(cells)) + 1
+        places = np.stack(np.divmod(np.arange(cells), side), axis=1) * apart
+        places += random.integers(0, 40, 2)
+        began = time.perf_counter()
+        tracker.update(places, np.zeros(cells), i * 0.1)
+        slowest = max(slowest, time.perf_counter() - began)
+    assert slowest < 0.15  # a tenth of this when nothing else is running
+
+
+def test_a_mover_without_a_valid_place_counts_as_met():
+    lost = Mover(np.array([[math.nan, 0.0]]), np.zeros(2), 0.0)
+    one = np.zeros(1)
+    assert nearest_approach([lost], ROVER.footprint.distance, one, one, one, one, 0.0) == -math.inf
+
+
 def test_someone_crossing_is_let_pass():
     """Whole runs: people cross the vehicle's way from both sides."""
     for seed, (x, side) in enumerate([(2.5, 1), (3.0, -1), (4.0, 1)]):
@@ -137,3 +158,32 @@ def test_someone_crossing_is_let_pass():
         report = Simulation(scenario).run()
         assert report.contact_speed == 0.0, report.outcome
         assert report.metres > 4.0
+
+
+def test_a_long_boat_that_comes_into_view_bit_by_bit_keeps_its_speed():
+    """Its visible part grows; that must not count as motion."""
+    tracker = MoverTracker()
+    for i in range(25):
+        stern = 0.04 * i  # 0.4 m/s
+        seen = np.arange(stern, stern + 3.0, 0.1)
+        seen = seen[seen >= 2.0 - 0.1 * i]  # a wall beside it hides less and less
+        if len(seen):
+            cells = np.unique(np.stack([np.floor(seen / 0.1), np.zeros(len(seen))], 1), axis=0)
+            free = np.where(cells[:, 0] * 0.1 > stern + 2.8, 0.1, math.inf)
+            tracker.update(cells.astype(int), free, i * 0.1)
+        for group in tracker._groups:
+            assert group.speed < 0.6, (i, group.velocity)
+    (group,) = tracker._groups
+    assert group.velocity == pytest.approx((0.4, 0.0), abs=0.1)
+
+
+def test_the_planner_goes_round_where_someone_will_be():
+    """Someone walks up towards the straight way and would be on it in time."""
+    paths = []
+    for velocity in (0.4, 0.0):
+        # After 1.5 s both stand at the same place, 2 m beside the way.
+        governor, t = _watch([_walker(3.0, -2.0 - 1.5 * velocity, 0.0, velocity)], 1.5)
+        planner = Planner(ROVER, (6.0, 0.0))
+        planner.command(governor.grid, Odometry(t, 0.0, 0.0, 0.0), t)
+        paths.append(max(abs(y) for _, y in planner.path))
+    assert paths[0] > paths[1] + 0.3
