@@ -12,7 +12,12 @@ import pytest
 
 from holocontrol import config
 from holocontrol.spatial.frames import CameraView, HeightBand, Mount
-from holocontrol.spatial.readings import from_depth_map, from_distance, from_lidar_scan
+from holocontrol.spatial.readings import (
+    from_depth_map,
+    from_distance,
+    from_lidar_scan,
+    from_point_cloud,
+)
 from holocontrol.vehicle.commands import PROFILES, STOP, DriveCommand, Odometry
 from holocontrol.vehicle.controller import VehicleController
 from holocontrol.vehicle.governor import CREEPING, GO, STOPPED, UNSEEN, Governor
@@ -288,9 +293,12 @@ def test_a_low_box_is_not_forgotten_as_it_slips_under_the_picture():
     assert all(remembered)
 
 
-@pytest.mark.parametrize("radius", [0.02, 0.1])
-@pytest.mark.parametrize("profile", ["rover", "car", "drone"])
-def test_a_post_that_gives_no_echo_is_not_driven_into(profile, radius):
+@pytest.mark.parametrize(
+    ("profile", "radius", "aside"),
+    [("rover", 0.02, 0.0), ("rover", 0.02, 0.18), ("rover", 0.02, -0.07), ("rover", 0.1, 0.11),
+     ("car", 0.05, 0.4), ("car", 0.1, 0.0), ("drone", 0.03, 0.18), ("drone", 0.1, 0.05)],
+)
+def test_a_post_that_gives_no_echo_is_not_driven_into(profile, radius, aside):
     vehicle = PROFILES[profile]
     x, t = 0.0, 0.0
     post = 8.0 + vehicle.footprint.length / 2.0
@@ -300,9 +308,9 @@ def test_a_post_that_gives_no_echo_is_not_driven_into(profile, radius):
         gap = post - x
         angles = np.radians(np.arange(-180, 180))
         ranges = np.full(360, math.inf)
-        if gap < 5.0:  # further away the dark post is not noticed at all
-            ranges[np.abs(np.sin(angles)) * gap < radius] = math.nan
-        ranges[np.abs(angles) > 1.5] = math.inf
+        # Every ray that passes through the post fails, near or far.
+        across = np.sin(angles) * gap - np.cos(angles) * aside
+        ranges[(np.abs(across) < radius) & (np.abs(angles) < 1.5)] = math.nan
         here = Odometry(t, x, 0.0, 0.0, velocity)
         governor.see(from_lidar_scan("l", t, angles, ranges, Mount(z=0.3), max_range=10.0), here)
         command = governor.decide(DriveCommand(vehicle.max_speed), t, here, t).command
@@ -310,8 +318,81 @@ def test_a_post_that_gives_no_echo_is_not_driven_into(profile, radius):
             velocity = vehicle.next_velocity(velocity, command, 0.01)
             x += velocity.forward * 0.01
         t += 0.1
+    # It may not even set off: a scanner that stands still cannot tell a thin dark
+    # post nearby from a thick one far away.
     assert post - radius - x - vehicle.footprint.length / 2.0 > 0.0
-    assert x > 1.0
+
+
+def _forgets(mount, view, band, bottom, top, half_width=5.0, aside=0.0, until=0.45):
+    """Drive a camera towards a thing; how near it was when it was forgotten."""
+    rows, columns = 63, 84
+    right = np.asarray(view.across((np.arange(columns) + 0.5) / columns))
+    down = np.asarray(view.across((np.arange(rows) + 0.5) / rows)) * rows / columns
+    grid = LocalGrid()
+    grid.follow(0.0, 0.0)
+    for i, gap in enumerate(np.arange(2.5, until, -0.08)):
+        floor = np.where(down > 0, mount.z / np.maximum(down, 1e-9), 50.0).clip(max=50.0)
+        depth = np.repeat(floor[:, None], columns, axis=1)
+        meets = mount.z - down * gap
+        beside = np.abs(-right * gap - aside) <= half_width
+        hit = ((meets >= bottom) & (meets <= top))[:, None] & beside[None, :]
+        depth = np.where(hit, np.minimum(depth, gap), depth)
+        t = i * 0.1
+        grid.add(from_depth_map("cam", t, depth, view, mount, band), Odometry(t, 3.0 - gap, 0.0, 0.0))
+        grid.refresh(t)
+        x = 3.0 + mount.x
+        ix, iy, _ = grid.index(np.array([x - 0.05, x + 0.05]), np.array([aside, aside]))
+        if i > 3 and not grid.occupied[ix, iy].any():
+            return round(gap, 2)
+    return None
+
+
+def test_a_camera_remembers_what_leaves_its_picture_at_any_edge():
+    band = HeightBand(0.3, 1.8)
+    narrow, wide = CameraView(65.0), CameraView(90.0)
+    low_camera, high_camera = Mount(x=0.3, z=0.4), Mount(x=0.3, z=1.0)
+    assert _forgets(high_camera, narrow, band, 0.0, 0.45) is None  # a box, below
+    assert _forgets(low_camera, narrow, band, 1.0, 1.1) is None  # a table top, above
+    assert _forgets(low_camera, narrow, band, 0.8, 1.8) is None  # a cupboard
+    assert _forgets(high_camera, wide, band, 0.0, 0.40, 0.15, aside=0.7) is None  # beside
+    assert _forgets(high_camera, narrow, band, 0.0, 0.33) is None  # just tall enough
+
+
+def test_a_point_cloud_vouches_only_with_a_stated_view():
+    points = np.array([[r, 0.0, -0.9] for r in np.linspace(0.15, 9, 200)])
+    band = HeightBand(0.3, 1.8)
+    for view, seen in (({}, False), ({"down_deg": 45.0, "up_deg": 60.0}, True)):
+        grid = LocalGrid()
+        grid.follow(0.0, 0.0)
+        fan = np.concatenate([
+            points @ np.array([[math.cos(a), math.sin(a), 0], [-math.sin(a), math.cos(a), 0], [0, 0, 1]])
+            for a in np.radians(np.arange(-20, 21))
+        ])
+        grid.add(from_point_cloud("c", 0.0, fan, Mount(z=0.9), band, **view), HERE)
+        grid.refresh(0.0)
+        _, age = grid.look(np.array([2.0, 0.4]), np.array([0.0, 0.0]), 0.0)
+        assert bool(age[0] == 0.0) is seen
+        assert math.isinf(age[1])  # too near to see all heights, stray points or not
+
+
+def test_two_parts_of_one_scan_both_count():
+    governor = _governor(_scan())
+    governor.see(_scan(lambda a: 0.4 if abs(a) < 0.3 else math.nan), HERE)
+    assert _decide(governor).command == STOP
+    governor = _governor(_scan(lambda a: 0.4 if abs(a) < 0.3 else math.nan))
+    governor.see(_scan(), HERE)
+    assert _decide(governor).command == STOP
+
+
+def test_single_failed_rays_do_not_stop_it():
+    pick = np.random.default_rng(0)
+    governor = Governor(ROVER)
+    free = 0
+    for i in range(100):
+        t = i * 0.1
+        governor.see(_scan(lambda a: math.nan if pick.random() < 0.01 else math.inf, t), HERE)
+        free += _decide(governor, t=t).limit == GO
+    assert free > 85
 
 
 def test_a_coarse_scanner_sees_free_only_as_far_as_its_rays_are_close():
@@ -354,6 +435,9 @@ def test_turning_needs_the_sides_to_have_been_seen():
     )
     assert _decide(_governor(rear_only), turn).command == STOP
     assert _decide(_governor(_nose_camera()), turn).command == STOP
+    # A circle too tight to leave the unseen cells is no way forward either.
+    assert _decide(_governor(rear_only), DriveCommand(0.4, 1.05)).command == STOP
+    assert _decide(_governor(rear_only), DriveCommand(-0.4, 1.05)).command == STOP
     # Seen all round a while ago, and since then only ahead: it may creep.
     governor = _governor(_scan())
     for i in range(1, 70):

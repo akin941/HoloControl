@@ -40,7 +40,10 @@ class Governor:
     def __init__(self, profile: VehicleProfile) -> None:
         self.profile = profile
         self.grid = LocalGrid()
-        margins = sorted({0.0, min(CELL / 2.0, profile.margin), profile.margin})
+        steps = math.ceil(profile.margin / CELL)
+        margins = sorted({
+            0.0, min(CELL / 2.0, profile.margin), *(min(k * CELL, profile.margin) for k in range(1, steps + 1))
+        })
         self._outlines = [
             (m, np.array(body_outline(profile.footprint, m, CELL * 0.9))) for m in margins
         ]
@@ -188,10 +191,11 @@ class Governor:
         path = self._sweep(*_drive(command, seconds), now, t)
         if path.occupied:
             return False
-        if math.hypot(command.forward, command.left) >= abs(command.turn) * self.profile.radius:
+        if path.oldest_beyond > -math.inf:
             return path.oldest_beyond <= config.VEHICLE_FREE_VALID_SECONDS
-        # Turning on the spot never leaves the doubtful cells, so seeing further
-        # says nothing about them. They must have been seen a while ago.
+        # Turning on the spot or in a tight circle never leaves the doubtful
+        # cells, so there is no way beyond them to have been seen. They
+        # themselves must have been, a while ago.
         return path.oldest <= config.VEHICLE_CREEP_MEMORY_SECONDS
 
     def _sweep(

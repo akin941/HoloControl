@@ -105,7 +105,8 @@ def _command(raw: dict[str, Any], where: str) -> TimedCommand:
 
 def _sensor(raw: dict[str, Any], where: str, seed: int) -> SimSensor:
     reject_unknown(
-        raw, ("name", "type", "fov_deg", "range", "hz", "delay", "silent_from", "step_deg", "low", *_MOUNT), where
+        raw, ("name", "type", "fov_deg", "range", "hz", "delay", "silent_from", "step_deg", "low", "high", *_MOUNT),
+        where
     )
     kind = raw.get("type")
     if not isinstance(kind, str) or kind not in _SENSOR_DEFAULTS:
@@ -119,6 +120,7 @@ def _sensor(raw: dict[str, Any], where: str, seed: int) -> SimSensor:
         number(raw, "silent_from", 1e9, where), seed,
         number(raw, "step_deg", 1.0, where),
         number(raw, "low", 0.0, where) if "low" in raw else None,
+        number(raw, "high", 0.0, where) if "high" in raw else None,
     )
     if not 0.1 <= sensor.step_deg <= 10:
         raise TomlError(f"{where}: step_deg must be between 0.1 and 10")

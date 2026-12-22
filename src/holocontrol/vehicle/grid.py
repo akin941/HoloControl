@@ -40,6 +40,8 @@ class _Layer:
     measured_at: float = -math.inf
     """Time of the newest one that measured anything at all."""
     valid_for: float = 0.0
+    failing: np.ndarray = field(default_factory=lambda: np.zeros(_BINS, dtype=int))
+    """For each direction in the world: readings in a row whose rays failed."""
 
 
 @dataclass
@@ -84,8 +86,11 @@ class LocalGrid:
     def add(self, reading: RangeReading, at: Odometry) -> None:
         """Take a reading made when the vehicle was at ``at``."""
         layer = self.layer(reading.sensor)
-        if reading.t <= layer.newest:
+        if reading.t < layer.newest:
             return  # late: this sensor has looked again since
+        # A second part of the same scan adds what it found, but must not take
+        # back what the first part marked.
+        same_scan = reading.t == layer.newest
         layer.newest, layer.valid_for = reading.t, reading.valid_for
         if len(reading.points) or len(reading.passed) or len(reading.open_bearings):
             layer.measured_at = reading.t
@@ -102,25 +107,45 @@ class LocalGrid:
         # far corner. A close cell covers many rays, and a post may be in any.
         half = CELL * 0.71
         covers = np.ceil(np.arcsin(np.minimum(1.0, half / np.maximum(distance, half))) / _BIN)
-        (clear, through), sees_low = _views(reading), distance >= reading.blind_within
+        clear, through = _views(reading)
+        along = distance * np.cos(towards * _BIN - reading.axis)
+        in_view = (along >= reading.blind_within) | (reading.blind_within == 0.0)
         shortest = _shortest_within(clear, towards, covers.astype(int))
-        free = (distance + half < shortest) & sees_low
+        free = (distance + half < shortest) & in_view
         # To take back its own mark it is enough that a ray of this sensor now
         # passes through the cell: if the thing is still there, the reading
         # marks it again below.
         longest = -_shortest_within(-through, towards, covers.astype(int))
-        gone = (distance + half < longest) & sees_low
+        gone = (distance + half < longest) & in_view
         blinded = np.zeros(_BINS, dtype=bool)
         blinded[_bins(reading.unsure_bearings)] = True
-        layer.free_at[_spread(blinded, 4)[towards]] = -np.inf
+        lost = _spread(blinded, 4) | self._failing_again(layer, reading, at)
+        lost_cells = -_shortest_within(-lost.astype(float), towards, covers.astype(int)) > 0
+        layer.free_at[lost_cells] = -np.inf
+        free &= ~lost_cells
         layer.free_at[free] = reading.t
-        layer.occupied[gone] = False
+        if not same_scan:
+            layer.occupied[gone] = False
 
         x, y = reading.points[:, 0], reading.points[:, 1]
         solid = np.hypot(x - ox, y - oy) < reading.max_range
         x, y = x[solid], y[solid]
         ix, iy, inside = self.index(at.x + cos * x - sin * y, at.y + sin * x + cos * y)
         layer.occupied[ix[inside], iy[inside]] = True
+
+    @staticmethod
+    def _failing_again(layer: _Layer, reading: RangeReading, at: Odometry) -> np.ndarray:
+        """Directions from the sensor whose rays have failed several times running."""
+        turn = round(at.yaw / _BIN)
+        failed = np.zeros(_BINS, dtype=bool)
+        failed[_bins(reading.failed_bearings)] = True
+        # Counted by direction in the world, so that turning does not matter, and
+        # allowing for some drift as the vehicle drives past.
+        drift = round(math.radians(config.VEHICLE_FAILED_DRIFT_DEG) / _BIN)
+        before = -_shortest_within(-layer.failing, np.arange(_BINS), np.full(_BINS, drift))
+        now = np.roll(_spread(failed, 2), turn)
+        layer.failing = np.where(now, before + 1, 0)
+        return np.roll(layer.failing >= config.VEHICLE_FAILED_IN_A_ROW, -turn)
 
     def refresh(self, t: float) -> bool:
         """Combine the layers as of time ``t``; whether any sensor is alive."""
@@ -183,6 +208,8 @@ def _views(reading: RangeReading) -> tuple[np.ndarray, np.ndarray]:
     towards, distance = _polar(reading.points, ox, oy)
     near = distance < reading.max_range
     np.minimum.at(solid, towards[near], distance[near] * sure)
+    grazed_towards, grazed = _polar(reading.grazed, ox, oy)
+    np.minimum.at(solid, grazed_towards, grazed * sure)
     np.maximum.at(reach, towards[~near], reading.max_range)
     towards, distance = _polar(reading.passed, ox, oy)
     np.maximum.at(reach, towards, np.minimum(distance, reading.max_range) * sure)

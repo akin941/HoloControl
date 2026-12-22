@@ -193,7 +193,7 @@ def _random_scenario(profile_name, seed):
                 yaw=pick.uniform(0, 3),
             )
         thing = dataclasses.replace(
-            thing, height=pick.uniform(1.1, 2.0), surface=pick.choice(["plain"] * 6 + ["dark"])
+            thing, height=pick.uniform(1.1, 2.0), surface=pick.choice(["plain"] * 11 + ["dark"])
         )
         if pick.random() < 0.3:
             there = (x + pick.uniform(-3, 3), y + pick.uniform(-3, 3))
@@ -223,7 +223,7 @@ def test_no_command_makes_it_run_into_anything(profile):
         report = sim.run()
         assert report.outcome != COLLISION, f"{profile} seed {seed}"
         if report.outcome == MET_MOVING:  # not predicted; at least it was slowing down
-            assert report.contact_speed < PROFILES[profile].max_speed
+            assert report.contact_speed <= PROFILES[profile].max_speed * 0.75
         travelled += report.metres
     assert travelled > 2.0  # standing still would prove nothing
 

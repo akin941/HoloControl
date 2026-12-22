@@ -45,6 +45,14 @@ def _cos_sin(degrees: float) -> tuple[float, float]:
     return math.cos(radians), math.sin(radians)
 
 
+def blind_metres(offset: float, angle_deg: float) -> float:
+    """Distance at which something ``offset`` metres above or below a sensor
+    leaves a view that reaches ``angle_deg`` that way from the horizontal."""
+    if offset <= 0.0 or angle_deg >= 90.0:
+        return 0.0
+    return math.inf if angle_deg <= 0.0 else offset / math.tan(math.radians(angle_deg))
+
+
 @dataclass(frozen=True)
 class HeightBand:
     """The heights at which something would be in the vehicle's way."""
@@ -66,14 +74,23 @@ class CameraView:
         """Metres to the right, per metre ahead, at image position ``u`` (0 to 1)."""
         return (u - 0.5) * 2.0 * math.tan(math.radians(self.hfov_deg) / 2.0)
 
+    def half_height_deg(self, aspect: float) -> float:
+        """Half the vertical field of view; ``aspect`` is image height over width."""
+        return math.degrees(math.atan(math.tan(math.radians(self.hfov_deg) / 2.0) * aspect))
+
     def low_blind_metres(self, mount: Mount, low: float, aspect: float = 0.75) -> float:
         """How near something ``low`` metres tall must come to leave the picture
-        at the bottom. ``aspect`` is image height over width."""
-        half = math.degrees(math.atan(math.tan(math.radians(self.hfov_deg) / 2.0) * aspect))
-        below = half - mount.pitch_deg
-        if mount.z <= low or below >= 90.0:
-            return 0.0
-        return math.inf if below <= 0.0 else (mount.z - low) / math.tan(math.radians(below))
+        at the bottom."""
+        return blind_metres(mount.z - low, self.half_height_deg(aspect) - mount.pitch_deg)
+
+    def blind_metres(self, mount: Mount, band: HeightBand, aspect: float = 0.75) -> float:
+        """How near something anywhere in ``band`` must come to leave the picture,
+        at the bottom or at the top."""
+        half = self.half_height_deg(aspect)
+        return max(
+            blind_metres(mount.z - band.low, half - mount.pitch_deg),
+            blind_metres(band.high - mount.z, half + mount.pitch_deg),
+        )
 
     def to_points(self, depth: np.ndarray) -> np.ndarray:
         """Depth image (metres along the view axis) to (N, 3) points, x forward."""

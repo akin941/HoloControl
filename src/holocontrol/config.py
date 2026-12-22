@@ -896,6 +896,13 @@ VEHICLE_GRID_CELL_METRES: float = 0.1
 # distance was too old by the time it got there.
 VEHICLE_FREE_VALID_SECONDS: float = 5.0
 
+# A place loses its "free" when rays towards it failed in this many readings in
+# a row, in directions at most FAILED_DRIFT_DEG apart. A thin post that swallows
+# light falls between the rays from afar and only fails them closer up. Three,
+# because 1 % of a scanner's rays fail at random.
+VEHICLE_FAILED_IN_A_ROW: int = 3
+VEHICLE_FAILED_DRIFT_DEG: float = 3.0
+
 # A sensor that has measured nothing for this long no longer vouches for free
 # space, however long its readings would otherwise count. Longer than a camera's
 # half-second interval plus its delay.

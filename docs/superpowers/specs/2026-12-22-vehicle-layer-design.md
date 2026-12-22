@@ -36,8 +36,9 @@ goal ─▶ Planner ─▶ DriveCommand ─▶ Governor ─▶ allowed DriveComm
    because a new command takes effect only after that.
 2. **Remember obstacles, per sensor.** A mark stays until the sensor that made it
    sees through the same place in a newer reading. Another sensor may be unable to
-   see the thing. A camera takes nothing back in the zone where low things are
-   below its picture. Free space expires, and ends when its sensor falls silent.
+   see the thing. A camera takes nothing back where a thing could be outside its
+   picture, below or above. A point cloud vouches for free space only if its
+   adapter states how far up and down it looks. Free space expires, and ends when its sensor falls silent.
 3. **Unknown is not free.** A cell is free only if all of it was seen, with rays no
    further apart than a cell; a failed ray vouches for nothing. The one exception:
    cells right beside the body may be entered at creeping speed, if the way behind
@@ -95,6 +96,12 @@ each now fixed and covered by a test:
   all 6 did. One forward camera allows at most a creep, straight ahead.
 - **What no sensor can see is not avoided:** glass for a lidar, anything lower
   than a flat scanner. Combine different kinds, low enough on the vehicle.
+- **Things that swallow a lidar's light are hard.** Standing still it cannot tell
+  a thin dark post nearby from a thick one far away, so it may refuse to set off
+  towards one. Driving fast with a coarse scanner it can notice a post thinner
+  than about 4 cm too late.
+- A camera needs a few picture rows on a thing to know its height. Set the lower
+  edge of the height band 5 cm below the lowest thing that matters.
 - **Moving things are not predicted.** The vehicle stops before what it sees, but
   may still be moving when something comes at it.
 - **The planner does not reverse.** A car can end up in a place it would have to

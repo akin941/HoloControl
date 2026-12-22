@@ -12,10 +12,14 @@ from dataclasses import dataclass, field
 import numpy as np
 
 from holocontrol import config
-from holocontrol.spatial.frames import CameraView, HeightBand, Mount
+from holocontrol.spatial.frames import CameraView, HeightBand, Mount, blind_metres
 
 _NOTHING = np.empty(0)
 _NO_POINTS = np.empty((0, 3))
+
+# Metres below the height band in which a camera's points may still belong to an
+# obstacle that just reaches into it: two picture rows apart at 2 m.
+_GRAZE = 0.05
 
 
 @dataclass(frozen=True)
@@ -45,7 +49,13 @@ class RangeReading:
     max_range: float
     """Metres the sensor can see. An open ray proves nothing beyond this."""
     blind_within: float = 0.0
-    """Metres from ``origin`` within which it could miss a low obstacle."""
+    """Metres from ``origin``, along ``axis``, within which something at a height
+    that is in the way could be outside its view."""
+    axis: float = 0.0
+    """Radians: where it looks. ``blind_within`` is measured in this direction."""
+    grazed: np.ndarray = field(default_factory=lambda: np.empty((0, 3)))
+    """(N, 3) metres: surfaces just below the height that is in the way. Not an
+    obstacle, but no reason either to forget the one they may be part of."""
     failed_bearings: np.ndarray = field(default_factory=lambda: np.empty(0))
     """Radians, seen from ``origin``: every ray that could not measure, single
     ones too. ``unsure_bearings`` are those that matter by themselves."""
@@ -67,27 +77,33 @@ def from_depth_map(
     unsure = _bearings(points[~good.ravel()] - np.array([mount.x, mount.y, 0.0]))
     points = points[good.ravel()]
     inside = band.contains(points[:, 2])
+    grazed = ~inside & (points[:, 2] >= band.low - _GRAZE) & (points[:, 2] < band.low)
     return RangeReading(
-        sensor, t, points[inside], points[~inside], (mount.x, mount.y), _NOTHING, unsure, config.SPATIAL_CAMERA_ERROR,
+        sensor, t, points[inside], points[~inside & ~grazed], (mount.x, mount.y), _NOTHING, unsure, config.SPATIAL_CAMERA_ERROR,
         max(1, round(depth.size * config.SPATIAL_CAMERA_SUPPORT)), valid_for,
         config.SPATIAL_MAX_RANGE_METRES,
-        view.low_blind_metres(mount, band.low, depth.shape[0] / depth.shape[1]), unsure,
+        view.blind_metres(mount, band, depth.shape[0] / depth.shape[1]),
+        math.radians(mount.yaw_deg), points[grazed], unsure,
     )
 
 
 def from_point_cloud(
-    sensor: str, t: float, points: np.ndarray, mount: Mount, band: HeightBand
+    sensor: str, t: float, points: np.ndarray, mount: Mount, band: HeightBand,
+    *, down_deg: float | None = None, up_deg: float | None = None,
 ) -> RangeReading:
-    """A 3D lidar or depth camera: (N, 3) points in the sensor's x-forward frame."""
+    """A 3D lidar or depth camera: (N, 3) points in the sensor's x-forward frame.
+
+    ``down_deg`` and ``up_deg`` say how far below and above the horizontal it
+    looks. Without them it still finds obstacles, but vouches for no free space.
+    """
     points = np.asarray(points, dtype=float).reshape(-1, 3)
     points = mount.to_vehicle(points[np.isfinite(points).all(axis=1)])
     inside = band.contains(points[:, 2])
-    # The nearest floor it sees is where it starts to see low things.
-    floor = points[points[:, 2] < band.low]
-    blind = (
-        float(np.hypot(floor[:, 0] - mount.x, floor[:, 1] - mount.y).min())
-        if len(floor) else math.inf
-    )
+    blind = math.inf
+    if down_deg is not None and up_deg is not None:
+        blind = max(
+            blind_metres(mount.z - band.low, down_deg), blind_metres(band.high - mount.z, up_deg)
+        )
     return RangeReading(
         sensor, t, points[inside], points[~inside], (mount.x, mount.y), _NOTHING, _NOTHING, config.SPATIAL_LIDAR_ERROR, 5,
         config.SPATIAL_RANGE_VALID_SECONDS, config.SPATIAL_MAX_RANGE_METRES, blind,

@@ -66,7 +66,8 @@ class ReplaySensor:
     - ``{"t": 0, "kind": "distance", "distance": 1.2, "beam_deg": 20}``
 
     ``null`` means nothing in range. Settings: ``path``, ``range`` (how many
-    metres that sensor sees) and ``loop = true``.
+    metres that sensor sees) and ``loop = true``. A recorded point cloud finds
+    obstacles but does not vouch for free space.
     """
 
     def __init__(self, sensor: SensorConfig, rig: Rig) -> None:

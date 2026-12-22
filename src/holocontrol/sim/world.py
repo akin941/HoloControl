@@ -133,6 +133,8 @@ class SimSensor:
     """Between the rays of a lidar or distance sensor."""
     low: float | None = None
     """A camera ignores what is lower than this; ``None``: the usual height."""
+    high: float | None = None
+    """And what is higher than this, because the vehicle passes under it."""
     _next: float = 0.0
     _late: list[tuple[float, RangeReading]] = field(default_factory=list)
 
@@ -202,8 +204,10 @@ class SimSensor:
             depth = np.where((meets <= obstacle.height) & (meets >= 0.0), np.minimum(depth, distance), depth)
         depth = np.minimum(depth * self._scale * self._random.uniform(0.95, 1.05), 50.0)
         band = HeightBand(config.SPATIAL_MIN_HEIGHT_METRES, config.SPATIAL_MAX_HEIGHT_METRES)
-        if self.low is not None:
-            band = replace(band, low=self.low)
+        band = HeightBand(
+            band.low if self.low is None else self.low,
+            band.high if self.high is None else self.high,
+        )
         reading = from_depth_map(self.name, t, depth, view, self.mount, band)
         return replace(reading, max_range=self.max_range)
 
