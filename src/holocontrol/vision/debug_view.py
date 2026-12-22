@@ -11,7 +11,7 @@ temporal trajectory info.
 from __future__ import annotations
 
 import time
-from collections import deque
+from collections import Counter, deque
 
 import cv2
 import numpy as np
@@ -24,6 +24,7 @@ from holocontrol.cursor.types import (
     VirtualDragDemo,
     pinch_marker_state,
 )
+from holocontrol.environment import ANIMAL, PERSON, VEHICLE, EnvironmentObject
 from holocontrol.gestures.geometry import nearest_finger_name
 from holocontrol.gestures.types import Action, Gesture, GestureReading
 from holocontrol.vision.landmarks import HAND_CONNECTIONS, Hand
@@ -53,6 +54,13 @@ _COLOR_DRAG_GRABBED = (40, 220, 150)
 _COLOR_ANCHOR_PALM = (180, 100, 255)
 _COLOR_ANCHOR_INDEX = (100, 255, 180)
 _COLOR_ANCHOR_HYBRID = (255, 200, 100)
+
+# Environment boxes (BGR), one per object group.
+_ENVIRONMENT_COLORS = {
+    PERSON: (90, 210, 255),
+    ANIMAL: (120, 220, 120),
+    VEHICLE: (255, 160, 90),
+}
 
 _LANDMARK_RADIUS = 3
 _CONNECTION_THICKNESS = 1
@@ -127,12 +135,17 @@ class DebugView:
         face_active: bool = False,
         pinch_diag: tuple[str, ...] = (),
         bench_lines: tuple[str, ...] = (),
+        environment_active: bool = False,
+        environment_objects: tuple[EnvironmentObject, ...] = (),
+        environment_events: tuple[str, ...] = (),
     ) -> np.ndarray:
         frame = _display_canvas(frame)
         # Text panels start below the banner so the one indicator that must
         # stay readable (what the hand is doing to the real mouse) is never
         # covered.
         self._panel_top = _BANNER_HEIGHT if real_banner else 0
+        if environment_active:
+            _draw_environment(frame, environment_objects, environment_events)
         annotated = self._draw_hands(frame, hands, readings)
         if real_banner:
             annotated = self._draw_interaction_banner(annotated, interaction)
@@ -738,6 +751,36 @@ class DebugView:
             (text, _COLOR_HIGHLIGHT if text.startswith("---") else _COLOR_TEXT) for text in lines
         ]
         _draw_text_columns(frame, colored, panel_w=330, side="right", top=getattr(self, "_panel_top", 0))
+
+
+def _draw_environment(
+    frame: np.ndarray, objects: tuple[EnvironmentObject, ...], events: tuple[str, ...]
+) -> None:
+    """Boxes, plus a line that is always there while the detector runs.
+
+    ``objects`` are already in display coordinates (mirrored if the preview is).
+    """
+    height, width = frame.shape[:2]
+    for obj in objects:
+        color = _ENVIRONMENT_COLORS[obj.group]
+        x0, y0 = int(obj.box.x0 * width), int(obj.box.y0 * height)
+        x1, y1 = int(obj.box.x1 * width), int(obj.box.y1 * height)
+        cv2.rectangle(frame, (x0, y0), (x1, y1), color, 2)
+        # Inside the box, so an object touching the top edge keeps its name.
+        _outlined_text(frame, f"{obj.label} #{obj.id} {obj.score:.2f}", (x0 + 6, y0 + 22), color)
+    counts = Counter(o.group for o in objects)
+    summary = "  ".join(f"{group} {n}" for group, n in sorted(counts.items())) or "nothing"
+    lines = [*events[-3:], f"ENV: ON  {summary}"]
+    for i, line in enumerate(reversed(lines)):
+        _outlined_text(frame, line, (width // 2 - 110, height - 14 - 22 * i), _COLOR_TEXT)
+
+
+def _outlined_text(
+    frame: np.ndarray, text: str, origin: tuple[int, int], color: tuple[int, int, int]
+) -> None:
+    """Text that stays readable on any background, without a panel behind it."""
+    cv2.putText(frame, text, origin, _FONT, 0.6, (0, 0, 0), 4, cv2.LINE_AA)
+    cv2.putText(frame, text, origin, _FONT, 0.6, color, 1, cv2.LINE_AA)
 
 
 def _display_canvas(frame: np.ndarray) -> np.ndarray:

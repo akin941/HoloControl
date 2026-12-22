@@ -30,6 +30,7 @@ class Capability(str, Enum):
     CURSOR_MOVE = "cursor_move"
     MOUSE_BUTTONS = "mouse_buttons"
     SCROLL = "scroll"
+    ENVIRONMENT = "environment"
 
 
 #: A capability on the left cannot be enabled unless the one on the right is
@@ -48,8 +49,16 @@ REQUIRES: dict[Capability, Capability] = {
 #: SCROLL joined this set in T20: it posts real OS scroll-wheel events same
 #: as MOUSE_BUTTONS posts real clicks, so the control-server API (a valid
 #: token being the only other gate) must not be able to turn it on silently.
+#:
+#: ENVIRONMENT drives nothing, but it reports on other people in view, so it
+#: is as deliberate a choice as face tracking.
 NEEDS_CONFIRMATION: frozenset[Capability] = frozenset(
-    {Capability.MOUSE_BUTTONS, Capability.FACE_TRACKING, Capability.SCROLL}
+    {
+        Capability.MOUSE_BUTTONS,
+        Capability.FACE_TRACKING,
+        Capability.SCROLL,
+        Capability.ENVIRONMENT,
+    }
 )
 
 _DEFAULTS: dict[Capability, bool] = {
@@ -58,6 +67,7 @@ _DEFAULTS: dict[Capability, bool] = {
     Capability.CURSOR_MOVE: False,
     Capability.MOUSE_BUTTONS: False,
     Capability.SCROLL: False,
+    Capability.ENVIRONMENT: False,
 }
 
 

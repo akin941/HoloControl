@@ -175,6 +175,15 @@ table.kv td:last-child { font-family: var(--mono); text-align: right; }
   </div>
 </section>
 
+<section class="panel" id="environmentPanel">
+  <h2>Environment <span class="hint" id="environmentStatus"></span></h2>
+  <table class="kv" id="environmentTable"></table>
+  <div class="hint">
+    People, animals and vehicles the camera sees. It never says who a person
+    is, stores no image and never affects the mouse. Not a safety alarm.
+  </div>
+</section>
+
 <section class="panel">
   <h2>Camera preview</h2>
   <div class="preview-toggle">
@@ -257,7 +266,7 @@ table.kv td:last-child { font-family: var(--mono); text-align: right; }
 
   // -- capabilities ---------------------------------------------------------
 
-  var CONFIRM_NEEDED = {mouse_buttons: true, face_tracking: true, scroll: true};
+  var CONFIRM_NEEDED = {mouse_buttons: true, face_tracking: true, scroll: true, environment: true};
   var lastState = {};
 
   function renderCapabilities(state) {
@@ -398,6 +407,23 @@ table.kv td:last-child { font-family: var(--mono); text-align: right; }
     }).join("");
   }
 
+  function renderEnvironment(t) {
+    var e = t.environment || {status: "off"};
+    var active = e.status === "running" || e.status === "loading";
+    document.getElementById("environmentPanel").style.opacity = active ? "1" : "0.45";
+    document.getElementById("environmentStatus").textContent = "(" + e.status + ")";
+    var rows = (e.objects || []).map(function (o) {
+      return [o.label + " #" + o.id, Math.round(o.score * 100) + "%, " + Math.round(o.seconds) + " s"];
+    });
+    if (active && !rows.length) rows.push(["in view", "nothing"]);
+    (e.events || []).slice().reverse().forEach(function (ev) {
+      rows.push([Math.round(ev.seconds_ago) + " s ago", ev.text]);
+    });
+    document.getElementById("environmentTable").innerHTML = rows.map(function (r) {
+      return "<tr><td>" + r[0] + "</td><td>" + r[1] + "</td></tr>";
+    }).join("");
+  }
+
   // -- preview ------------------------------------------------------------
 
   var previewTimer = null;
@@ -495,6 +521,7 @@ table.kv td:last-child { font-family: var(--mono); text-align: right; }
       renderBanner(t);
       renderSignals(t);
       renderContext(t);
+      renderEnvironment(t);
     }).catch(function () { setConnected(false); });
   }
 

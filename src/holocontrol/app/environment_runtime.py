@@ -19,14 +19,15 @@ import contextlib
 import logging
 import threading
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
-from typing import Protocol
+from typing import Any, Protocol
 
 import numpy as np
 
 from holocontrol import config
 from holocontrol.environment import (
+    ENTERED,
     Detection,
     EnvironmentEvent,
     EnvironmentSnapshot,
@@ -61,6 +62,38 @@ class EnvironmentView:
     def active(self) -> bool:
         """True while a model is loaded or being loaded."""
         return self.status in (LOADING, RUNNING)
+
+
+def describe_event(event: EnvironmentEvent) -> str:
+    """One line for the log, the overlay and the page."""
+    text = f"{event.label} #{event.id} {event.kind}"
+    return text if event.kind == ENTERED else f"{text} after {event.duration_seconds:.0f} s"
+
+
+def environment_telemetry(
+    view: EnvironmentView, recent: Iterable[EnvironmentEvent], t: float
+) -> dict[str, Any]:
+    """The control page's data. No boxes: the page has no use for positions."""
+    return {
+        "status": view.status,
+        "error": view.error,
+        "detect_ms": round(view.detect_ms, 1),
+        "counts": view.snapshot.counts,
+        "objects": [
+            {
+                "id": o.id,
+                "label": o.label,
+                "group": o.group,
+                "score": round(o.score, 2),
+                "seconds": round(o.age_seconds, 1),
+            }
+            for o in view.snapshot.objects
+        ],
+        "events": [
+            {"text": describe_event(e), "seconds_ago": round(max(0.0, t - e.t), 1)}
+            for e in recent
+        ],
+    }
 
 
 def _load_default_detector() -> Detector:

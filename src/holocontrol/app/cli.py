@@ -186,6 +186,15 @@ def main(argv: list[str] | None = None) -> int:
         "Numbers only; never an image, never drives input.",
     )
     parser.add_argument(
+        "--environment",
+        action="store_true",
+        help="start with environment perception on: finds and tracks people, "
+        "animals and vehicles and reports when they enter or leave. Off by "
+        "default; this flag IS the confirmation it needs. It never says who a "
+        "person is, never stores an image, never drives input. The first use "
+        "downloads a 7 MB model.",
+    )
+    parser.add_argument(
         "--save-profile",
         type=str,
         default=None,
@@ -444,6 +453,8 @@ def main(argv: list[str] | None = None) -> int:
                 caps.request({Capability.SCROLL: True}, confirmed=True)
         if args.face_tracking:
             caps.request({Capability.FACE_TRACKING: True}, confirmed=True)
+        if args.environment:
+            caps.request({Capability.ENVIRONMENT: True}, confirmed=True)
         print("Effective capabilities (as seeded by the other flags):")
         for cap, enabled in caps.as_dict().items():
             note = ""
@@ -453,11 +464,13 @@ def main(argv: list[str] | None = None) -> int:
                 note = "  (needs confirmation to enable; --real-scroll confirms it)"
             elif cap == "face_tracking" and not enabled:
                 note = "  (needs confirmation to enable; --face-tracking confirms it, T29)"
+            elif cap == "environment" and not enabled:
+                note = "  (needs confirmation to enable; --environment confirms it)"
             print(f"  {cap:<15} {'on' if enabled else 'off'}{note}")
         print(
             "\nThis snapshot is what the process would start with; the control "
             "server (--control-server, T27) can change any of these at runtime "
-            "-- MOUSE_BUTTONS, SCROLL and FACE_TRACKING still need confirmation "
+            "-- MOUSE_BUTTONS, SCROLL, FACE_TRACKING and ENVIRONMENT still need confirmation "
             "there too."
         )
         return 0
@@ -611,6 +624,7 @@ def main(argv: list[str] | None = None) -> int:
             hud_corner=args.hud_corner,
             face_tracking=args.face_tracking,
             trace_face=args.trace_face,
+            environment=args.environment,
             gesture_bench=args.gesture_bench,
         )
     )

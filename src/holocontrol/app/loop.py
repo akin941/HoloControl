@@ -14,6 +14,7 @@ import signal
 import sys
 import threading
 import time
+from collections import deque
 
 import numpy as np
 
@@ -37,6 +38,7 @@ from holocontrol.app.outputs import (
 from holocontrol.app.session import Session
 from holocontrol.capabilities import Capability, CapabilitySet
 from holocontrol.cursor import TargetPanel, VirtualDragDemo
+from holocontrol.environment import EnvironmentEvent
 from holocontrol.logging_setup import RingBufferHandler, log_event
 from holocontrol.platform import (
     ButtonDebugLatch,
@@ -79,6 +81,7 @@ def run_loop(
     face_tracking: bool = False,
     trace_face: bool = False,
     gesture_bench: bool = False,
+    environment: bool = False,
 ) -> int:
     """Blocking main loop. Returns a process exit code.
 
@@ -155,6 +158,19 @@ def run_loop(
 
     context_tracker = ContextTracker()
 
+    # Environment perception (people, animals, vehicles). Off until its
+    # capability is on. Runs on its own thread for the live camera, inline for
+    # a file source; its results never reach Session or RealOutput.
+    from holocontrol.app.environment_runtime import (
+        FAILED,
+        EnvironmentRuntime,
+        describe_event,
+        environment_telemetry,
+    )
+
+    env_runtime = EnvironmentRuntime(synchronous=source_kind != "camera")
+    env_recent: deque[EnvironmentEvent] = deque(maxlen=config.ENVIRONMENT_RECENT_EVENTS)
+
     fps_tracker = RateTracker(window_seconds=1.0)
     latency_meter = LatencyMeter(alpha=0.1)
     gesture_latency_meter = LatencyMeter(alpha=0.2)
@@ -229,6 +245,9 @@ def run_loop(
         # real_mode_active: face perception has nothing to do with real
         # cursor/button output and does not require it.
         capabilities.request({Capability.FACE_TRACKING: True}, confirmed=True)
+    if environment:
+        # The CLI flag is the confirmation, as above.
+        capabilities.request({Capability.ENVIRONMENT: True}, confirmed=True)
 
     session = Session(
         profile=profile,
@@ -592,6 +611,21 @@ def run_loop(
             for ev in context_events:
                 log_event("context", f"{ev.kind}: {ev.detail}", level=logging.INFO)
 
+            env_runtime.set_enabled(capabilities.is_enabled(Capability.ENVIRONMENT))
+            env_runtime.submit(frame, t)
+            env_view = env_runtime.poll()
+            if env_view.status == FAILED:
+                # Show the switch as it really is; the next frame then stops
+                # the runtime, so a failure is not retried on every frame.
+                print(env_view.error, file=sys.stderr)
+                log_event("environment", env_view.error, level=logging.ERROR)
+                capabilities.request({Capability.ENVIRONMENT: False})
+            if not env_view.active:
+                env_recent.clear()
+            for env_event in env_view.events:
+                env_recent.append(env_event)
+                log_event("environment", describe_event(env_event))
+
             # T27: apply any queued capability changes on this thread (never
             # the HTTP thread), then publish the resulting state.  Draining
             # runs every frame, so a request completes within one frame under
@@ -811,6 +845,7 @@ def run_loop(
                     "scroll_lines_y": round(sf.scroll_lines_y, 2),
                     "scroll_lines_x": round(sf.scroll_lines_x, 2),
                     "face_tracking_active": face_tracker is not None,
+                    "environment": environment_telemetry(env_view, env_recent, t),
                     "context": {
                         "attention": context_snapshot.attention,
                         "attention_seconds": round(context_snapshot.attention_seconds, 1),
@@ -949,6 +984,11 @@ def run_loop(
                 face_active=face_tracker is not None,
                 pinch_diag=format_pinch_diag(sf, metrics) + format_interaction_diag(sf, metrics),
                 bench_lines=bench_lines,
+                environment_active=env_view.active,
+                environment_objects=(
+                    env_view.snapshot.mirrored() if mirror_preview else env_view.snapshot
+                ).objects,
+                environment_events=tuple(describe_event(e) for e in env_recent),
             )
             renderer.show(annotated)
             key = renderer.poll_key()
@@ -961,6 +1001,7 @@ def run_loop(
                         fps=fps_tracker.fps,
                         control_hand=cursor_snapshot.control_hand,
                         face_active=face_tracker is not None,
+                        environment_active=env_view.active,
                     )
 
             # T21 A4: a rewriting terminal status line for headless users.
@@ -978,6 +1019,8 @@ def run_loop(
                         clicks=button_down_count,
                         scroll_state=sf.scroll_state if session.scroll is not None else "off",
                         face_active=face_tracker is not None,
+                        environment_active=env_view.active,
+                        environment_count=len(env_view.snapshot.objects),
                     )
                     print_status_line(line, sys.stdout)
 
@@ -1045,6 +1088,7 @@ def run_loop(
         if face_tracker is not None:
             with contextlib.suppress(Exception):
                 face_tracker.close()
+        env_runtime.close()
         renderer.close()
         if status_hud is not None:
             with contextlib.suppress(Exception):
