@@ -1,0 +1,31 @@
+# Plain commands instead of a goal: forward, turn, forward into a wall. The
+# vehicle must stop before the wall although it is told to go on.
+#
+#   uv run holocontrol-sim examples/sim/commands.toml
+
+[vehicle]
+type = "rover"
+
+[run]
+seconds = 20
+
+[[sensor]]
+name = "roof"
+type = "lidar"
+z = 0.4
+
+[[command]]
+t = 0
+forward = 0.6
+[[command]]
+t = 4
+turn = 0.8
+[[command]]
+t = 6
+forward = 0.6         # towards the wall, and never told to stop
+
+[[obstacle]]
+x = 2.0
+y = 6.0
+length = 12.0
+width = 0.2

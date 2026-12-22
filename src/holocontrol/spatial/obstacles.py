@@ -262,7 +262,7 @@ def _visibility(
     ends = np.concatenate([reading.points[:, :2], reading.passed[:, :2]]) - origin
     bearings = np.concatenate([np.arctan2(ends[:, 1], ends[:, 0]), reading.open_bearings])
     reaches = np.concatenate(
-        [np.hypot(ends[:, 0], ends[:, 1]), np.full(len(reading.open_bearings), np.inf)]
+        [np.hypot(ends[:, 0], ends[:, 1]), np.full(len(reading.open_bearings), reading.max_range)]
     )
     # One line per degree is enough, and keeps a camera's thousands of pixels
     # cheap: the furthest one in each degree.

@@ -328,6 +328,29 @@ the top of `src/holocontrol/spatial/sensors.py`. Nothing else changes.
 3. Hold a large object close to the camera: `ahead` turns `NEAR`.
 4. Move the cursor and pinch: it feels the same as without `--spatial`.
 
+### Vehicle simulator
+
+```bash
+uv run holocontrol-sim examples/sim/room.toml                    # a rover, a room, someone walking
+uv run holocontrol-sim examples/sim/room.toml --vehicle drone
+uv run holocontrol-sim examples/sim/harbour.toml                 # a boat, which brakes slowly
+uv run holocontrol-sim examples/sim/commands.toml                # told to drive into a wall
+```
+
+Green is space seen to be free, red is a remembered obstacle, grey is unknown,
+white outlines are the real world, blue is the planned way. Space is the
+emergency stop, `q` quits, `--headless` prints only the report.
+
+The simulated sensors feed the code a real vehicle would use. It lets the
+vehicle move only where it can still stop within space it has seen to be free,
+and stops it when sensors, position or commands fall silent. The files in
+`examples/sim/` explain every setting, including a sensor that fails on the way
+(`silent_from`).
+
+**No real vehicle is connected, and simulation does not prove that one would be
+safe.** One forward camera is not enough to drive: a lidar or three wide cameras
+are.
+
 ## Permissions
 
 - **Camera** is requested on the first run ("`python would like to access the

@@ -1,0 +1,81 @@
+"""``holocontrol-sim``: run a scenario, with a window or without."""
+
+from __future__ import annotations
+
+import argparse
+import sys
+import time
+from pathlib import Path
+
+from holocontrol.sim.run import COLLISION, CONTROL_SECONDS, Simulation
+from holocontrol.sim.scenario import load_scenario
+from holocontrol.toml_checks import TomlError
+from holocontrol.vehicle.commands import PROFILES
+
+_WINDOW = "HoloControl simulator"
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(
+        prog="holocontrol-sim",
+        description="Drive a simulated vehicle through the real sensing and safety code. "
+        "Keys: space = emergency stop and release, q = quit.",
+    )
+    parser.add_argument("scenario", type=Path, help="a TOML file; see examples/sim/")
+    parser.add_argument("--vehicle", choices=tuple(PROFILES), help="use this one instead")
+    parser.add_argument("--headless", action="store_true", help="no window, only the report")
+    parser.add_argument("--speed", type=float, default=1.0, help="2 is twice as fast (window only)")
+    parser.add_argument("--seed", type=int, default=0, help="other sensor noise")
+    args = parser.parse_args(argv)
+    if not 0.1 <= args.speed <= 20:
+        parser.error("--speed must be between 0.1 and 20")
+    try:
+        sim = Simulation(load_scenario(args.scenario, vehicle=args.vehicle, seed=args.seed))
+    except TomlError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 2
+    if args.headless:
+        sim.run()
+    elif not _show(sim, args.speed):
+        print("stopped by the user")
+        return 0
+    print("\n".join(sim.report.lines()))
+    return 1 if sim.report.outcome == COLLISION else 0
+
+
+def _show(sim: Simulation, speed: float) -> bool:
+    """Run in a window; False if the user quit."""
+    import cv2
+
+    from holocontrol.sim.view import draw
+
+    governor, halted, last = sim.controller.governor, False, ""
+    picture = None
+    try:
+        for decision in sim:
+            started = time.perf_counter()
+            what = f"{decision.limit} {decision.reason}".strip()
+            if what != last:
+                last = what
+                print(f"{sim.vehicle.t:6.1f} s  {what}")
+            picture = draw(sim, decision)
+            cv2.imshow(_WINDOW, picture)
+            spare = CONTROL_SECONDS / speed - (time.perf_counter() - started)
+            key = cv2.waitKey(max(1, round(spare * 1000))) & 0xFF
+            if key in (ord("q"), 27):
+                return False
+            if key == ord(" "):
+                halted = not halted
+                if halted:
+                    governor.emergency_stop("emergency stop: press space to release")
+                else:
+                    governor.release()
+        if picture is not None:
+            cv2.waitKey(1500)
+    finally:
+        cv2.destroyAllWindows()
+    return True
+
+
+if __name__ == "__main__":
+    sys.exit(main())

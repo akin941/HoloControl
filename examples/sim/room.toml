@@ -1,0 +1,71 @@
+# A rover crosses a furnished room using a lidar, while someone walks about.
+#
+#   uv run holocontrol-sim examples/sim/room.toml
+#
+# World: x to the right, y up, in metres. Angles in degrees, positive to the left.
+
+[vehicle]
+type = "rover"        # rover, car, boat or drone
+x = 0.0
+y = 0.0
+yaw_deg = 0
+
+[goal]                # or a list of [[command]] blocks: see commands.toml
+x = 8.0
+y = 4.0
+
+[run]
+seconds = 90
+
+[[sensor]]
+name = "roof"
+type = "lidar"        # lidar, camera or distance
+z = 0.4               # where it sits on the vehicle: x, y, z, yaw_deg, ...
+# range = 10.0        # metres
+# hz = 10.0           # readings per second
+# delay = 0.05        # seconds until a reading arrives
+# silent_from = 5.0   # fails at this time, to see what happens
+
+[[obstacle]]          # walls
+x = 4.0
+y = -2.1
+length = 12.0
+width = 0.2
+[[obstacle]]
+x = 4.0
+y = 6.1
+length = 12.0
+width = 0.2
+[[obstacle]]
+x = -2.1
+y = 2.0
+length = 0.2
+width = 8.4
+[[obstacle]]
+x = 10.1
+y = 2.0
+length = 0.2
+width = 8.4
+
+[[obstacle]]          # a table, turned a little
+x = 3.0
+y = 0.6
+length = 1.4
+width = 0.8
+yaw_deg = 20
+[[obstacle]]          # a sofa
+x = 5.5
+y = 3.6
+length = 0.9
+width = 2.2
+[[obstacle]]          # a plant
+x = 7.0
+y = 1.0
+radius = 0.25
+
+[[obstacle]]          # a person walking up and down
+x = 4.4
+y = -1.0
+radius = 0.25
+path = [[4.4, 5.0]]
+speed = 0.5

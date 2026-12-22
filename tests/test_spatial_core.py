@@ -41,7 +41,7 @@ def _lidar(ranges, t=0.0, **kwargs):
     n = len(ranges)
     return from_lidar_scan(
         "lidar", t, np.arange(n) * 2 * math.pi / n, np.array(ranges, dtype=float),
-        Mount(z=0.2, **kwargs),
+        Mount(z=0.2, **kwargs), max_range=10.0
     )
 
 
@@ -162,7 +162,7 @@ def test_a_point_cloud_ignores_the_ground():
 
 
 def test_a_distance_sensor_covers_only_its_beam():
-    snapshot = _evaluate(from_distance("sonar", 0.0, 0.6, Mount(yaw_deg=-90), beam_deg=20))
+    snapshot = _evaluate(from_distance("sonar", 0.0, 0.6, Mount(yaw_deg=-90), beam_deg=20, max_range=10.0))
     assert _state(snapshot, "right").state == "near"
     assert sum(s.state != "unknown" for s in snapshot.sectors) == 1
 
@@ -170,7 +170,7 @@ def test_a_distance_sensor_covers_only_its_beam():
 def test_a_narrow_beam_cannot_declare_a_whole_direction_clear():
     def ahead(*yaws):
         readings = [
-            from_distance(f"s{yaw}", 0.0, None, Mount(yaw_deg=yaw), beam_deg=25) for yaw in yaws
+            from_distance(f"s{yaw}", 0.0, None, Mount(yaw_deg=yaw), beam_deg=25, max_range=10.0) for yaw in yaws
         ]
         return _state(_evaluate(*readings), "ahead").state
 
@@ -183,7 +183,7 @@ def test_a_narrow_beam_cannot_declare_a_whole_direction_clear():
 
 @pytest.mark.parametrize("value", [-math.inf, 0.0, -1.0, math.nan])
 def test_a_distance_sensor_that_could_not_measure_is_not_clear(value):
-    reading = from_distance("sonar", 0.0, value, Mount(), beam_deg=60)
+    reading = from_distance("sonar", 0.0, value, Mount(), beam_deg=60, max_range=10.0)
     assert _state(_evaluate(reading), "ahead").state == "unknown"
 
 
@@ -249,7 +249,7 @@ def test_a_sensor_that_became_blind_cannot_withdraw_its_warning():
 
 
 def test_one_sensors_doubt_is_not_overruled_by_anothers_open_view():
-    close = from_distance("sonar", 0.0, -math.inf, Mount(), beam_deg=40)
+    close = from_distance("sonar", 0.0, -math.inf, Mount(), beam_deg=40, max_range=10.0)
     assert _state(_evaluate(close, _lidar([math.inf] * 360)), "ahead").state == "unknown"
     assert _state(_evaluate(close, _lidar([5.0] * 360)), "ahead").state == "unknown"
 
@@ -258,7 +258,7 @@ def test_a_corner_sensor_cannot_vouch_for_the_whole_side():
     car = Footprint(length=4.5, width=1.8)
     angles = np.radians(np.arange(-40, 41))
     side = from_lidar_scan(
-        "corner", 0.0, angles, np.full(81, math.inf), Mount(x=2.25, y=0.9, z=0.5, yaw_deg=90)
+        "corner", 0.0, angles, np.full(81, math.inf), Mount(x=2.25, y=0.9, z=0.5, yaw_deg=90), max_range=10.0
     )
     world = ObstacleMap(footprint=car)
     world.add(side)
@@ -267,7 +267,7 @@ def test_a_corner_sensor_cannot_vouch_for_the_whole_side():
     world = ObstacleMap(footprint=car)
     world.add(from_lidar_scan(
         "side", 0.0, np.radians(np.arange(-90, 91)), np.full(181, math.inf),
-        Mount(y=0.9, z=0.5, yaw_deg=90),
+        Mount(y=0.9, z=0.5, yaw_deg=90), max_range=10.0
     ))
     assert _state(world.evaluate(0.0), "left").state == "clear"
 
@@ -275,7 +275,7 @@ def test_a_corner_sensor_cannot_vouch_for_the_whole_side():
 def test_a_sensor_slightly_off_centre_can_still_see_clear():
     for mount in (Mount(x=0.3, z=0.5), Mount(x=-0.1, y=0.1, z=0.5)):
         reading = from_lidar_scan(
-            "lidar", 0.0, np.radians(np.arange(360)), np.full(360, math.inf), mount
+            "lidar", 0.0, np.radians(np.arange(360)), np.full(360, math.inf), mount, max_range=10.0
         )
         assert _state(_evaluate(reading), "ahead").state == "clear"
 
@@ -323,13 +323,13 @@ def test_scattered_failed_rays_do_not_hide_an_off_centre_lidars_view():
             ranges[1:8] = math.nan  # several together: something may be there
         world = ObstacleMap(footprint=car)
         world.add(from_lidar_scan(
-            "nose", 0.0, np.radians(np.arange(360)), ranges, Mount(x=2.25, z=0.5)
+            "nose", 0.0, np.radians(np.arange(360)), ranges, Mount(x=2.25, z=0.5), max_range=10.0
         ))
         assert _state(world.evaluate(0.0), "ahead").state == expected
     # Too coarse a scanner cannot afford to lose a ray.
     coarse = np.full(36, math.inf)
     coarse[0] = math.nan
-    reading = from_lidar_scan("c", 0.0, np.radians(np.arange(36) * 10), coarse, Mount(z=0.2))
+    reading = from_lidar_scan("c", 0.0, np.radians(np.arange(36) * 10), coarse, Mount(z=0.2), max_range=10.0)
     assert len(reading.unsure_bearings) == 1
 
 
@@ -348,7 +348,7 @@ def test_no_gap_wider_than_five_degrees_is_ever_clear(car, mount):
         ranges = np.full(360, math.inf)
         ranges[[(start + k) % 360 for k in range(6)]] = math.nan
         world = ObstacleMap(footprint=car)
-        world.add(from_lidar_scan("lidar", 0.0, angles, ranges, mount))
+        world.add(from_lidar_scan("lidar", 0.0, angles, ranges, mount, max_range=10.0))
         assert _state(world.evaluate(0.0), "ahead").state == "unknown", start
 
 
@@ -385,7 +385,7 @@ def test_a_silent_sensors_obstacle_is_not_cleared_by_one_that_cannot_see_it():
 
 def test_a_removed_sensors_obstacle_stays_unknown():
     world = ObstacleMap()
-    world.add(from_distance("sonar", 0.0, 0.5, Mount()))
+    world.add(from_distance("sonar", 0.0, 0.5, Mount(), max_range=10.0))
     world.evaluate(0.0)
     world.remove("sonar")
     world.add(_lidar([math.inf] * 360, t=0.1))
@@ -398,10 +398,10 @@ def test_an_obstacle_that_gets_too_close_to_measure_is_lost_not_cleared():
 
 def test_distances_are_measured_from_the_vehicles_edge():
     world = ObstacleMap(footprint=Footprint(length=4.0, width=2.0))
-    world.add(from_distance("bumper", 0.0, 0.3, Mount(x=2.0)))
+    world.add(from_distance("bumper", 0.0, 0.3, Mount(x=2.0), max_range=10.0))
     ahead = _state(world.evaluate(0.0), "ahead")
     assert ahead.state == "near" and ahead.distance == pytest.approx(0.3, abs=0.05)
-    world.add(from_distance("side", 0.0, 0.3, Mount(y=1.0, yaw_deg=90)))
+    world.add(from_distance("side", 0.0, 0.3, Mount(y=1.0, yaw_deg=90), max_range=10.0))
     assert _state(world.evaluate(0.0), "left").distance == pytest.approx(0.3, abs=0.05)
 
 
@@ -437,7 +437,7 @@ def test_a_silent_sensor_becomes_unknown_never_clear():
 def test_losing_one_sensor_keeps_the_other():
     world = ObstacleMap()
     world.add(_lidar([4.0] * 360, t=0.0))
-    world.add(from_distance("sonar", 9.9, 3.0, Mount()))
+    world.add(from_distance("sonar", 9.9, 3.0, Mount(), max_range=10.0))
     ahead = _state(world.evaluate(10.0), "ahead")
     assert (ahead.sensor, ahead.distance) == ("sonar", pytest.approx(3.0))
 
@@ -457,7 +457,7 @@ def _events(distances, dt=0.1):
     for i, d in enumerate(distances):
         t = i * dt
         if d is not None:
-            world.add(from_distance("sonar", t, d, Mount()))
+            world.add(from_distance("sonar", t, d, Mount(), max_range=10.0))
         out += [(e.kind, e.sector) for e in world.evaluate(t).events]
     return out
 

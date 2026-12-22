@@ -1,0 +1,159 @@
+"""Finds a way to a point and turns it into commands.
+
+Not trusted with safety: whatever it asks for still goes through the governor.
+It plans on a coarser copy of the grid, treating unseen places as passable but
+costly, so that it explores without preferring to. Every vehicle, a drone too,
+is turned to face its way, because that is where most sensors look.
+"""
+
+from __future__ import annotations
+
+import heapq
+import math
+
+import numpy as np
+
+from holocontrol.vehicle.commands import STOP, DriveCommand, Odometry, VehicleProfile
+from holocontrol.vehicle.grid import CELL, LocalGrid
+
+_COARSE = 2  # planning cells are this many grid cells wide
+_STEP = CELL * _COARSE
+_UNSEEN_COST = 1.0
+_NEAR_COST = 3.0
+
+
+class Planner:
+    def __init__(self, profile: VehicleProfile, goal: tuple[float, float]) -> None:
+        self._profile = profile
+        self.goal = goal
+        self.path: list[tuple[float, float]] = []
+        """World points from the vehicle to the goal; empty when there is no way."""
+        self._planned_at = -math.inf
+        self._turning = 0
+
+    def arrived(self, now: Odometry) -> bool:
+        near = max(0.3, self._profile.footprint.length / 4.0)
+        return math.hypot(self.goal[0] - now.x, self.goal[1] - now.y) <= near
+
+    def command(self, grid: LocalGrid, now: Odometry, t: float) -> DriveCommand:
+        if self.arrived(now):
+            return STOP
+        if not 0.0 <= t - self._planned_at < 0.5:
+            self._planned_at = t
+            self.path = self._plan(grid, now, t)
+        return self._follow(now) if self.path else STOP
+
+    # -- finding a way -----------------------------------------------------
+
+    def _plan(self, grid: LocalGrid, now: Odometry, t: float) -> list[tuple[float, float]]:
+        n = grid.cells // _COARSE
+        blocks = (n, _COARSE, n, _COARSE)
+        size = n * _COARSE
+        occupied = grid.occupied[:size, :size].reshape(blocks).any(axis=(1, 3))
+        unseen = (t - grid.free_at[:size, :size] > 30.0).reshape(blocks).any(axis=(1, 3))
+        half = self._profile.footprint.width / 2.0 + self._profile.margin + CELL
+        walls = _grown(occupied, half)
+        close = _grown(occupied, half + 0.4 + self._profile.footprint.length / 10.0)
+
+        def cell(x: float, y: float) -> tuple[int, int]:
+            i = (math.floor(x / CELL) - int(grid.corner[0])) // _COARSE
+            j = (math.floor(y / CELL) - int(grid.corner[1])) // _COARSE
+            return max(0, min(n - 1, i)), max(0, min(n - 1, j))
+
+        start = cell(now.x, now.y)
+        # A goal beyond the grid is approached through the edge nearest to it.
+        goal = cell(*self.goal)
+        if walls[goal]:
+            open_cells = np.argwhere(~walls)
+            if not len(open_cells):
+                return []
+            goal = tuple(open_cells[np.abs(open_cells - np.array(goal)).sum(axis=1).argmin()])
+        cost = 1.0 + _UNSEEN_COST * unseen + _NEAR_COST * close
+        cells = _cheapest(walls, cost, start, goal)
+        return [
+            ((i + 0.5) * _STEP + grid.corner[0] * CELL, (j + 0.5) * _STEP + grid.corner[1] * CELL)
+            for i, j in cells
+        ]
+
+    # -- following it ------------------------------------------------------
+
+    def _follow(self, now: Odometry) -> DriveCommand:
+        p = self._profile
+        ahead = max(0.6, p.footprint.length * 0.8, p.min_turn_radius * 0.6)
+        distances = [math.hypot(x - now.x, y - now.y) for x, y in self.path]
+        nearest = min(range(len(distances)), key=distances.__getitem__)
+        target = next((i for i in range(nearest, len(distances)) if distances[i] >= ahead), -1)
+        x, y = self.path[target]
+        off = math.remainder(math.atan2(y - now.y, x - now.x) - now.yaw, 2.0 * math.pi)
+        reach = max(0.2, distances[target])
+        left_to_go = math.hypot(self.goal[0] - now.x, self.goal[1] - now.y)
+        speed = min(p.max_speed, math.sqrt(p.brake * max(0.05, left_to_go)))
+
+        if p.min_turn_radius == 0.0 and abs(off) > math.radians(50.0):
+            # Keep turning the way it started, or it would dither when the
+            # target is straight behind.
+            self._turning = self._turning or (1 if off > 0 else -1)
+            return DriveCommand(0.0, self._turning * p.max_turn * 0.6)
+        self._turning = 0
+        curve = 2.0 * math.sin(off) / reach
+        if p.min_turn_radius > 0.0:
+            most = 1.0 / p.min_turn_radius
+            if abs(off) > math.pi / 2.0:
+                curve = math.copysign(most, off)
+            curve = max(-most, min(most, curve))
+        # Slow enough for the turn rate, and slower in bends.
+        speed = min(speed, p.max_turn / max(1e-6, abs(curve)), p.max_speed / (1.0 + abs(curve)))
+        return DriveCommand(speed, speed * curve)
+
+
+def _grown(cells: np.ndarray, metres: float) -> np.ndarray:
+    """Every planning cell whose centre is within ``metres`` of a marked one."""
+    reach = math.ceil(metres / _STEP)
+    padded = np.pad(cells, reach)
+    out = np.zeros_like(cells)
+    n = len(cells)
+    for di in range(-reach, reach + 1):
+        for dj in range(-reach, reach + 1):
+            if math.hypot(di, dj) * _STEP <= metres:
+                out |= padded[reach + di : reach + di + n, reach + dj : reach + dj + n]
+    return out
+
+
+def _cheapest(
+    walls: np.ndarray, cost: np.ndarray, start: tuple[int, int], goal: tuple[int, int]
+) -> list[tuple[int, int]]:
+    """A* over eight neighbours. The start may lie in a grown wall."""
+    n = len(walls)
+    blocked, price = walls.tolist(), cost.tolist()
+    best = {start: 0.0}
+    came: dict[tuple[int, int], tuple[int, int]] = {}
+    queue = [(0.0, start)]
+    done = set()
+    while queue:
+        _, here = heapq.heappop(queue)
+        if here == goal:
+            cells = [here]
+            while here in came:
+                here = came[here]
+                cells.append(here)
+            return cells[::-1]
+        if here in done:
+            continue
+        done.add(here)
+        leaving = blocked[here[0]][here[1]]
+        for di in (-1, 0, 1):
+            for dj in (-1, 0, 1):
+                i, j = here[0] + di, here[1] + dj
+                if not (0 <= i < n and 0 <= j < n) or (di == 0 and dj == 0):
+                    continue
+                # From inside a grown wall it may move on, to get away from it.
+                if blocked[i][j] and not leaving:
+                    continue
+                step = (1.414 if di and dj else 1.0) * price[i][j] * (5.0 if blocked[i][j] else 1.0)
+                total = best[here] + step
+                if total < best.get((i, j), math.inf):
+                    best[(i, j)] = total
+                    came[(i, j)] = here
+                    rest = math.hypot(goal[0] - i, goal[1] - j)
+                    heapq.heappush(queue, (total + rest, (i, j)))
+    return []

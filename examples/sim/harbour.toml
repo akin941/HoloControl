@@ -1,0 +1,41 @@
+# A boat, which brakes slowly, leaves between two piers and rounds a buoy.
+#
+#   uv run holocontrol-sim examples/sim/harbour.toml
+
+[vehicle]
+type = "boat"
+
+[goal]
+x = 20.0
+y = 8.0
+
+[run]
+seconds = 120
+
+[[sensor]]
+name = "mast"
+type = "lidar"
+z = 2.0
+
+[[obstacle]]
+x = 3.0
+y = 3.0
+length = 10.0
+width = 1.0
+[[obstacle]]
+x = 3.0
+y = -3.0
+length = 10.0
+width = 1.0
+[[obstacle]]
+x = 12.0
+y = 2.0
+radius = 0.6
+[[obstacle]]          # another boat crossing
+x = 15.0
+y = -4.0
+length = 3.0
+width = 1.2
+yaw_deg = 90
+path = [[15.0, 12.0]]
+speed = 0.4

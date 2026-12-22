@@ -217,7 +217,7 @@ def test_when_the_main_camera_freezes_the_other_sensors_go_on(monkeypatch, tmp_p
     rig_file = tmp_path / "rig.toml"
     rig_file.write_text(
         '[[sensor]]\nname="main"\ntype="camera"\nz=1\n'
-        '[[sensor]]\nname="late"\ntype="replay"\npath="late.jsonl"\nz=0.5\nyaw_deg=180\n'
+        '[[sensor]]\nname="late"\ntype="replay"\npath="late.jsonl"\nrange=10\nz=0.5\nyaw_deg=180\n'
     )
     save_calibration(loop.distance_calibration_path(), "main", CameraCalibration(0.5, 0))
     monkeypatch.setattr(loop, "Camera", FreezingCamera)

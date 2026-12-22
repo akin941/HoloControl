@@ -172,7 +172,7 @@ def sonar():
         def poll(self, t):
             if control["error"]:
                 raise control["error"]
-            return [from_distance(self.sensor.name, t, control["distance"], self.sensor.mount)]
+            return [from_distance(self.sensor.name, t, control["distance"], self.sensor.mount, max_range=10.0)]
 
         def close(self):
             control["closed"] += 1
@@ -375,7 +375,7 @@ def test_a_driver_that_hangs_only_makes_its_own_sensor_stale(sonar):
             calls.append(threading.get_ident())
             if len(calls) > 1:
                 release.wait(10)
-            return [from_distance(self.sensor.name, t, 3.0, self.sensor.mount)]
+            return [from_distance(self.sensor.name, t, 3.0, self.sensor.mount, max_range=10.0)]
 
         def close(self):
             pass
@@ -404,7 +404,7 @@ def test_a_reading_newer_than_the_frame_still_counts(sonar):
             self.sensor = sensor
 
         def poll(self, t):
-            return [from_distance(self.sensor.name, t + 0.02, 3.0, self.sensor.mount, beam_deg=60)]
+            return [from_distance(self.sensor.name, t + 0.02, 3.0, self.sensor.mount, beam_deg=60, max_range=10.0)]
 
         def close(self):
             pass

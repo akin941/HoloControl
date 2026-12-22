@@ -40,4 +40,5 @@ name = "roof-lidar"
 type = "replay"       # a real lidar gets its own type; see spatial/sensors.py
 path = "lidar_walkby.jsonl"
 loop = true
+range = 10.0          # metres it can see; "nothing there" counts only this far
 z = 1.2

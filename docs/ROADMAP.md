@@ -165,8 +165,10 @@ for robots, drones and land, sea and air vehicles. Order:
 3. ~~Distance and obstacles.~~ **CODE DONE**, built for any mix of cameras, lidar
    and distance sensors (owner's request). Only camera depth is real so far;
    drivers wait for hardware. Not yet tried on the owner's camera.
-4. Vehicle command layer (stop, forward, turn), simulator first. Stabilization
-   and emergency stop always stay in the vehicle's own controller.
+4. ~~Vehicle command layer, simulator first.~~ **CODE DONE** in simulation:
+   ground, car, boat and drone behind one governor. Next, when there is hardware:
+   an adapter and a measured profile for it, wheels off the ground first.
+   Stabilization and emergency stop always stay in the vehicle's own controller.
 
 Identifying *who* a person is stays out until the owner decides on it
 separately. Libraries under AGPL (Ultralytics YOLO) are not used.

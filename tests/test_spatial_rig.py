@@ -48,6 +48,7 @@ z = 0.5
 name = "roof"
 type = "replay"
 path = "roof.jsonl"
+range=10
 z = 0.6
 """
 
@@ -118,7 +119,7 @@ def test_a_missing_rig_file_is_named(tmp_path):
 def _replay(tmp_path, lines, extra=""):
     (tmp_path / "rec.jsonl").write_text("\n".join(json.dumps(line) for line in lines))
     rig = load_rig(_write(
-        tmp_path, f'[[sensor]]\nname="s"\ntype="replay"\npath="rec.jsonl"\n{extra or "z=0"}'
+        tmp_path, f'[[sensor]]\nname="s"\ntype="replay"\npath="rec.jsonl"\nrange=10\n{extra or "z=0"}'
     ))
     return open_sensor(rig.sensors[0], rig)
 
@@ -175,7 +176,7 @@ def test_a_new_sensor_type_needs_only_an_adapter(tmp_path):
             self.name, self.mount = config.name, config.mount
 
         def poll(self, t):
-            return [from_distance(self.name, t, 0.1, self.mount)]
+            return [from_distance(self.name, t, 0.1, self.mount, max_range=10.0)]
 
         def close(self):
             pass

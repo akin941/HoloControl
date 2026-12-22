@@ -32,7 +32,7 @@ class RangeReading:
     origin: tuple[float, float]
     """x and y of the sensor: every measurement also shows the line from here."""
     open_bearings: np.ndarray
-    """Radians, seen from ``origin``: rays that met nothing at all."""
+    """Radians, seen from ``origin``: rays that met nothing within ``max_range``."""
     unsure_bearings: np.ndarray
     """Radians, seen from ``origin``: directions the sensor looked in but could not measure, often
     because something is too close. Never evidence that the way is clear."""
@@ -42,6 +42,8 @@ class RangeReading:
     """This many points must be as near as a distance before it counts."""
     valid_for: float
     """Seconds until the reading is too old to use."""
+    max_range: float
+    """Metres the sensor can see. An open ray proves nothing beyond this."""
 
 
 def from_depth_map(
@@ -63,6 +65,7 @@ def from_depth_map(
     return RangeReading(
         sensor, t, points[inside], points[~inside], (mount.x, mount.y), _NOTHING, unsure, config.SPATIAL_CAMERA_ERROR,
         max(1, round(depth.size * config.SPATIAL_CAMERA_SUPPORT)), valid_for,
+        config.SPATIAL_MAX_RANGE_METRES,
     )
 
 
@@ -75,14 +78,17 @@ def from_point_cloud(
     inside = band.contains(points[:, 2])
     return RangeReading(
         sensor, t, points[inside], points[~inside], (mount.x, mount.y), _NOTHING, _NOTHING, config.SPATIAL_LIDAR_ERROR, 5,
-        config.SPATIAL_RANGE_VALID_SECONDS,
+        config.SPATIAL_RANGE_VALID_SECONDS, config.SPATIAL_MAX_RANGE_METRES,
     )
 
 
 def from_lidar_scan(
-    sensor: str, t: float, angles: np.ndarray, ranges: np.ndarray, mount: Mount
+    sensor: str, t: float, angles: np.ndarray, ranges: np.ndarray, mount: Mount,
+    *, max_range: float,
 ) -> RangeReading:
     """A flat scan: angles in radians (positive left) and ranges in metres.
+    ``max_range`` is how far the scanner reliably sees dark surfaces, which is
+    less than the figure on the box.
 
     Infinity means the ray met nothing. Zero, negative and NaN mean the sensor
     could not tell (often: too close), which is not the same thing as clear.
@@ -99,12 +105,13 @@ def from_lidar_scan(
         (mount.x, mount.y),
         _ray_bearings(angles[open_ray], mount),
         _ray_bearings(angles[_wide_failures(angles, hit | open_ray)], mount), config.SPATIAL_LIDAR_ERROR, 2,
-        config.SPATIAL_RANGE_VALID_SECONDS,
+        config.SPATIAL_RANGE_VALID_SECONDS, max_range,
     )
 
 
 def from_distance(
-    sensor: str, t: float, distance: float | None, mount: Mount, *, beam_deg: float = 20.0
+    sensor: str, t: float, distance: float | None, mount: Mount, *, max_range: float,
+    beam_deg: float = 20.0,
 ) -> RangeReading:
     """One ultrasonic, infrared or radar distance. ``None`` or infinity: nothing
     in range. Zero, negative (minus infinity too) and NaN: could not tell.
@@ -122,7 +129,7 @@ def from_distance(
         unsure = _ray_bearings(angles, mount)
     return RangeReading(
         sensor, t, points, _NO_POINTS, (mount.x, mount.y), open_rays, unsure, config.SPATIAL_DISTANCE_SENSOR_ERROR, 1,
-        config.SPATIAL_RANGE_VALID_SECONDS,
+        config.SPATIAL_RANGE_VALID_SECONDS, max_range,
     )
 
 

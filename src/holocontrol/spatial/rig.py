@@ -7,8 +7,8 @@ would otherwise put obstacles in the wrong direction without a word.
 
 from __future__ import annotations
 
-import math
 import tomllib
+from collections.abc import Mapping
 from dataclasses import dataclass, field, fields, replace
 from pathlib import Path
 from typing import Any
@@ -18,6 +18,7 @@ import numpy as np
 from holocontrol import config
 from holocontrol.spatial.frames import CameraView, HeightBand, Mount
 from holocontrol.spatial.obstacles import Footprint
+from holocontrol.toml_checks import TomlError, number, reject_unknown, table
 
 CAMERA = "camera"
 
@@ -29,7 +30,7 @@ _POINT = Footprint()
 _DEFAULT_BAND = HeightBand(config.SPATIAL_MIN_HEIGHT_METRES, config.SPATIAL_MAX_HEIGHT_METRES)
 
 
-class RigError(ValueError):
+class RigError(TomlError):
     """A rig file, or a recording it names, cannot be used. The message says why."""
 
 
@@ -102,22 +103,31 @@ def load_rig(path: Path) -> Rig:
     from holocontrol.spatial.sensors import SENSOR_TYPES
 
     try:
+        return _load(path, SENSOR_TYPES)
+    except RigError:
+        raise
+    except TomlError as exc:
+        raise RigError(str(exc)) from exc
+
+
+def _load(path: Path, sensor_types: Mapping[str, object]) -> Rig:
+    try:
         data = tomllib.loads(path.read_text(encoding="utf-8"))
     except OSError as exc:
         raise RigError(f"cannot read rig file {path}: {exc.strerror}") from exc
     except (tomllib.TOMLDecodeError, UnicodeDecodeError) as exc:
         raise RigError(f"{path} is not valid TOML: {exc}") from exc
 
-    _reject_unknown(data, ("vehicle", "sensor"), str(path))
-    vehicle = _table(data.get("vehicle", {}), f"{path}: [vehicle]")
-    _reject_unknown(vehicle, _VEHICLE_KEYS, f"{path}: [vehicle]")
-    low = _number(vehicle, "min_height", config.SPATIAL_MIN_HEIGHT_METRES, f"{path}: [vehicle]")
-    high = _number(vehicle, "max_height", config.SPATIAL_MAX_HEIGHT_METRES, f"{path}: [vehicle]")
-    near = _number(vehicle, "near_metres", config.SPATIAL_NEAR_METRES, f"{path}: [vehicle]")
+    reject_unknown(data, ("vehicle", "sensor"), str(path))
+    vehicle = table(data.get("vehicle", {}), f"{path}: [vehicle]")
+    reject_unknown(vehicle, _VEHICLE_KEYS, f"{path}: [vehicle]")
+    low = number(vehicle, "min_height", config.SPATIAL_MIN_HEIGHT_METRES, f"{path}: [vehicle]")
+    high = number(vehicle, "max_height", config.SPATIAL_MAX_HEIGHT_METRES, f"{path}: [vehicle]")
+    near = number(vehicle, "near_metres", config.SPATIAL_NEAR_METRES, f"{path}: [vehicle]")
     if low >= high:
         raise RigError(f"{path}: [vehicle]: min_height must be below max_height")
-    length = _number(vehicle, "length", 0.0, f"{path}: [vehicle]")
-    width = _number(vehicle, "width", 0.0, f"{path}: [vehicle]")
+    length = number(vehicle, "length", 0.0, f"{path}: [vehicle]")
+    width = number(vehicle, "width", 0.0, f"{path}: [vehicle]")
     if length < 0 or width < 0 or (length == 0) != (width == 0):
         raise RigError(f"{path}: [vehicle]: length and width are both needed, and above 0")
     footprint = Footprint(length, width)
@@ -131,22 +141,22 @@ def load_rig(path: Path) -> Rig:
     cameras: list[CameraConfig] = []
     sensors: list[SensorConfig] = []
     names: set[str] = set()
-    for number, raw in enumerate(blocks, start=1):
-        block = _table(raw, f"{path}: sensor {number}")
+    for position, raw in enumerate(blocks, start=1):
+        block = table(raw, f"{path}: sensor {position}")
         name, kind = block.pop("name", None), block.pop("type", None)
         if not isinstance(name, str) or not name:
-            raise RigError(f"{path}: sensor {number} needs a name")
+            raise RigError(f"{path}: sensor {position} needs a name")
         where = f"{path}: sensor {name!r}"
         if not isinstance(kind, str) or not kind:
             raise RigError(f"{where} needs a type")
         if name in names:
             raise RigError(f"{path}: the name {name!r} is used twice")
         names.add(name)
-        mount = Mount(**{key: _number(block, key, 0.0, where) for key in _MOUNT_KEYS})
+        mount = Mount(**{key: number(block, key, 0.0, where) for key in _MOUNT_KEYS})
         rest = {k: v for k, v in block.items() if k not in _MOUNT_KEYS}
         if kind == CAMERA:
-            _reject_unknown(rest, ("device", "hfov_deg"), where)
-            hfov = _number(rest, "hfov_deg", config.SPATIAL_DEFAULT_HFOV_DEG, where)
+            reject_unknown(rest, ("device", "hfov_deg"), where)
+            hfov = number(rest, "hfov_deg", config.SPATIAL_DEFAULT_HFOV_DEG, where)
             if not 10 <= hfov <= 150:
                 raise RigError(f"{where}: hfov_deg must be between 10 and 150")
             device = rest.get("device")
@@ -155,10 +165,10 @@ def load_rig(path: Path) -> Rig:
             if device is None and cameras:
                 raise RigError(f"{where} needs a device: only the first camera may leave it out")
             cameras.append(CameraConfig(name, device, CameraView(hfov), mount))
-        elif kind in SENSOR_TYPES:
+        elif kind in sensor_types:
             sensors.append(SensorConfig(name, kind, mount, rest))
         else:
-            known = ", ".join(sorted([CAMERA, *SENSOR_TYPES]))
+            known = ", ".join(sorted([CAMERA, *sensor_types]))
             raise RigError(f"{where}: unknown type {kind!r} (known: {known})")
         if "z" not in block:
             # Left at zero, a camera would take what it sees nearby for floor.
@@ -174,22 +184,3 @@ def load_rig(path: Path) -> Rig:
         tuple(cameras), tuple(sensors), HeightBand(low, high), near,
         footprint, path.parent,
     )
-
-
-def _table(value: Any, where: str) -> dict[str, Any]:
-    if not isinstance(value, dict):
-        raise RigError(f"{where} must be a table")
-    return dict(value)
-
-
-def _number(table: dict[str, Any], key: str, default: float, where: str) -> float:
-    value = table.get(key, default)
-    if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value):
-        raise RigError(f"{where}: {key} must be a number")
-    return float(value)
-
-
-def _reject_unknown(table: dict[str, Any], known: tuple[str, ...], where: str) -> None:
-    for key in table:
-        if key not in known:
-            raise RigError(f"{where}: unknown setting {key!r} (known: {', '.join(known)})")

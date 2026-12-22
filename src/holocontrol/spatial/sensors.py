@@ -32,6 +32,7 @@ from holocontrol.spatial.readings import (
     from_point_cloud,
 )
 from holocontrol.spatial.rig import Rig, RigError, SensorConfig
+from holocontrol.toml_checks import number
 
 
 class RangeSensor(Protocol):
@@ -64,16 +65,21 @@ class ReplaySensor:
     - ``{"t": 0, "kind": "points", "points": [[x, y, z], ...]}``
     - ``{"t": 0, "kind": "distance", "distance": 1.2, "beam_deg": 20}``
 
-    ``null`` means nothing in range. Settings: ``path``, and ``loop = true``.
+    ``null`` means nothing in range. Settings: ``path``, ``range`` (how many
+    metres that sensor sees) and ``loop = true``.
     """
 
     def __init__(self, sensor: SensorConfig, rig: Rig) -> None:
         path, loop = sensor.options.get("path"), sensor.options.get("loop", False)
-        unknown = set(sensor.options) - {"path", "loop"}
+        unknown = set(sensor.options) - {"path", "loop", "range"}
         if unknown or not isinstance(path, str) or not isinstance(loop, bool):
             raise RigError(
-                f"sensor {sensor.name!r}: a replay takes path = \"file.jsonl\" and loop = true/false"
+                f"sensor {sensor.name!r}: a replay takes path = \"file.jsonl\", range = metres "
+                "and loop = true/false"
             )
+        self._range = number(sensor.options, "range", 0.0, f"sensor {sensor.name!r}")
+        if self._range <= 0:
+            raise RigError(f"sensor {sensor.name!r} needs range, how many metres it can see")
         self._sensor, self._rig, self._loop = sensor, rig, loop
         self._rows = self._load(rig.folder / path)
         self._times = [float(row["t"]) - float(self._rows[0]["t"]) for row in self._rows]
@@ -90,7 +96,7 @@ class ReplaySensor:
         except OSError as exc:
             raise RigError(f"cannot read recording {path}: {exc.strerror}") from exc
         rows: list[dict[str, Any]] = []
-        for number, line in enumerate(lines, start=1):
+        for position, line in enumerate(lines, start=1):
             if not line.strip():
                 continue
             try:
@@ -99,7 +105,7 @@ class ReplaySensor:
                 if rows and float(row["t"]) < float(rows[-1]["t"]):
                     raise ValueError("time goes backwards")
             except (ValueError, KeyError, TypeError) as exc:
-                raise RigError(f"{path}:{number}: not a usable reading: {exc}") from exc
+                raise RigError(f"{path}:{position}: not a usable reading: {exc}") from exc
             rows.append(row)
         if not rows:
             raise RigError(f"recording {path} is empty")
@@ -111,7 +117,7 @@ class ReplaySensor:
         if kind == "scan":
             ranges = np.array([math.inf if r is None else float(r) for r in row["ranges"]])
             degrees = float(row["start_deg"]) + float(row["step_deg"]) * np.arange(len(ranges))
-            return from_lidar_scan(name, t, np.radians(degrees), ranges, mount)
+            return from_lidar_scan(name, t, np.radians(degrees), ranges, mount, max_range=self._range)
         if kind == "points":
             return from_point_cloud(
                 name, t, np.array(row["points"], dtype=float), mount, self._rig.band
@@ -120,7 +126,7 @@ class ReplaySensor:
             value = row["distance"]
             return from_distance(
                 name, t, None if value is None else float(value), mount,
-                beam_deg=float(row.get("beam_deg", 20.0)),
+                beam_deg=float(row.get("beam_deg", 20.0)), max_range=self._range,
             )
         raise ValueError(f"unknown kind {kind!r}")
 

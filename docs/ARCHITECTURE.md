@@ -169,7 +169,25 @@ lidar, distance sensors ──▶ one thread each ──────────
 Design and measurements:
 `docs/superpowers/specs/2026-12-22-spatial-perception-design.md`.
 
-## 8. Known structural debt
+## 8. Vehicle layer (simulator only)
+
+```
+RangeReading ─▶ LocalGrid ─┐
+goal ─▶ Planner ─▶ command ─▶ Governor ─▶ allowed command ─▶ VehicleAdapter
+```
+
+- `vehicle/` is pure. `grid.py` remembers what was seen free or occupied while
+  the vehicle moves. `governor.py` is the only way to the vehicle and can only
+  slow or stop. `planner.py` finds a way and is not trusted with safety.
+  `controller.py` runs one step and places late readings where they were made.
+- `sim/` stands in for sensors and vehicle; everything between is the real code.
+- **A real vehicle** needs a `VehicleAdapter` (position in, command out, stops by
+  itself when commands cease) and a measured `VehicleProfile`.
+- Nothing in the desktop app imports either package, and neither imports it.
+
+Design: `docs/superpowers/specs/2026-12-22-vehicle-layer-design.md`.
+
+## 9. Known structural debt
 
 T16 moved the button, click, emergency and snap decisions into `Session.step`,
 so the live loop and replay no longer duplicate them.  What remains:
@@ -181,7 +199,7 @@ so the live loop and replay no longer duplicate them.  What remains:
 - Perception is hard-wired to hands.  A second modality (face) needs the
   plugin seam described in T29.
 
-## 9. Target architecture (after M1/M4/M6)
+## 10. Target architecture (after M1/M4/M6)
 
 ```
                   ┌────────────────────────────────────────────┐
@@ -214,7 +232,7 @@ Design rules for the target:
 - Configuration is a typed `Settings` object; `config.py` holds defaults and
   their derivations.
 
-## 10. Extension points
+## 11. Extension points
 
 - **New gesture**: add features in `geometry.py`, a scored pose or a new
   action FSM in `gestures/`, a calibration stage, an `Intent`, and an

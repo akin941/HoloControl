@@ -878,3 +878,26 @@ SPATIAL_DEPTH_THREADS: int = 2
 # 392 x 518 on NYUv2 (median 9 % against 10 %) in 40 % of the time; 196 x 252
 # was clearly worse (18 %).
 SPATIAL_DEPTH_INPUT_PIXELS: int = 252 * 336
+
+# ------------------------------------------------------------------ #
+# Vehicle layer (simulator only so far)
+# docs/superpowers/specs/2026-12-22-vehicle-layer-design.md
+# These are CHOICES checked in simulation, not measurements of a vehicle.
+# ------------------------------------------------------------------ #
+
+# The remembered surroundings: a square this wide around the vehicle. Half of
+# it must exceed the sensors' useful range (SPATIAL_MAX_RANGE_METRES).
+VEHICLE_GRID_SIZE_METRES: float = 24.0
+VEHICLE_GRID_CELL_METRES: float = 0.1
+
+# Free space older than this is unknown again. A person walks 3 m meanwhile, but
+# that only matters for places no sensor is watching any more.
+VEHICLE_FREE_VALID_SECONDS: float = 2.0
+
+# Older commands and positions are ignored, which stops the vehicle. 0.5 s is
+# also how long PX4's obstacle-avoidance interface waited for its companion.
+VEHICLE_COMMAND_VALID_SECONDS: float = 0.5
+VEHICLE_ODOMETRY_VALID_SECONDS: float = 0.3
+
+# Slower than this is treated as standing still, metres per second.
+VEHICLE_MIN_SPEED: float = 0.02

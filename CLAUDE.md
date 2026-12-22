@@ -36,6 +36,7 @@ uv run holocontrol-bench-eval ~/holo_bench.jsonl [--sweep NAME=V1,V2]   # labell
 uv run holocontrol --environment --headless --source video --source-path clip.mp4   # environment perception, no camera
 uv run holocontrol --distance-calibrate [CAMERA] [--rig FILE]   # camera; owner only
 uv run holocontrol --spatial [--rig examples/rig_camera_and_lidar.toml] ...   # distance and obstacles
+uv run holocontrol-sim examples/sim/room.toml --headless   # vehicle layer in the simulator
 uv run ruff check src tests     # lint
 uv run mypy                     # type check
 ```
@@ -64,6 +65,9 @@ src/holocontrol/
   environment.py     pure tracker: people/animals/vehicles -> objects, entered/left events; no clock, no OS
   spatial/           pure, sensor-neutral distance and obstacles: frames, readings, obstacle map, rig file,
                      sensor adapters, camera calibration
+  vehicle/           pure: commands, remembered grid, governor (may only slow or stop), planner, controller
+  sim/               top-down world, sensors and vehicles for the vehicle layer; holocontrol-sim
+  toml_checks.py     shared checks for rig and scenario files
   trace.py           numeric session trace recorder (JSONL, numbers only)
   replay.py          offline trace replay driving the same Session as the live loop
   pose_eval.py       replay a recorded pose calibration through the pose classifier (holocontrol-pose-eval)
@@ -128,6 +132,9 @@ first thing to learn when something feels wrong.
    more: `onnxruntime` stays at the audited 1.27.0 (1.32.0 has Microsoft
    telemetry on by default), and `clear` must be earned: anything not fully
    seen is `unknown`.
+   The vehicle layer (`vehicle/`, `sim/`) is simulator only. Every command goes
+   through `Governor`. Connecting a real vehicle needs the owner's decision, a
+   measured profile and a safety review.
 2. **OS input is opt-in and minimal**: only `platform/macos_cursor.py` may
    import Quartz; it is lazily imported and used only behind `--real-cursor` /
    `--real-left-button` / `--real-right-button` (T19) / `--real-scroll`

@@ -1,0 +1,142 @@
+"""A simulator run described in a TOML file. See ``examples/sim/``."""
+
+from __future__ import annotations
+
+import math
+import tomllib
+from dataclasses import dataclass, field, fields
+from pathlib import Path
+from typing import Any
+
+from holocontrol.sim.world import Obstacle, SimSensor
+from holocontrol.spatial.frames import Mount
+from holocontrol.toml_checks import TomlError, number, reject_unknown, table
+from holocontrol.vehicle.commands import PROFILES, DriveCommand, VehicleProfile
+
+#: kind -> field of view in degrees, range in metres, readings per second, delay.
+_SENSOR_DEFAULTS = {
+    "lidar": (360.0, 10.0, 10.0, 0.05),
+    "camera": (65.0, 8.0, 2.0, 0.3),
+    "distance": (20.0, 3.0, 10.0, 0.02),
+}
+_MOUNT = tuple(f.name for f in fields(Mount))
+
+
+@dataclass(frozen=True)
+class TimedCommand:
+    t: float
+    command: DriveCommand
+
+
+@dataclass(frozen=True)
+class Scenario:
+    profile: VehicleProfile
+    start: tuple[float, float, float]
+    """x, y in metres and yaw in radians."""
+    sensors: tuple[SimSensor, ...]
+    obstacles: tuple[Obstacle, ...] = ()
+    goal: tuple[float, float] | None = None
+    commands: tuple[TimedCommand, ...] = field(default=())
+    """Used when there is no goal: each one holds until the next."""
+    seconds: float = 60.0
+
+
+def load_scenario(path: Path, *, vehicle: str | None = None, seed: int = 0) -> Scenario:
+    """``vehicle`` replaces the one the file names."""
+    try:
+        data = tomllib.loads(path.read_text(encoding="utf-8"))
+    except OSError as exc:
+        raise TomlError(f"cannot read scenario {path}: {exc.strerror}") from exc
+    except (tomllib.TOMLDecodeError, UnicodeDecodeError) as exc:
+        raise TomlError(f"{path} is not valid TOML: {exc}") from exc
+    reject_unknown(data, ("vehicle", "goal", "run", "sensor", "obstacle", "command"), str(path))
+
+    where = f"{path}: [vehicle]"
+    about = table(data.get("vehicle", {}), where)
+    reject_unknown(about, ("type", "x", "y", "yaw_deg"), where)
+    name = vehicle or about.get("type")
+    if name not in PROFILES:
+        raise TomlError(f"{where}: type must be one of {', '.join(PROFILES)}, not {name!r}")
+    start = (
+        number(about, "x", 0.0, where), number(about, "y", 0.0, where),
+        math.radians(number(about, "yaw_deg", 0.0, where)),
+    )
+    run = table(data.get("run", {}), f"{path}: [run]")
+    reject_unknown(run, ("seconds",), f"{path}: [run]")
+    seconds = number(run, "seconds", 60.0, f"{path}: [run]")
+    if not 0 < seconds <= 3600:
+        raise TomlError(f"{path}: [run]: seconds must be between 0 and 3600")
+
+    goal = None
+    if "goal" in data:
+        spot = table(data["goal"], f"{path}: [goal]")
+        reject_unknown(spot, ("x", "y"), f"{path}: [goal]")
+        goal = (number(spot, "x", 0.0, f"{path}: [goal]"), number(spot, "y", 0.0, f"{path}: [goal]"))
+    commands = [_command(raw, w) for raw, w in _blocks(data, "command", path)]
+    if (goal is None) == (not commands):
+        raise TomlError(f"{path} needs either a [goal] or [[command]] blocks")
+    sensors = [
+        _sensor(raw, w, seed * 100 + i) for i, (raw, w) in enumerate(_blocks(data, "sensor", path))
+    ]
+    names = [s.name for s in sensors]
+    if len(set(names)) != len(names):
+        raise TomlError(f"{path}: two sensors have the same name")
+    return Scenario(
+        PROFILES[name], start, tuple(sensors),
+        tuple(_obstacle(raw, w) for raw, w in _blocks(data, "obstacle", path)),
+        goal, tuple(sorted(commands, key=lambda c: c.t)), seconds,
+    )
+
+
+def _blocks(data: dict[str, Any], key: str, path: Path) -> list[tuple[dict[str, Any], str]]:
+    raw = data.get(key, [])
+    if not isinstance(raw, list):
+        raise TomlError(f"{path}: write [[{key}]], with two brackets")
+    return [(table(b, f"{path}: {key} {i}"), f"{path}: {key} {i}") for i, b in enumerate(raw, 1)]
+
+
+def _command(raw: dict[str, Any], where: str) -> TimedCommand:
+    reject_unknown(raw, ("t", "forward", "turn", "left"), where)
+    values = {key: number(raw, key, 0.0, where) for key in ("t", "forward", "turn", "left")}
+    return TimedCommand(
+        values["t"], DriveCommand(values["forward"], values["turn"], values["left"])
+    )
+
+
+def _sensor(raw: dict[str, Any], where: str, seed: int) -> SimSensor:
+    reject_unknown(
+        raw, ("name", "type", "fov_deg", "range", "hz", "delay", "silent_from", *_MOUNT), where
+    )
+    kind = raw.get("type")
+    if not isinstance(kind, str) or kind not in _SENSOR_DEFAULTS:
+        raise TomlError(f"{where}: type must be one of {', '.join(_SENSOR_DEFAULTS)}")
+    fov, far, hz, delay = _SENSOR_DEFAULTS[kind]
+    sensor = SimSensor(
+        str(raw.get("name", f"{kind}-{seed % 100 + 1}")), kind,
+        Mount(**{key: number(raw, key, 0.0, where) for key in _MOUNT}),
+        number(raw, "fov_deg", fov, where), number(raw, "range", far, where),
+        number(raw, "hz", hz, where), number(raw, "delay", delay, where),
+        number(raw, "silent_from", 1e9, where), seed,
+    )
+    if not (0 < sensor.fov_deg <= 360 and sensor.max_range > 0 and sensor.hz > 0):
+        raise TomlError(f"{where}: fov_deg, range and hz must be above 0, and fov_deg at most 360")
+    if not 0 <= sensor.delay <= 2:
+        raise TomlError(f"{where}: delay must be between 0 and 2 seconds")
+    return sensor
+
+
+def _obstacle(raw: dict[str, Any], where: str) -> Obstacle:
+    reject_unknown(
+        raw, ("x", "y", "radius", "length", "width", "yaw_deg", "path", "speed"), where
+    )
+    n = {k: number(raw, k, 0.0, where) for k in ("x", "y", "radius", "length", "width", "yaw_deg", "speed")}
+    if not (n["radius"] > 0) != (n["length"] > 0 and n["width"] > 0):
+        raise TomlError(f"{where} needs either a radius, or a length and a width")
+    try:
+        path = tuple((float(x), float(y)) for x, y in raw.get("path", []))
+    except (TypeError, ValueError):
+        raise TomlError(f"{where}: path must be a list of [x, y] points") from None
+    return Obstacle(
+        n["x"], n["y"], n["radius"], n["length"], n["width"], math.radians(n["yaw_deg"]),
+        path, n["speed"],
+    )
