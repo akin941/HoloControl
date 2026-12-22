@@ -85,7 +85,9 @@ def from_lidar_scan(
     """A flat scan: angles in radians (positive left) and ranges in metres.
 
     Infinity means the ray met nothing. Zero, negative and NaN mean the sensor
-    could not tell (often: too close), which is not the same thing as clear.
+    could not tell (often: too close), which is not the same thing as clear. A
+    lone failed ray between two measured ones is left out: real scans are full
+    of them, and at most 5 degrees go unwatched.
 
     The height band is not applied: a flat scanner is mounted at the height it
     is meant to watch.
@@ -97,7 +99,7 @@ def from_lidar_scan(
         sensor, t, mount.to_vehicle(_rays(angles[hit], ranges[hit])), _NO_POINTS,
         (mount.x, mount.y),
         _ray_bearings(angles[open_ray], mount),
-        _ray_bearings(angles[~hit & ~open_ray], mount), config.SPATIAL_LIDAR_ERROR, 2,
+        _ray_bearings(angles[_failed_together(angles, hit | open_ray)], mount), config.SPATIAL_LIDAR_ERROR, 2,
         config.SPATIAL_RANGE_VALID_SECONDS,
     )
 
@@ -123,6 +125,14 @@ def from_distance(
         sensor, t, points, _NO_POINTS, (mount.x, mount.y), open_rays, unsure, config.SPATIAL_DISTANCE_SENSOR_ERROR, 1,
         config.SPATIAL_RANGE_VALID_SECONDS,
     )
+
+
+def _failed_together(angles: np.ndarray, measured: np.ndarray) -> np.ndarray:
+    """Failed rays, except a single one with measured neighbours close by."""
+    before, after = np.roll(angles, 1), np.roll(angles, -1)
+    gap = np.abs(np.angle(np.exp(1j * (after - before))))
+    alone = np.roll(measured, 1) & np.roll(measured, -1) & (gap <= math.radians(5.0) + 1e-9)
+    return np.asarray(~measured & ~alone)
 
 
 def _rays(angles: np.ndarray, ranges: np.ndarray) -> np.ndarray:

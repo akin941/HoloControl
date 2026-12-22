@@ -102,6 +102,13 @@ assumed. The owner's camera has not been measured.
 - A direction whose reporting sensor died stays unknown until that sensor
   returns or the feature is switched off and on.
 - One unseen 5-degree slice in a direction is tolerated.
+- **A camera on the nose of a vehicle seldom says `clear`.** It cannot see the
+  corners beside itself: with a 65-degree view, a 0.6 x 0.4 m vehicle already
+  stays at `unknown`. This errs on the safe side, but the vehicle layer (step 4)
+  must judge the path it is about to drive instead of a whole 45-degree
+  direction, or it would never move.
+- One lidar point inside the near distance is ignored when a wall stands close
+  behind it (1.45 m with a wall at 2.0 m).
 
 ## Not in this version
 

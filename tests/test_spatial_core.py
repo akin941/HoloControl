@@ -314,6 +314,25 @@ def test_one_failed_ray_does_not_hide_a_whole_direction():
     assert _state(_evaluate(_lidar(ranges)), "ahead").state == "clear"
 
 
+def test_scattered_failed_rays_do_not_hide_an_off_centre_lidars_view():
+    car = Footprint(length=4.5, width=1.8)
+    ranges = np.full(360, math.inf)
+    ranges[[0, 20, 90, 200]] = math.nan
+    for bad_pair, expected in ((False, "clear"), (True, "unknown")):
+        if bad_pair:
+            ranges[1:4] = math.nan  # several together: something may be there
+        world = ObstacleMap(footprint=car)
+        world.add(from_lidar_scan(
+            "nose", 0.0, np.radians(np.arange(360)), ranges, Mount(x=2.25, z=0.5)
+        ))
+        assert _state(world.evaluate(0.0), "ahead").state == expected
+    # Too coarse a scanner cannot afford to lose a ray.
+    coarse = np.full(36, math.inf)
+    coarse[0] = math.nan
+    reading = from_lidar_scan("c", 0.0, np.radians(np.arange(36) * 10), coarse, Mount(z=0.2))
+    assert len(reading.unsure_bearings) == 1
+
+
 def test_a_half_seen_direction_is_not_clear():
     depth = np.full((63, 84), 50.0)
     snapshot = _evaluate(from_depth_map("cam", 0.0, depth, CameraView(90.0), CAM, BAND))
