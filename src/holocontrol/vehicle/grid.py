@@ -21,6 +21,7 @@ import numpy as np
 from holocontrol import config
 from holocontrol.spatial.readings import RangeReading
 from holocontrol.vehicle.commands import Odometry
+from holocontrol.vehicle.movers import Mover, MoverTracker
 
 CELL = config.VEHICLE_GRID_CELL_METRES
 
@@ -40,6 +41,7 @@ class _Layer:
     measured_at: float = -math.inf
     """Time of the newest one that measured anything at all."""
     valid_for: float = 0.0
+    movers: MoverTracker = field(default_factory=MoverTracker)
     failing: np.ndarray = field(default_factory=lambda: np.zeros(_BINS, dtype=int))
     """For each direction in the world: readings in a row whose rays failed."""
 
@@ -133,7 +135,23 @@ class LocalGrid:
         solid = np.hypot(x - ox, y - oy) < reading.max_range
         x, y = x[solid], y[solid]
         ix, iy, inside = self.index(at.x + cos * x - sin * y, at.y + sin * x + cos * y)
-        layer.occupied[ix[inside], iy[inside]] = True
+        ix, iy = ix[inside], iy[inside]
+        layer.occupied[ix, iy] = True
+        layer.movers.update(
+            np.stack([ix, iy], axis=1) + self.corner, reading.t - layer.free_at[ix, iy], reading.t
+        )
+
+    def movers(self, t: float) -> list[Mover]:
+        """Everything any living sensor sees moving."""
+        return [
+            mover for layer in self._layers.values() if self._is_alive(layer, t)
+            for mover in layer.movers.moving(t)
+        ]
+
+    @staticmethod
+    def _is_alive(layer: _Layer, t: float) -> bool:
+        patience = min(layer.valid_for, config.VEHICLE_SENSOR_SILENT_SECONDS)
+        return -1e-6 <= t - layer.measured_at <= patience
 
     @staticmethod
     def _failing_again(
@@ -161,8 +179,7 @@ class LocalGrid:
         alive = False
         for layer in self._layers.values():
             self.occupied |= layer.occupied
-            patience = min(layer.valid_for, config.VEHICLE_SENSOR_SILENT_SECONDS)
-            if -1e-6 <= t - layer.measured_at <= patience:
+            if self._is_alive(layer, t):
                 alive = True
                 np.maximum(self.free_at, layer.free_at, out=self.free_at)
         return alive

@@ -18,6 +18,7 @@ from holocontrol.vehicle.commands import (
     body_outline,
 )
 from holocontrol.vehicle.grid import CELL, LocalGrid
+from holocontrol.vehicle.movers import Mover, nearest_approach
 
 GO = "go"
 OBSTACLE = "obstacle"
@@ -49,6 +50,8 @@ class Governor:
         ]
         self._emergency = ""
         self._tight = True
+        self.movers: list[Mover] = []
+        """What was seen moving at the last decision."""
 
     # -- what it knows -----------------------------------------------------
 
@@ -87,6 +90,7 @@ class Governor:
         if command.is_stop:
             return Decision(STOP, wanted, GO)
         self._tight = self._something_beside(now)
+        self.movers = self.grid.movers(t)
         # Whatever is decided now takes effect only after the reaction time, so
         # carrying on as it moves already has to be possible first.
         carrying_on = self._foresee(now.velocity, now, t)
@@ -137,12 +141,30 @@ class Governor:
             if route is None:
                 break
             path = self._sweep(*route, now, t)
+            if self._will_meet(route, now, t):
+                return _Path(True, path.oldest, path.oldest_beyond)
             if path.occupied or path.oldest <= lag + _FORESEE_SECONDS:
                 return path
             if path.oldest > config.VEHICLE_FREE_VALID_SECONDS:
                 return path
             lag = path.oldest
         return _Path(False, math.inf, math.inf)
+
+    def _will_meet(
+        self, route: tuple[np.ndarray, np.ndarray, np.ndarray], now: Odometry, t: float
+    ) -> bool:
+        """Whether something that moves would be touched before standing still."""
+        if not self.movers:
+            return False
+        places = len(route[0]) - _AHEAD_POINTS  # those have no time of their own
+        x, y, yaw = (part[:places] for part in route)
+        c, s = math.cos(now.yaw), math.sin(now.yaw)
+        gap = nearest_approach(
+            self.movers, self.profile.footprint.distance,
+            now.x + c * x - s * y, now.y + s * x + c * y, now.yaw + yaw,
+            np.arange(1, places + 1) / places * self._route_seconds, t,
+        )
+        return gap <= self.profile.margin / 2.0
 
     def _route(
         self, command: DriveCommand, velocity: DriveCommand, reaction: float
@@ -167,6 +189,7 @@ class Governor:
         else:
             return None
         route = np.array(places)
+        self._route_seconds = len(places) * dt
         # Fill in between, so that a fast vehicle does not step over a post.
         gaps = np.abs(np.diff(route, axis=0, prepend=0.0)) @ [1.0, 1.0, self.profile.radius]
         parts = max(1, math.ceil(float(gaps.max()) / (CELL * 0.5)))
@@ -178,7 +201,7 @@ class Governor:
         # At least one cell ahead, however slow: otherwise a crawl would only
         # ever be checked against ground it already stands on.
         pace = self._pace(command)
-        ahead = _drive(command, np.array([0.25, 0.5, 0.75, 1.0]) * CELL / max(pace, 1e-6))
+        ahead = _drive(command, np.arange(1, _AHEAD_POINTS + 1) / _AHEAD_POINTS * CELL / max(pace, 1e-6))
         return (
             np.concatenate([route[:, 0], ahead[0]]), np.concatenate([route[:, 1], ahead[1]]),
             np.concatenate([route[:, 2], ahead[2]]),
@@ -251,6 +274,9 @@ _ENTERED = 0.005
 
 # Slower versions of a command that are tried, fastest first.
 _SHARES = (0.85, 0.7, 0.55, 0.42, 0.3, 0.2, 0.13, 0.08, 0.04, 0.02)
+
+# Places checked in the first cell ahead, whatever the speed.
+_AHEAD_POINTS = 4
 
 # Prediction step, and a limit on how many: 20 seconds of braking.
 _FORESEE_SECONDS = 0.05

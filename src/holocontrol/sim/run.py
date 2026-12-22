@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import copy
 import math
 from collections import Counter
 from collections.abc import Iterator
@@ -68,6 +69,8 @@ class Simulation:
 
     def __init__(self, scenario: Scenario) -> None:
         self.scenario = scenario
+        # Sensors have a state of their own; a scenario may be run again.
+        self._sensors = copy.deepcopy(scenario.sensors)
         self.world = World(list(scenario.obstacles))
         self.vehicle = SimVehicle(scenario.profile, *scenario.start)
         self.controller = VehicleController(self.vehicle, scenario.profile)
@@ -79,7 +82,7 @@ class Simulation:
         while not self.report.outcome:
             t = self.vehicle.t
             here = self.vehicle.odometry()
-            readings = [r for s in self.scenario.sensors for r in s.poll(self.world, here, t)]
+            readings = [r for s in self._sensors for r in s.poll(self.world, here, t)]
             self.controller.want(self._wish(t), t)
             decision = self.controller.step(readings, t)
             self.report.limits[decision.limit] += 1
