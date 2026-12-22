@@ -165,10 +165,16 @@ def run_loop(
         FAILED,
         EnvironmentRuntime,
         describe_event,
+        detect_inline,
         environment_telemetry,
     )
 
-    env_runtime = EnvironmentRuntime(synchronous=source_kind != "camera")
+    env_runtime = EnvironmentRuntime(
+        synchronous=detect_inline(
+            source_kind, real_output=real_cursor and not real_cursor_dry_run
+        )
+    )
+    env_error = ""  # why it last switched itself off; shown until switched on
     env_recent: deque[EnvironmentEvent] = deque(maxlen=config.ENVIRONMENT_RECENT_EVENTS)
 
     fps_tracker = RateTracker(window_seconds=1.0)
@@ -611,21 +617,6 @@ def run_loop(
             for ev in context_events:
                 log_event("context", f"{ev.kind}: {ev.detail}", level=logging.INFO)
 
-            env_runtime.set_enabled(capabilities.is_enabled(Capability.ENVIRONMENT))
-            env_runtime.submit(frame, t)
-            env_view = env_runtime.poll()
-            if env_view.status == FAILED:
-                # Show the switch as it really is; the next frame then stops
-                # the runtime, so a failure is not retried on every frame.
-                print(env_view.error, file=sys.stderr)
-                log_event("environment", env_view.error, level=logging.ERROR)
-                capabilities.request({Capability.ENVIRONMENT: False})
-            if not env_view.active:
-                env_recent.clear()
-            for env_event in env_view.events:
-                env_recent.append(env_event)
-                log_event("environment", describe_event(env_event))
-
             # T27: apply any queued capability changes on this thread (never
             # the HTTP thread), then publish the resulting state.  Draining
             # runs every frame, so a request completes within one frame under
@@ -657,6 +648,24 @@ def run_loop(
             # covers all three -- there is no separate "cursor" phase to
             # measure any more (see cursor_duration_ms below).
             gesture_duration_ms = (time.perf_counter() - gesture_start) * 1000.0
+
+            env_runtime.set_enabled(capabilities.is_enabled(Capability.ENVIRONMENT))
+            env_runtime.submit(frame, t)
+            env_view = env_runtime.poll()
+            if env_view.status == FAILED:
+                # Show the switch as it really is; the next frame then stops
+                # the runtime, so a failure is not retried on every frame.
+                env_error = env_view.error
+                print(env_error, file=sys.stderr)
+                log_event("environment", env_error, level=logging.ERROR)
+                capabilities.request({Capability.ENVIRONMENT: False})
+            if env_view.active:
+                env_error = ""
+            else:
+                env_recent.clear()
+            for env_event in env_view.events:
+                env_recent.append(env_event)
+                log_event("environment", describe_event(env_event))
 
             # display_hands / cursor_snapshot are exactly what session.step()
             # already computed internally.  A previous version of this loop
@@ -845,7 +854,9 @@ def run_loop(
                     "scroll_lines_y": round(sf.scroll_lines_y, 2),
                     "scroll_lines_x": round(sf.scroll_lines_x, 2),
                     "face_tracking_active": face_tracker is not None,
-                    "environment": environment_telemetry(env_view, env_recent, t),
+                    "environment": environment_telemetry(
+                        env_view, env_recent, t, error=env_error
+                    ),
                     "context": {
                         "attention": context_snapshot.attention,
                         "attention_seconds": round(context_snapshot.attention_seconds, 1),
@@ -985,6 +996,7 @@ def run_loop(
                 pinch_diag=format_pinch_diag(sf, metrics) + format_interaction_diag(sf, metrics),
                 bench_lines=bench_lines,
                 environment_active=env_view.active,
+                environment_error=env_error,
                 environment_objects=(
                     env_view.snapshot.mirrored() if mirror_preview else env_view.snapshot
                 ).objects,

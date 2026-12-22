@@ -136,6 +136,7 @@ class DebugView:
         pinch_diag: tuple[str, ...] = (),
         bench_lines: tuple[str, ...] = (),
         environment_active: bool = False,
+        environment_error: str = "",
         environment_objects: tuple[EnvironmentObject, ...] = (),
         environment_events: tuple[str, ...] = (),
     ) -> np.ndarray:
@@ -146,6 +147,10 @@ class DebugView:
         self._panel_top = _BANNER_HEIGHT if real_banner else 0
         if environment_active:
             _draw_environment(frame, environment_objects, environment_events)
+        elif environment_error:
+            height = frame.shape[0]
+            _outlined_text(frame, f"ENV: OFF  {environment_error}"[:90], (20, height - 14),
+                           _COLOR_ACTIVE_WARNING)
         annotated = self._draw_hands(frame, hands, readings)
         if real_banner:
             annotated = self._draw_interaction_banner(annotated, interaction)

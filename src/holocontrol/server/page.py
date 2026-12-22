@@ -180,7 +180,8 @@ table.kv td:last-child { font-family: var(--mono); text-align: right; }
   <table class="kv" id="environmentTable"></table>
   <div class="hint">
     People, animals and vehicles the camera sees. It never says who a person
-    is, stores no image and never affects the mouse. Not a safety alarm.
+    is, stores no image and never affects the mouse. With <code>--log-file</code>
+    the times things enter and leave are written to that file. Not a safety alarm.
   </div>
 </section>
 
@@ -411,7 +412,8 @@ table.kv td:last-child { font-family: var(--mono); text-align: right; }
     var e = t.environment || {status: "off"};
     var active = e.status === "running" || e.status === "loading";
     document.getElementById("environmentPanel").style.opacity = active ? "1" : "0.45";
-    document.getElementById("environmentStatus").textContent = "(" + e.status + ")";
+    document.getElementById("environmentStatus").textContent =
+      "(" + e.status + (e.error ? ": " + e.error : "") + ")";
     var rows = (e.objects || []).map(function (o) {
       return [o.label + " #" + o.id, Math.round(o.score * 100) + "%, " + Math.round(o.seconds) + " s"];
     });

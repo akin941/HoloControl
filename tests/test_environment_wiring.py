@@ -13,6 +13,7 @@ from holocontrol.app.cli import main
 from holocontrol.app.environment_runtime import (
     EnvironmentView,
     describe_event,
+    detect_inline,
     environment_telemetry,
 )
 from holocontrol.app.headless import format_status_line
@@ -81,6 +82,21 @@ def test_the_page_shows_it_and_asks_before_enabling():
     assert "renderEnvironment(t)" in PAGE_HTML
 
 
+def test_the_reason_for_a_failure_reaches_the_page_and_the_overlay():
+    data = environment_telemetry(EnvironmentView(), [], 0.0, error="no network")
+    assert (data["status"], data["error"]) == ("off", "no network")
+    assert "e.error" in PAGE_HTML
+    assert (_draw() != _draw(environment_error="no network")).any()
+
+
+@pytest.mark.parametrize(
+    ("source", "real_output", "inline"),
+    [("camera", False, False), ("video", False, True), ("video", True, False), ("camera", True, False)],
+)
+def test_detection_is_never_inline_while_a_real_button_could_be_held(source, real_output, inline):
+    assert detect_inline(source, real_output=real_output) is inline
+
+
 def test_the_status_line_shows_whether_it_runs():
     common = dict(state="NO_HAND", fps=30.0, hand=None, clicks=0, scroll_state="off")
     assert "env off" in format_status_line(**common)
@@ -127,6 +143,7 @@ def _run(monkeypatch, tmp_path, factory, **kwargs):
     for i in range(30):
         cv2.imwrite(str(tmp_path / f"frame_{i}.png"), np.zeros((48, 64, 3), dtype=np.uint8))
     monkeypatch.setattr(loop, "HandTracker", _NoHands)
+    monkeypatch.setattr(environment_runtime, "_fetch_default_model", lambda: None)
     monkeypatch.setattr(environment_runtime, "_load_default_detector", factory)
     return loop.run_loop(
         0, mirror_preview=True, gesture_debug=False, headless=True, hud=False,

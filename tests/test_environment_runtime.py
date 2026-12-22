@@ -228,6 +228,50 @@ def test_close_is_idempotent_and_releases_the_detector(runtime):
     assert detector.closed.is_set()
 
 
+def test_switched_off_during_the_download_the_model_is_never_built():
+    downloading, finish = threading.Event(), threading.Event()
+    built = []
+
+    def prepare():
+        downloading.set()
+        assert finish.wait(5)
+
+    rt = EnvironmentRuntime(lambda: built.append(1), prepare=prepare)
+    rt.set_enabled(True)
+    assert downloading.wait(5)
+    thread = rt._worker._thread
+    rt.set_enabled(False)
+    finish.set()
+    thread.join(5)
+    assert not thread.is_alive() and built == []
+
+
+def test_a_thread_that_cannot_start_is_reported_not_raised(monkeypatch):
+    def no_threads(self):
+        raise RuntimeError("can't start new thread")
+
+    rt = EnvironmentRuntime(FakeDetector)
+    monkeypatch.setattr(threading.Thread, "start", no_threads)
+    rt.set_enabled(True)
+    rt.submit(FRAME, 0.0)
+    view = rt.poll()
+    assert view.status == "failed" and "can't start new thread" in view.error
+    rt.set_enabled(False)
+    assert rt.poll().status == "off"
+
+
+def test_a_frame_that_cannot_be_copied_is_reported_not_raised(runtime):
+    class Uncopyable:
+        def copy(self):
+            raise MemoryError("no memory")
+
+    rt = runtime(FakeDetector())
+    rt.set_enabled(True)
+    _wait_running(rt)
+    rt.submit(Uncopyable(), 0.0)
+    assert rt.poll().status == "failed"
+
+
 # -- the MediaPipe side ---------------------------------------------------
 
 

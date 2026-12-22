@@ -3,14 +3,18 @@
 One detection takes longer than a camera frame, and the first one may have to
 download the model. The frame loop is what releases a held mouse button, so it
 must not wait for either. Loading and detecting therefore happen on a worker
-thread, and every method the loop calls returns at once.
+thread, and no method the loop calls waits for them or raises.
+
+One stall remains: while MediaPipe builds the detector it holds Python's global
+lock. Measured on 4 cloud CPU cores, that pauses the loop once per switch-on for
+47-72 ms, about two frames. Detecting itself pauses it for under 3 ms.
 
 Nothing queues: a frame offered while the detector is busy is skipped.
 
 ``synchronous=True`` is for file sources. They run as fast as they can, so a
 thread would skip a different set of frames on every run; detecting inline
-makes the same clip always give the same result, and nobody is holding a real
-mouse button meanwhile.
+makes the same clip always give the same result. It does block the loop, so
+``detect_inline`` rules it out whenever real mouse output is on.
 """
 
 from __future__ import annotations
@@ -64,6 +68,11 @@ class EnvironmentView:
         return self.status in (LOADING, RUNNING)
 
 
+def detect_inline(source_kind: str, *, real_output: bool) -> bool:
+    """Whether ``synchronous`` is safe: a file source with no real mouse output."""
+    return source_kind != "camera" and not real_output
+
+
 def describe_event(event: EnvironmentEvent) -> str:
     """One line for the log, the overlay and the page."""
     text = f"{event.label} #{event.id} {event.kind}"
@@ -71,12 +80,15 @@ def describe_event(event: EnvironmentEvent) -> str:
 
 
 def environment_telemetry(
-    view: EnvironmentView, recent: Iterable[EnvironmentEvent], t: float
+    view: EnvironmentView, recent: Iterable[EnvironmentEvent], t: float, *, error: str = ""
 ) -> dict[str, Any]:
-    """The control page's data. No boxes: the page has no use for positions."""
+    """The control page's data. No boxes: the page has no use for positions.
+
+    ``error`` is why it last switched itself off, kept after the view is gone.
+    """
     return {
         "status": view.status,
-        "error": view.error,
+        "error": view.error or error,
         "detect_ms": round(view.detect_ms, 1),
         "counts": view.snapshot.counts,
         "objects": [
@@ -96,6 +108,12 @@ def environment_telemetry(
     }
 
 
+def _fetch_default_model() -> None:
+    from holocontrol.vision import model_store
+
+    model_store.ensure_model(model_store.OBJECT_DETECTOR)
+
+
 def _load_default_detector() -> Detector:
     from holocontrol.vision.object_detector import ObjectDetector
 
@@ -109,16 +127,32 @@ class EnvironmentRuntime:
         self,
         detector_factory: Callable[[], Detector] | None = None,
         *,
+        prepare: Callable[[], None] | None = None,
         synchronous: bool = False,
     ) -> None:
-        self._factory = detector_factory or _load_default_detector
+        """``prepare`` does the slow part of loading (the download), so that a
+        switch turned off meanwhile never goes on to build the detector."""
+        if detector_factory is None:
+            detector_factory = _load_default_detector
+            prepare = prepare or _fetch_default_model
+        self._factory = detector_factory
+        self._prepare = prepare or (lambda: None)
         self._synchronous = synchronous
         self._worker: _Worker | None = None
+        self._start_error = ""
 
     def set_enabled(self, enabled: bool) -> None:
         """Start or stop. Safe to call on every frame with the wanted state."""
-        if enabled and self._worker is None:
-            self._worker = _Worker(self._factory, synchronous=self._synchronous)
+        if not enabled:
+            self._start_error = ""
+        if enabled and self._worker is None and not self._start_error:
+            try:
+                self._worker = _Worker(
+                    self._prepare, self._factory, synchronous=self._synchronous
+                )
+            except Exception as exc:  # e.g. the system is out of threads
+                logger.error("environment perception could not start", exc_info=exc)
+                self._start_error = f"environment perception could not start: {exc}"
         elif not enabled and self._worker is not None:
             # Not joined: a detection may still be running. The worker closes
             # its own detector when it ends, and its result goes nowhere.
@@ -130,6 +164,8 @@ class EnvironmentRuntime:
             self._worker.submit(frame_bgr, t)
 
     def poll(self) -> EnvironmentView:
+        if self._start_error:
+            return EnvironmentView(FAILED, error=self._start_error)
         return self._worker.poll() if self._worker is not None else EnvironmentView()
 
     def close(self) -> None:
@@ -143,7 +179,14 @@ class EnvironmentRuntime:
 class _Worker:
     """One on-period: one detector, one tracker, one thread."""
 
-    def __init__(self, factory: Callable[[], Detector], *, synchronous: bool) -> None:
+    def __init__(
+        self,
+        prepare: Callable[[], None],
+        factory: Callable[[], Detector],
+        *,
+        synchronous: bool,
+    ) -> None:
+        self._prepare = prepare
         self._factory = factory
         self._synchronous = synchronous
         self._cond = threading.Condition()
@@ -172,6 +215,15 @@ class _Worker:
     # -- called by the frame loop ------------------------------------------
 
     def submit(self, frame_bgr: np.ndarray, t: float) -> None:
+        try:
+            self._offer(frame_bgr, t)
+        except Exception as exc:  # e.g. no memory for the copy
+            self._fail("stopped", exc)
+            return
+        if self._synchronous and not self._detect_pending():
+            self._close_detector()
+
+    def _offer(self, frame_bgr: np.ndarray, t: float) -> None:
         with self._cond:
             if self._status != RUNNING or self._stopped:
                 return
@@ -187,8 +239,6 @@ class _Worker:
             # Copied because the overlay may draw on the original meanwhile.
             self._pending = (frame_bgr.copy(), t)
             self._cond.notify()
-        if self._synchronous and not self._detect_pending():
-            self._close_detector()
 
     def poll(self) -> EnvironmentView:
         with self._cond:
@@ -228,6 +278,10 @@ class _Worker:
 
     def _load(self) -> bool:
         try:
+            self._prepare()
+            with self._cond:
+                if self._stopped:
+                    return False
             self._detector = self._factory()
         except Exception as exc:
             self._fail("could not start", exc)
