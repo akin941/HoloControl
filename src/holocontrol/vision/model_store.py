@@ -78,9 +78,24 @@ FACE_LANDMARKER = ModelSpec(
     size_bytes=3_758_596,
 )
 
+# Environment perception (2026-12-22): EfficientDet-Lite0 object detector,
+# float16 variant, same GCS bucket family and release convention. SHA256 and
+# size were measured on a downloaded copy the same way as the face model's.
+OBJECT_DETECTOR = ModelSpec(
+    key="object_detector",
+    filename="efficientdet_lite0.tflite",
+    url=(
+        "https://storage.googleapis.com/mediapipe-models/object_detector/"
+        "efficientdet_lite0/float16/1/efficientdet_lite0.tflite"
+    ),
+    sha256="4b59100025bea1235a84c1038879a6cccc9f6c49f5e41144e91e74d99e780993",
+    size_bytes=7_254_339,
+)
+
 MODELS: dict[str, ModelSpec] = {
     HAND_LANDMARKER.key: HAND_LANDMARKER,
     FACE_LANDMARKER.key: FACE_LANDMARKER,
+    OBJECT_DETECTOR.key: OBJECT_DETECTOR,
 }
 
 # Backward-compatible aliases (pre-T29 call sites and any external script
