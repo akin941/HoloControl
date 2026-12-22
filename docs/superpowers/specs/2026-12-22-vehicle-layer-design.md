@@ -30,13 +30,19 @@ goal ─▶ Planner ─▶ DriveCommand ─▶ Governor ─▶ allowed DriveComm
 1. **Only drive where you can stop.** For every command, the governor predicts
    the vehicle obeying it for the reaction time and then braking, from its
    present speed and with its own limits. The whole of that must have been seen
-   free recently, or the command is slowed. The age of the newest sensor data
-   counts as reaction time, so slow sensors make a slow vehicle.
-2. **Remember obstacles.** One that disappears under a camera stays until the
-   same place is seen free. Free space expires instead.
-3. **Unknown is not free.** The one exception: cells right beside the body, which
-   a nose camera can never see, may be entered at creeping speed, and only while
-   sensors are alive and the way behind those cells is seen free.
+   free recently, or the command is slowed. The age of the oldest place on the
+   way counts as reaction time, so slow or failing sensors make a slow vehicle.
+   What it does already must be safe to continue for the reaction time too,
+   because a new command takes effect only after that.
+2. **Remember obstacles, per sensor.** A mark stays until the sensor that made it
+   sees through the same place in a newer reading. Another sensor may be unable to
+   see the thing. A camera takes nothing back in the zone where low things are
+   below its picture. Free space expires, and ends when its sensor falls silent.
+3. **Unknown is not free.** A cell is free only if all of it was seen, with rays no
+   further apart than a cell; a failed ray vouches for nothing. The one exception:
+   cells right beside the body may be entered at creeping speed, if the way behind
+   them is seen free, or, when turning on the spot, if they were seen free in the
+   last 10 seconds.
 4. **Silence means stop:** no fresh sensor data, no fresh position, no fresh
    command, or an error.
 5. **An emergency stop stays** until it is explicitly released.
@@ -58,30 +64,47 @@ current, traffic rules, driving by hand gesture, position from anything but the
 vehicle itself. **Simulation shows that the logic holds, not that a real vehicle
 is safe.**
 
-## What the simulator taught
+## What the simulator and the review taught
 
 Random worlds with clutter, moving things, wild commands, failing sensors and
-brakes 15 % weaker than promised found these mistakes, each now fixed:
+brakes 15 % weaker than promised, and then a safety review, found these mistakes,
+each now fixed and covered by a test:
 
 - Checking the commanded curve is not enough: while speeding up, turning in and
   braking, the vehicle follows another one.
 - Movement smaller than a grid cell was waved through, so a vehicle could crawl
   into the unseen a few millimetres at a time.
-- Something closer than the margin was treated as part of the body.
 - A short-range sensor that saw nothing vouched for 10 m. Every sensor now states
   its own range (`max_range`), in the obstacle map too.
+- One sensor's "free" erased what another had seen, and a living sensor hid a
+  dead one.
+- A low box was forgotten as it slipped under a camera's picture.
+- Thin black posts, which give a lidar no echo, were taken for free space.
+- **The first simulator hid the last three,** and counted some collisions as "hit
+  by something moving". An early result of 640 runs without a collision was
+  therefore worth less than it looked. Now things have height, some are black or
+  glass, cameras produce depth pictures that go through the real conversion,
+  commands take effect late, and every contact is reported with the vehicle's
+  speed.
 
 ## Known limits
 
-- **One forward camera is not enough to drive.** It cannot see beside the body,
-  so the governor allows at most a creep, straight ahead. A lidar, or three
-  90-degree cameras (ahead, left, right), is enough in simulation.
+- **Cameras alone are not enough** with the present depth model. In calm random
+  worlds a rover with three or four of them reached its goal in 2 of 8 runs and a
+  drone in 4 of 8, slowly; the rest stood still or ran out of time. With a lidar
+  all 6 did. One forward camera allows at most a creep, straight ahead.
+- **What no sensor can see is not avoided:** glass for a lidar, anything lower
+  than a flat scanner. Combine different kinds, low enough on the vehicle.
 - **Moving things are not predicted.** The vehicle stops before what it sees, but
-  someone may still walk into it.
+  may still be moving when something comes at it.
 - **The planner does not reverse.** A car can end up in a place it would have to
   back out of. It then stands still and reports `blocked`.
 - Creeping can touch something that stands unseen right beside the body. Set
   `creep_speed` to 0 where that matters.
+- The vehicle's own position is trusted completely. Drift or jumps need a rule
+  before a real vehicle is connected.
+- The simulated vehicle moves by the same rules the governor predicts with, apart
+  from the delay and the weaker brakes; the world is flat; positions are exact.
 - The vehicle profiles are invented. A real one needs its braking measured.
 
 ## Plan

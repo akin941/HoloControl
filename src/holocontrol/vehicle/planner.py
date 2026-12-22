@@ -30,6 +30,7 @@ class Planner:
         """World points from the vehicle to the goal; empty when there is no way."""
         self._planned_at = -math.inf
         self._turning = 0
+        self._still_since: float | None = None
 
     def arrived(self, now: Odometry) -> bool:
         near = max(0.3, self._profile.footprint.length / 4.0)
@@ -41,7 +42,11 @@ class Planner:
         if not 0.0 <= t - self._planned_at < 0.5:
             self._planned_at = t
             self.path = self._plan(grid, now, t)
-        return self._follow(now) if self.path else STOP
+        moving = math.hypot(now.velocity.forward, now.velocity.left) > 0.02
+        if moving or self._still_since is None or t < self._still_since:
+            self._still_since = t
+        # Asked to go and not allowed to: face the way first, where possible.
+        return self._follow(now, held_up=t - self._still_since > 1.5) if self.path else STOP
 
     # -- finding a way -----------------------------------------------------
 
@@ -77,7 +82,7 @@ class Planner:
 
     # -- following it ------------------------------------------------------
 
-    def _follow(self, now: Odometry) -> DriveCommand:
+    def _follow(self, now: Odometry, held_up: bool) -> DriveCommand:
         p = self._profile
         ahead = max(0.6, p.footprint.length * 0.8, p.min_turn_radius * 0.6)
         distances = [math.hypot(x - now.x, y - now.y) for x, y in self.path]
@@ -89,7 +94,8 @@ class Planner:
         left_to_go = math.hypot(self.goal[0] - now.x, self.goal[1] - now.y)
         speed = min(p.max_speed, math.sqrt(p.brake * max(0.05, left_to_go)))
 
-        if p.min_turn_radius == 0.0 and abs(off) > math.radians(50.0):
+        most_off = math.radians(10.0 if held_up else 50.0)
+        if p.min_turn_radius == 0.0 and abs(off) > most_off:
             # Keep turning the way it started, or it would dither when the
             # target is straight behind.
             self._turning = self._turning or (1 if off > 0 else -1)

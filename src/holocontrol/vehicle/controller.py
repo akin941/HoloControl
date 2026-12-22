@@ -14,7 +14,7 @@ from holocontrol.vehicle.commands import (
     VehicleAdapter,
     VehicleProfile,
 )
-from holocontrol.vehicle.governor import Decision, Governor
+from holocontrol.vehicle.governor import Decision, Governor, usable
 
 # Seconds of past positions kept: longer than any sensor's delay.
 _HISTORY_SECONDS = 3.0
@@ -41,6 +41,8 @@ class VehicleController:
         """Any error on the way stops the vehicle and is then raised."""
         try:
             now = self._vehicle.odometry()
+            if not usable(now):
+                raise ValueError("the vehicle reported a position that is not a number")
             if self._history and now.t < self._history[-1].t:
                 self._history.clear()  # its clock restarted
             self._history.append(now)

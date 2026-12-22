@@ -105,7 +105,7 @@ def _command(raw: dict[str, Any], where: str) -> TimedCommand:
 
 def _sensor(raw: dict[str, Any], where: str, seed: int) -> SimSensor:
     reject_unknown(
-        raw, ("name", "type", "fov_deg", "range", "hz", "delay", "silent_from", *_MOUNT), where
+        raw, ("name", "type", "fov_deg", "range", "hz", "delay", "silent_from", "step_deg", "low", *_MOUNT), where
     )
     kind = raw.get("type")
     if not isinstance(kind, str) or kind not in _SENSOR_DEFAULTS:
@@ -117,7 +117,15 @@ def _sensor(raw: dict[str, Any], where: str, seed: int) -> SimSensor:
         number(raw, "fov_deg", fov, where), number(raw, "range", far, where),
         number(raw, "hz", hz, where), number(raw, "delay", delay, where),
         number(raw, "silent_from", 1e9, where), seed,
+        number(raw, "step_deg", 1.0, where),
+        number(raw, "low", 0.0, where) if "low" in raw else None,
     )
+    if not 0.1 <= sensor.step_deg <= 10:
+        raise TomlError(f"{where}: step_deg must be between 0.1 and 10")
+    if kind == "camera" and not 10 <= sensor.fov_deg <= 150:
+        raise TomlError(f"{where}: a camera's fov_deg must be between 10 and 150")
+    if kind == "camera" and (sensor.mount.pitch_deg or sensor.mount.roll_deg):
+        raise TomlError(f"{where}: a simulated camera looks level; leave out pitch and roll")
     if not (0 < sensor.fov_deg <= 360 and sensor.max_range > 0 and sensor.hz > 0):
         raise TomlError(f"{where}: fov_deg, range and hz must be above 0, and fov_deg at most 360")
     if not 0 <= sensor.delay <= 2:
@@ -127,16 +135,20 @@ def _sensor(raw: dict[str, Any], where: str, seed: int) -> SimSensor:
 
 def _obstacle(raw: dict[str, Any], where: str) -> Obstacle:
     reject_unknown(
-        raw, ("x", "y", "radius", "length", "width", "yaw_deg", "path", "speed"), where
+        raw, ("x", "y", "radius", "length", "width", "yaw_deg", "path", "speed", "height",
+              "surface"), where
     )
     n = {k: number(raw, k, 0.0, where) for k in ("x", "y", "radius", "length", "width", "yaw_deg", "speed")}
     if not (n["radius"] > 0) != (n["length"] > 0 and n["width"] > 0):
         raise TomlError(f"{where} needs either a radius, or a length and a width")
+    surface = raw.get("surface", "plain")
+    if surface not in ("plain", "dark", "glass"):
+        raise TomlError(f"{where}: surface must be plain, dark or glass")
     try:
         path = tuple((float(x), float(y)) for x, y in raw.get("path", []))
     except (TypeError, ValueError):
         raise TomlError(f"{where}: path must be a list of [x, y] points") from None
     return Obstacle(
         n["x"], n["y"], n["radius"], n["length"], n["width"], math.radians(n["yaw_deg"]),
-        path, n["speed"],
+        path, n["speed"], number(raw, "height", 2.0, where), surface,
     )

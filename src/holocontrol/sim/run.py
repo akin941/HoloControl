@@ -7,6 +7,7 @@ from collections import Counter
 from collections.abc import Iterator
 from dataclasses import dataclass, field
 
+from holocontrol import config
 from holocontrol.sim.scenario import Scenario
 from holocontrol.sim.world import SimVehicle, World
 from holocontrol.vehicle.commands import STOP, DriveCommand
@@ -18,8 +19,12 @@ CONTROL_SECONDS = 0.05
 _PHYSICS_STEPS = 5
 
 ARRIVED = "arrived"
+# Whatever the vehicle's speed, touching something that stands still is its fault.
 COLLISION = "collision"
-WAS_HIT = "hit by something moving"
+# With something that moves, who ran into whom is not decided here: the speed the
+# vehicle still had is reported instead.
+MET_MOVING = "touched something moving while driving"
+WAS_HIT = "touched by something moving while standing"
 BLOCKED = "blocked"
 TIME_UP = "time up"
 FINISHED = "finished"
@@ -35,7 +40,9 @@ class Report:
     metres: float = 0.0
     top_speed: float = 0.0
     nearest: float = math.inf
-    """Smallest gap to an obstacle while the vehicle itself was moving."""
+    """Smallest gap to an obstacle while the vehicle was moving at all."""
+    contact_speed: float = 0.0
+    """The vehicle's own speed when it touched something."""
     limits: Counter[str] = field(default_factory=Counter)
     """Control steps by what limited them."""
 
@@ -48,7 +55,12 @@ class Report:
             f"top speed    {self.top_speed:.2f} m/s",
             f"nearest gap  {gap}",
             f"limited by   {shares}",
+            *([f"contact at   {self.contact_speed:.2f} m/s"] if self._touched else []),
         ]
+
+    @property
+    def _touched(self) -> bool:
+        return self.outcome in (COLLISION, MET_MOVING, WAS_HIT)
 
 
 class Simulation:
@@ -74,7 +86,7 @@ class Simulation:
             yield decision
             for _ in range(_PHYSICS_STEPS):
                 self.vehicle.advance(CONTROL_SECONDS / _PHYSICS_STEPS)
-            if self._measure(here.x, here.y, t):
+            if self._measure(here.x, here.y):
                 moved_at = self.vehicle.t
             self._judge(moved_at)
 
@@ -90,25 +102,25 @@ class Simulation:
         due = [c.command for c in self.scenario.commands if c.t <= t]
         return due[-1] if due else STOP
 
-    def _measure(self, x: float, y: float, before: float) -> bool:
+    def _measure(self, x: float, y: float) -> bool:
         """Update the report; whether the vehicle moved."""
         now, r = self.vehicle.odometry(), self.report
         r.seconds = now.t
         r.metres += math.hypot(now.x - x, now.y - y)
         speed = math.hypot(now.velocity.forward, now.velocity.left)
         r.top_speed = max(r.top_speed, speed)
-        moving = speed > 0.02 or abs(now.velocity.turn) > 0.02
+        pace = speed + abs(now.velocity.turn) * self.scenario.profile.radius
         gap = self.world.clearance(self.scenario.profile, now, now.t)
-        if moving:
+        if pace > 0.001:
             r.nearest = min(r.nearest, gap)
         if gap <= 0.0:
-            # With the obstacles where they were a step ago, does the vehicle
-            # still touch? Then it moved into them; otherwise they came to it.
-            if moving and self.world.clearance(self.scenario.profile, now, before) <= 0.0:
+            r.contact_speed = pace
+            still = [o for o in self.world.obstacles if o.speed == 0.0 or not o.path]
+            if World(still).clearance(self.scenario.profile, now, now.t) <= 0.0:
                 r.outcome = COLLISION
             else:
-                r.outcome = WAS_HIT
-        return moving
+                r.outcome = MET_MOVING if pace > config.VEHICLE_MIN_SPEED else WAS_HIT
+        return pace > config.VEHICLE_MIN_SPEED
 
     def _judge(self, moved_at: float) -> None:
         r, now = self.report, self.vehicle.odometry()

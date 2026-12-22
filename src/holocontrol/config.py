@@ -890,9 +890,20 @@ SPATIAL_DEPTH_INPUT_PIXELS: int = 252 * 336
 VEHICLE_GRID_SIZE_METRES: float = 24.0
 VEHICLE_GRID_CELL_METRES: float = 0.1
 
-# Free space older than this is unknown again. A person walks 3 m meanwhile, but
-# that only matters for places no sensor is watching any more.
-VEHICLE_FREE_VALID_SECONDS: float = 2.0
+# Free space older than this is unknown again. Before that its age already counts
+# as reaction time, so old knowledge allows only slow driving. At 2 s a vehicle
+# with cameras could never set off: at creeping speed, what it had seen from a
+# distance was too old by the time it got there.
+VEHICLE_FREE_VALID_SECONDS: float = 5.0
+
+# A sensor that has measured nothing for this long no longer vouches for free
+# space, however long its readings would otherwise count. Longer than a camera's
+# half-second interval plus its delay.
+VEHICLE_SENSOR_SILENT_SECONDS: float = 1.0
+
+# Turning where only the space beside the body is in doubt is allowed, creeping,
+# if that space was seen free at most this long ago.
+VEHICLE_CREEP_MEMORY_SECONDS: float = 10.0
 
 # Older commands and positions are ignored, which stops the vehicle. 0.5 s is
 # also how long PX4's obstacle-avoidance interface waited for its companion.

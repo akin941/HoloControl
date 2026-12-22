@@ -7,7 +7,7 @@ Fusion sees only ``RangeReading``. A new kind of sensor needs a function here
 from __future__ import annotations
 
 import math
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 import numpy as np
 
@@ -44,6 +44,11 @@ class RangeReading:
     """Seconds until the reading is too old to use."""
     max_range: float
     """Metres the sensor can see. An open ray proves nothing beyond this."""
+    blind_within: float = 0.0
+    """Metres from ``origin`` within which it could miss a low obstacle."""
+    failed_bearings: np.ndarray = field(default_factory=lambda: np.empty(0))
+    """Radians, seen from ``origin``: every ray that could not measure, single
+    ones too. ``unsure_bearings`` are those that matter by themselves."""
 
 
 def from_depth_map(
@@ -66,6 +71,7 @@ def from_depth_map(
         sensor, t, points[inside], points[~inside], (mount.x, mount.y), _NOTHING, unsure, config.SPATIAL_CAMERA_ERROR,
         max(1, round(depth.size * config.SPATIAL_CAMERA_SUPPORT)), valid_for,
         config.SPATIAL_MAX_RANGE_METRES,
+        view.low_blind_metres(mount, band.low, depth.shape[0] / depth.shape[1]), unsure,
     )
 
 
@@ -76,9 +82,15 @@ def from_point_cloud(
     points = np.asarray(points, dtype=float).reshape(-1, 3)
     points = mount.to_vehicle(points[np.isfinite(points).all(axis=1)])
     inside = band.contains(points[:, 2])
+    # The nearest floor it sees is where it starts to see low things.
+    floor = points[points[:, 2] < band.low]
+    blind = (
+        float(np.hypot(floor[:, 0] - mount.x, floor[:, 1] - mount.y).min())
+        if len(floor) else math.inf
+    )
     return RangeReading(
         sensor, t, points[inside], points[~inside], (mount.x, mount.y), _NOTHING, _NOTHING, config.SPATIAL_LIDAR_ERROR, 5,
-        config.SPATIAL_RANGE_VALID_SECONDS, config.SPATIAL_MAX_RANGE_METRES,
+        config.SPATIAL_RANGE_VALID_SECONDS, config.SPATIAL_MAX_RANGE_METRES, blind,
     )
 
 
@@ -106,6 +118,7 @@ def from_lidar_scan(
         _ray_bearings(angles[open_ray], mount),
         _ray_bearings(angles[_wide_failures(angles, hit | open_ray)], mount), config.SPATIAL_LIDAR_ERROR, 2,
         config.SPATIAL_RANGE_VALID_SECONDS, max_range,
+        failed_bearings=_ray_bearings(angles[~hit & ~open_ray], mount),
     )
 
 
@@ -119,7 +132,7 @@ def from_distance(
     Something in the beam could be anywhere across it, so the whole width counts.
     """
     half = math.radians(beam_deg) / 2.0
-    angles = np.linspace(-half, half, max(3, math.ceil(beam_deg / 2.0) + 1))
+    angles = np.linspace(-half, half, max(3, math.ceil(beam_deg) + 1))
     points, open_rays, unsure = _NO_POINTS, _NOTHING, _NOTHING
     if distance is None or distance == math.inf:
         open_rays = _ray_bearings(angles, mount)
@@ -129,7 +142,7 @@ def from_distance(
         unsure = _ray_bearings(angles, mount)
     return RangeReading(
         sensor, t, points, _NO_POINTS, (mount.x, mount.y), open_rays, unsure, config.SPATIAL_DISTANCE_SENSOR_ERROR, 1,
-        config.SPATIAL_RANGE_VALID_SECONDS, max_range,
+        config.SPATIAL_RANGE_VALID_SECONDS, max_range, failed_bearings=unsure,
     )
 
 

@@ -15,7 +15,7 @@ seconds = 120
 [[sensor]]
 name = "mast"
 type = "lidar"
-z = 2.0
+z = 1.0               # mounted at 2 m it would look over the piers
 
 [[obstacle]]
 x = 3.0

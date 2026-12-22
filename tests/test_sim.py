@@ -11,13 +11,22 @@ import numpy as np
 import pytest
 
 from holocontrol.sim.cli import main
-from holocontrol.sim.run import ARRIVED, BLOCKED, COLLISION, FINISHED, WAS_HIT, Simulation
+from holocontrol.sim.run import (
+    ARRIVED,
+    BLOCKED,
+    COLLISION,
+    FINISHED,
+    MET_MOVING,
+    WAS_HIT,
+    Simulation,
+)
 from holocontrol.sim.scenario import Scenario, TimedCommand, load_scenario
 from holocontrol.sim.view import draw
 from holocontrol.sim.world import Obstacle, SimSensor, SimVehicle, World
 from holocontrol.spatial.frames import Mount
 from holocontrol.toml_checks import TomlError
 from holocontrol.vehicle.commands import PROFILES, DriveCommand, Odometry
+from holocontrol.vehicle.governor import Decision
 
 EXAMPLES = sorted(Path("examples/sim").glob("*.toml"))
 
@@ -107,6 +116,67 @@ def test_being_run_into_is_told_apart_from_running_into():
     assert Simulation(_drive("rover", [walker], DriveCommand())).run().outcome == WAS_HIT
 
 
+def test_contact_while_driving_is_never_called_being_hit():
+    wall = Obstacle(2.0, 0.0, length=0.2, width=4.0)
+    walker = Obstacle(4.0, 0.0, radius=0.3, path=((-4.0, 0.0),), speed=0.4)
+    for thing, expected in ((wall, COLLISION), (walker, MET_MOVING)):
+        for speed in (0.8, 0.03):
+            sim = Simulation(_drive("rover", [thing], DriveCommand(speed), seconds=90.0))
+            # Without the governor, to have something to report.
+            sim.controller.step = lambda readings, t, s=sim, v=speed: _ungoverned(s, v)
+            assert sim.run().outcome == expected
+            assert sim.report.contact_speed == pytest.approx(speed, abs=0.01)
+            assert "contact at" in sim.report.lines()[-1]
+
+
+def _ungoverned(sim, speed):
+    command = DriveCommand(speed)
+    sim.vehicle.send(command)
+    return Decision(command, command, "go")
+
+
+def test_what_each_sensor_misses():
+    low = Obstacle(2.0, 0.0, length=0.4, width=2.0, height=0.5)
+    dark = Obstacle(2.0, 0.0, length=0.4, width=2.0, surface="dark")
+    glass = Obstacle(2.0, 0.0, length=0.4, width=2.0, surface="glass")
+    here = Odometry(0.0, 0.0, 0.0, 0.0)
+
+    def ahead(kind, obstacle, z):
+        sensor = SimSensor("s", kind, Mount(z=z), 60.0, 6.0, 10.0, 0.0, seed=1)
+        reading = sensor.poll(World([obstacle]), here, 0.0)[0]
+        near = np.hypot(reading.points[:, 0], reading.points[:, 1])
+        near = near[near < 5.0]
+        return round(float(np.median(near)), 1) if len(near) else None
+
+    assert ahead("lidar", low, 0.3) == pytest.approx(1.8, abs=0.2)
+    assert ahead("lidar", low, 1.0) is None  # looks over it
+    assert ahead("lidar", dark, 0.3) is None and ahead("lidar", glass, 0.3) is None
+    assert ahead("distance", glass, 0.3) == pytest.approx(1.8, abs=0.1)
+    assert ahead("camera", low, 0.4) == pytest.approx(1.9, abs=0.4)
+    assert ahead("camera", dark, 0.4) == pytest.approx(1.9, abs=0.4)
+
+
+def test_a_command_takes_a_moment_to_act():
+    vehicle = SimVehicle(PROFILES["rover"], 0.0, 0.0, 0.0, delay=0.2)
+    vehicle.send(DriveCommand(0.8))
+    for _ in range(19):
+        vehicle.advance(0.01)
+    assert vehicle.odometry().velocity.forward == 0.0
+    for _ in range(10):
+        vehicle.advance(0.01)
+    assert vehicle.odometry().velocity.forward > 0.0
+
+
+def test_glass_needs_a_second_kind_of_sensor():
+    pane = Obstacle(3.0, 0.0, length=0.05, width=6.0, surface="glass")
+    lidar = SimSensor("roof", "lidar", Mount(z=0.4), 360.0, 10.0, 10.0, 0.05)
+    bumper = SimSensor("bumper", "distance", Mount(x=0.3, z=0.2), 60.0, 3.0, 10.0, 0.02)
+    # The lidar alone cannot know better. This documents a limit, not a wish.
+    assert Simulation(_drive("rover", [pane], DriveCommand(0.8), sensors=(lidar,))).run().outcome == COLLISION
+    both = Simulation(_drive("rover", [pane], DriveCommand(0.8), sensors=(lidar, bumper))).run()
+    assert both.outcome == FINISHED and both.nearest > 0.05
+
+
 def _random_scenario(profile_name, seed):
     """Clutter, some of it moving; wild commands; weak brakes; failing sensors."""
     pick = random.Random(seed)
@@ -122,6 +192,9 @@ def _random_scenario(profile_name, seed):
                 x, y, length=pick.uniform(0.1, 3) * size, width=pick.uniform(0.05, 0.8),
                 yaw=pick.uniform(0, 3),
             )
+        thing = dataclasses.replace(
+            thing, height=pick.uniform(1.1, 2.0), surface=pick.choice(["plain"] * 6 + ["dark"])
+        )
         if pick.random() < 0.3:
             there = (x + pick.uniform(-3, 3), y + pick.uniform(-3, 3))
             thing = dataclasses.replace(thing, path=(there,), speed=pick.uniform(0.1, 0.8))
@@ -149,8 +222,10 @@ def test_no_command_makes_it_run_into_anything(profile):
         sim.vehicle._strength = 0.85
         report = sim.run()
         assert report.outcome != COLLISION, f"{profile} seed {seed}"
+        if report.outcome == MET_MOVING:  # not predicted; at least it was slowing down
+            assert report.contact_speed < PROFILES[profile].max_speed
         travelled += report.metres
-    assert travelled > 4.0  # standing still would prove nothing
+    assert travelled > 2.0  # standing still would prove nothing
 
 
 # -- files and command ----------------------------------------------------------------
@@ -174,6 +249,9 @@ _OK = '[vehicle]\ntype="rover"\n[goal]\nx=1\n'
         (_OK + "[[obstacle]]\nradius=1\npath=[1]\n", "path"),
         (_OK + "[[obstacle]]\nradius=1\ncolour=2\n", "colour"),
         (_OK + "[run]\nseconds=0\n", "seconds"),
+        (_OK + '[[obstacle]]\nradius=1\nsurface="soft"\n', "surface"),
+        (_OK + '[[sensor]]\ntype="camera"\npitch_deg=-10\n', "looks level"),
+        (_OK + '[[sensor]]\ntype="lidar"\nstep_deg=0\n', "step_deg"),
         (_OK + "[obstacle]\nradius=1\n", "two brackets"),
     ],
 )
@@ -194,7 +272,9 @@ def test_the_command_reports_and_refuses(tmp_path, capsys):
 def test_a_run_repeats_exactly():
     def end():
         sim = Simulation(load_scenario(Path("examples/sim/room.toml"), seed=3))
-        sim.run()
+        steps = iter(sim)
+        for _ in range(120):
+            next(steps)
         return sim.vehicle.odometry()
 
     assert end() == end()

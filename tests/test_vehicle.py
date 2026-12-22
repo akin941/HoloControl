@@ -11,8 +11,8 @@ import numpy as np
 import pytest
 
 from holocontrol import config
-from holocontrol.spatial.frames import Mount
-from holocontrol.spatial.readings import from_distance, from_lidar_scan
+from holocontrol.spatial.frames import CameraView, HeightBand, Mount
+from holocontrol.spatial.readings import from_depth_map, from_distance, from_lidar_scan
 from holocontrol.vehicle.commands import PROFILES, STOP, DriveCommand, Odometry
 from holocontrol.vehicle.controller import VehicleController
 from holocontrol.vehicle.governor import CREEPING, GO, STOPPED, UNSEEN, Governor
@@ -70,11 +70,11 @@ def test_closer_walls_mean_slower_and_then_stop():
         now = dataclasses.replace(HERE, velocity=DriveCommand(speed))
         return _decide(_governor(_scan(_wall(distance))), now=now).command.forward
 
-    # At full speed it needs 0.56 m to stop, plus its nose and its margin.
+    # At full speed it needs 0.56 m to stop, plus its nose, its margin and up to
+    # two cells of rounding.
     assert allowed(3.0, 0.8) == 0.8
-    assert 0.0 < allowed(0.92, 0.8) < 0.8
-    assert allowed(0.7, 0.8) == 0.0
-    assert 0.0 < allowed(0.68, 0.45) < 0.8
+    assert allowed(0.9, 0.8) == 0.0
+    assert 0.0 < allowed(0.72, 0.3) < 0.8
     assert allowed(0.40, 0.0) == 0.0
 
 
@@ -89,7 +89,7 @@ def test_older_data_means_slower():
 
 def test_a_slowed_command_keeps_its_curve():
     wanted = DriveCommand(0.8, 0.5)
-    now = dataclasses.replace(HERE, velocity=DriveCommand(0.45, 0.28))
+    now = dataclasses.replace(HERE, velocity=DriveCommand(0.3, 0.19))
     slowed = _decide(_governor(_scan(_wall(0.72))), wanted, now).command
     assert 0.0 < slowed.forward < 0.8
     assert slowed.turn / slowed.forward == pytest.approx(wanted.turn / wanted.forward)
@@ -111,7 +111,7 @@ def test_turning_on_the_spot_sweeps_the_corners():
     long_rover = dataclasses.replace(ROVER, footprint=type(ROVER.footprint)(2.0, 0.4))
 
     def beside(a):
-        return 0.45 / abs(math.sin(a)) if abs(math.sin(a)) > 0.1 else math.inf
+        return 0.55 / abs(math.sin(a)) if abs(math.sin(a)) > 0.1 else math.inf
 
     governor = _governor(_scan(beside), profile=long_rover)
     assert _decide(governor).limit == GO
@@ -123,7 +123,7 @@ def test_turning_on_the_spot_sweeps_the_corners():
 def test_what_it_already_does_counts_too():
     # Told to go slowly, but still moving fast towards a wall.
     fast = dataclasses.replace(HERE, velocity=DriveCommand(0.8))
-    governor = _governor(_scan(_wall(0.65)))
+    governor = _governor(_scan(_wall(0.75)))
     assert _decide(governor, DriveCommand(0.1)).command.forward > 0.0
     assert _decide(governor, DriveCommand(0.1), fast).command == STOP
 
@@ -173,9 +173,14 @@ def test_free_space_expires():
     grid.follow(0.0, 0.0)
     grid.add(_scan(), HERE)
     x, y = np.array([2.0]), np.array([0.0])
-    assert not grid.look(x, y, 1.0)[1][0]
-    assert grid.look(x, y, config.VEHICLE_FREE_VALID_SECONDS + 0.1)[1][0]
-    assert grid.look(x, y, -5.0)[1][0]  # its clock restarted
+
+    def age(t):
+        grid.refresh(t)
+        return grid.look(x, y, t)[1][0]
+
+    assert age(0.4) == pytest.approx(0.4)
+    assert math.isinf(age(0.6))  # the scanner fell silent
+    assert math.isinf(age(-5.0))  # its clock restarted
 
 
 def test_the_memory_stays_put_while_the_vehicle_moves():
@@ -184,10 +189,12 @@ def test_the_memory_stays_put_while_the_vehicle_moves():
     grid.add(_scan(_wall(3.0)), HERE)
     for x in np.arange(0.0, 9.0, 0.7):
         grid.follow(x, -x / 2.0)
+    grid.refresh(0.0)
     assert grid.look(np.array([3.02]), np.array([0.0]), 0.5)[0].any() or grid.look(
         np.array([2.98]), np.array([0.0]), 0.5
     )[0].any()
     grid.follow(500.0, 0.0)
+    grid.refresh(0.0)
     assert not grid.occupied.any()
 
 
@@ -196,9 +203,126 @@ def test_a_reading_is_placed_where_the_vehicle_was():
     at = Odometry(0.0, 2.0, 1.0, math.pi / 2.0)  # facing +y
     grid.follow(at.x, at.y)
     grid.add(from_distance("s", 0.0, 1.5, Mount(z=0.2), max_range=3.0, beam_deg=4), at)
+    grid.refresh(0.0)
     ix, iy = np.nonzero(grid.occupied)
     assert (ix + grid.corner[0]) * 0.1 == pytest.approx(2.0, abs=0.15)
     assert (iy + grid.corner[1]) * 0.1 == pytest.approx(2.5, abs=0.15)
+
+
+# -- several sensors, and what each cannot see -----------------------------------
+
+
+def _bumper(distance, t=0.0):
+    return from_distance("bumper", t, distance, Mount(x=0.3, z=0.1), max_range=3.0, beam_deg=40)
+
+
+def test_one_sensor_cannot_erase_what_another_saw():
+    # A low box or a pane of glass: the bumper hears it, the lidar looks past.
+    for order in ((_bumper(0.2), _scan()), (_scan(), _bumper(0.2))):
+        governor = _governor(*order)
+        assert _decide(governor).command == STOP
+        for i in range(1, 30):
+            governor.see(_scan(t=i * 0.1), HERE)
+        assert _decide(governor, t=2.9).command == STOP
+    governor.see(_bumper(None, t=3.0), HERE)
+    assert _decide(governor, t=3.0).limit == GO
+
+
+def test_a_late_reading_cannot_erase_a_newer_one():
+    governor = _governor(_scan(_wall(0.45), t=0.3))
+    governor.see(_scan(t=0.0), HERE)
+    assert _decide(governor, t=0.3).command == STOP
+
+
+def test_a_living_sensor_does_not_cover_for_a_dead_one():
+    rear = Mount(x=-0.3, z=0.2, yaw_deg=180)
+    governor = _governor(_scan())
+    for i in range(1, 20):
+        t = i * 0.1
+        governor.see(from_distance("rear", t, None, rear, max_range=3.0), HERE)
+        if t > 0.6:
+            assert _decide(governor, t=t).command == STOP
+
+
+def test_a_covered_scanner_vouches_for_nothing():
+    governor = _governor(_scan())
+    assert _decide(governor).limit == GO
+    governor.see(_scan(lambda a: math.nan, t=0.1), HERE)
+    assert _decide(governor, t=0.1).command == STOP
+
+
+def test_places_seen_longer_ago_make_it_slower():
+    now = dataclasses.replace(HERE, velocity=DriveCommand(0.6))
+    speeds = []
+    for age in (0.0, 1.5):
+        # The scanner still turns, but no longer looks ahead.
+        governor = _governor(_scan(_wall(1.6), t=-age))
+        governor.see(_scan(lambda a: math.nan if abs(a) < 0.03 else math.inf, t=0.0), HERE)
+        speeds.append(_decide(governor, now=now).command.forward)
+    assert speeds[1] < speeds[0]
+
+
+def _depth(box_at=None, box_height=0.45):
+    """What a level camera 1 m up sees of a floor and a low box."""
+    view, rows, columns = CameraView(65.0), 63, 84
+    down = np.asarray(view.across((np.arange(rows) + 0.5) / rows)) * rows / columns
+    depth = np.where(down > 0, 1.0 / np.maximum(down, 1e-9), 50.0).clip(max=50.0)
+    if box_at is not None:
+        meets = 1.0 - down * box_at
+        depth = np.where((meets <= box_height) & (meets >= 0), np.minimum(depth, box_at), depth)
+    return np.repeat(depth[:, None], columns, axis=1)
+
+
+def test_a_low_box_is_not_forgotten_as_it_slips_under_the_picture():
+    mount, band = Mount(x=0.3, z=1.0), HeightBand(0.3, 1.8)
+    grid = LocalGrid()
+    grid.follow(0.0, 0.0)
+    remembered = []
+    for i, gap in enumerate(np.arange(1.6, 0.1, -0.1)):  # the box stands at x = 1.9
+        at = Odometry(float(i), 1.6 - gap, 0.0, 0.0)
+        reading = from_depth_map("cam", float(i), _depth(gap), CameraView(65.0), mount, band)
+        grid.add(reading, at)
+        grid.refresh(float(i))
+        ix, iy, _ = grid.index(np.array([1.95, 1.85]), np.array([0.02, 0.02]))
+        remembered.append(bool(grid.occupied[ix, iy].any()))
+    assert all(remembered)
+
+
+@pytest.mark.parametrize("radius", [0.02, 0.1])
+@pytest.mark.parametrize("profile", ["rover", "car", "drone"])
+def test_a_post_that_gives_no_echo_is_not_driven_into(profile, radius):
+    vehicle = PROFILES[profile]
+    x, t = 0.0, 0.0
+    post = 8.0 + vehicle.footprint.length / 2.0
+    governor = Governor(vehicle)
+    velocity = STOP
+    for _ in range(250):
+        gap = post - x
+        angles = np.radians(np.arange(-180, 180))
+        ranges = np.full(360, math.inf)
+        if gap < 5.0:  # further away the dark post is not noticed at all
+            ranges[np.abs(np.sin(angles)) * gap < radius] = math.nan
+        ranges[np.abs(angles) > 1.5] = math.inf
+        here = Odometry(t, x, 0.0, 0.0, velocity)
+        governor.see(from_lidar_scan("l", t, angles, ranges, Mount(z=0.3), max_range=10.0), here)
+        command = governor.decide(DriveCommand(vehicle.max_speed), t, here, t).command
+        for _ in range(10):
+            velocity = vehicle.next_velocity(velocity, command, 0.01)
+            x += velocity.forward * 0.01
+        t += 0.1
+    assert post - radius - x - vehicle.footprint.length / 2.0 > 0.0
+    assert x > 1.0
+
+
+def test_a_coarse_scanner_sees_free_only_as_far_as_its_rays_are_close():
+    angles = np.radians(np.arange(0, 360, 3))
+    coarse = from_lidar_scan("c", 0.0, angles, np.full(120, math.inf), Mount(z=0.3), max_range=10.0)
+    grid = LocalGrid()
+    grid.follow(0.0, 0.0)
+    grid.add(coarse, HERE)
+    grid.refresh(0.0)
+    _, age = grid.look(np.array([1.5, 3.0]), np.array([0.0, 0.0]), 0.0)
+    assert age[0] == 0.0 and math.isinf(age[1])
 
 
 # -- creeping -----------------------------------------------------------------------
@@ -221,6 +345,35 @@ def test_creeping_can_be_forbidden_and_needs_a_seen_way_beyond():
 
 
 # -- silence and stops ----------------------------------------------------------------
+
+
+def test_turning_needs_the_sides_to_have_been_seen():
+    turn = DriveCommand(turn=1.0)
+    rear_only = from_distance(
+        "rear", 0.0, None, Mount(x=-0.3, z=0.2, yaw_deg=180), max_range=3.0
+    )
+    assert _decide(_governor(rear_only), turn).command == STOP
+    assert _decide(_governor(_nose_camera()), turn).command == STOP
+    # Seen all round a while ago, and since then only ahead: it may creep.
+    governor = _governor(_scan())
+    for i in range(1, 70):
+        governor.see(_nose_camera(i * 0.1), HERE)
+    assert _decide(governor, turn, t=6.9).limit == CREEPING
+
+
+def test_the_slowest_crawl_is_checked_like_any_other():
+    behind_only = _governor(_scan(fov=90, mount=Mount(z=0.4, yaw_deg=180)))
+    for speed in (0.001, 0.01, 0.03):
+        assert _decide(behind_only, DriveCommand(speed)).command == STOP
+    quick = dataclasses.replace(ROVER, reaction=0.1)
+    for speed in (0.01, 0.03):
+        assert _decide(_governor(_scan(_wall(0.41)), profile=quick), DriveCommand(speed)).command == STOP
+
+
+def test_what_cannot_stop_in_time_may_not_start():
+    barge = dataclasses.replace(PROFILES["boat"], brake=0.01, max_speed=0.5)
+    now = dataclasses.replace(HERE, velocity=DriveCommand(0.5))
+    assert _decide(_governor(_scan(), profile=barge), DriveCommand(0.5), now).command == STOP
 
 
 def test_silence_stops_it():
@@ -317,11 +470,13 @@ def test_a_late_reading_is_placed_at_the_position_of_its_time():
     # Made at 0.55 s, delivered at 1.0 s: a wall 2 m ahead of x = 0.55.
     controller.step([from_distance("s", 0.55, 2.0, Mount(z=0.2), max_range=3, beam_deg=4)], 1.0)
     grid = controller.governor.grid
+    grid.refresh(1.0)
     ix, _ = np.nonzero(grid.occupied)
     assert (ix + grid.corner[0]).mean() * 0.1 == pytest.approx(2.5, abs=0.1)
     # From before anything is known: it cannot be placed, so it is not used.
     before = grid.occupied.sum()
     controller.step([from_distance("s", -9.0, 1.0, Mount(z=0.2), max_range=3)], 1.0)
+    grid.refresh(1.0)
     assert grid.occupied.sum() == before
 
 
@@ -360,6 +515,6 @@ def test_the_layer_is_pure_and_apart_from_the_mouse():
         text = path.read_text()
         assert not re.search(r"^\s*(import time|from time)", text, re.M), path
         assert not re.search(r"^\s*(from|import) holocontrol\.(app|vision|platform|gestures|cursor|sim)", text, re.M), path
-    for package in ("gestures", "cursor", "platform", "app"):
+    for package in ("gestures", "cursor", "platform", "app", "server", "vision", "spatial"):
         for path in (root / package).rglob("*.py"):
             assert not re.search(r"^\s*(from|import) holocontrol\.(vehicle|sim)", path.read_text(), re.M), path

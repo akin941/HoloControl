@@ -7,7 +7,7 @@ import sys
 import time
 from pathlib import Path
 
-from holocontrol.sim.run import COLLISION, CONTROL_SECONDS, Simulation
+from holocontrol.sim.run import COLLISION, CONTROL_SECONDS, MET_MOVING, Simulation
 from holocontrol.sim.scenario import load_scenario
 from holocontrol.toml_checks import TomlError
 from holocontrol.vehicle.commands import PROFILES
@@ -40,7 +40,7 @@ def main(argv: list[str] | None = None) -> int:
         print("stopped by the user")
         return 0
     print("\n".join(sim.report.lines()))
-    return 1 if sim.report.outcome == COLLISION else 0
+    return 1 if sim.report.outcome in (COLLISION, MET_MOVING) else 0
 
 
 def _show(sim: Simulation, speed: float) -> bool:

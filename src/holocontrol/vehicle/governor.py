@@ -44,9 +44,8 @@ class Governor:
         self._outlines = [
             (m, np.array(body_outline(profile.footprint, m, CELL * 0.9))) for m in margins
         ]
-        self._heard: dict[str, tuple[float, float]] = {}
         self._emergency = ""
-        self._reaction = profile.reaction
+        self._tight = True
 
     # -- what it knows -----------------------------------------------------
 
@@ -54,7 +53,6 @@ class Governor:
         """Take a sensor reading, with the vehicle's position when it was made."""
         self.grid.follow(at.x, at.y)
         self.grid.add(reading, at)
-        self._heard[reading.sensor] = (reading.t, reading.valid_for)
 
     def emergency_stop(self, reason: str) -> None:
         """Stop, and stay stopped until ``release`` is called."""
@@ -75,39 +73,42 @@ class Governor:
             return Decision(STOP, STOP, STOPPED, "the command is not a number")
         if not 0.0 <= t - wanted_at + 1e-6 <= config.VEHICLE_COMMAND_VALID_SECONDS:
             return Decision(STOP, wanted, STOPPED, "no recent command")
-        if now is None or not _usable(now) or not (
+        if now is None or not usable(now) or not (
             0.0 <= t - now.t + 1e-6 <= config.VEHICLE_ODOMETRY_VALID_SECONDS
         ):
             return Decision(STOP, wanted, STOPPED, "no recent position")
-        ages = [t - at for at, valid in self._heard.values() if -1e-6 <= t - at <= valid]
-        if not ages:
+        if not self.grid.refresh(t):
             return Decision(STOP, wanted, STOPPED, "no recent sensor data")
-
-        # What has changed since the newest reading is not known yet, so its age
-        # is part of the reaction time: slow sensors make a slow vehicle.
-        self._reaction = self.profile.reaction + max(0.0, min(ages))
 
         command = self.profile.limited(wanted)
         if command.is_stop:
             return Decision(STOP, wanted, GO)
+        self._tight = self._something_beside(now)
+        # Whatever is decided now takes effect only after the reaction time, so
+        # carrying on as it moves already has to be possible first.
+        carrying_on = self._foresee(now.velocity, now, t)
+        moving = self._pace(now.velocity)
+        if moving >= config.VEHICLE_MIN_SPEED and carrying_on.occupied:
+            return Decision(STOP, wanted, OBSTACLE, "braking for an obstacle")
+        if moving > self.profile.creep_speed * 1.1 and not carrying_on.is_free:
+            return Decision(STOP, wanted, UNSEEN, "braking: the way is no longer seen free")
 
-        full = self._foresee(command, now, t)
-        if not full.occupied and not full.unseen:
-            return Decision(command, wanted, GO)
-        limit = OBSTACLE if full.occupied else UNSEEN
-        creep = self._creep_share(command, now, t)
-        for share in _SHARES:
+        limit, creep = GO, None
+        for share in (1.0, *_SHARES):
             slower = command.scaled(share)
             if self._pace(slower) < config.VEHICLE_MIN_SPEED:
                 break
             path = self._foresee(slower, now, t)
-            if path.occupied:
-                continue
-            if not path.unseen:
+            if limit == GO and not path.is_free:
+                limit = OBSTACLE if path.occupied else UNSEEN
+            if path.is_free:
                 return Decision(slower, wanted, limit, _WHY[limit])
-            if share <= creep and not path.unseen_beyond:
-                return Decision(slower, wanted, CREEPING, _WHY[CREEPING])
-        return Decision(STOP, wanted, limit, _WHY[limit])
+            if not path.occupied and share * self._pace(command) <= self.profile.creep_speed:
+                if creep is None:
+                    creep = self._may_creep(command, now, t)
+                if creep:
+                    return Decision(slower, wanted, CREEPING, _WHY[CREEPING])
+        return Decision(STOP, wanted, limit, _WHY[limit] or "slower than it can go")
 
     # -- looking ahead -----------------------------------------------------
 
@@ -122,13 +123,37 @@ class Governor:
         while speeding up, turning in and braking it does not follow the curve
         that was asked for. If the whole of this is free, braking at the next
         step will still be possible.
+
+        What may have changed since a place was last seen is not known, so the
+        age of the oldest place on the way counts as reaction time: slow or
+        failing sensors make a slow vehicle.
         """
+        lag = 0.0
+        for _ in range(4):
+            route = self._route(command, now.velocity, self.profile.reaction + lag)
+            if route is None:
+                break
+            path = self._sweep(*route, now, t)
+            if path.occupied or path.oldest <= lag + _FORESEE_SECONDS:
+                return path
+            if path.oldest > config.VEHICLE_FREE_VALID_SECONDS:
+                return path
+            lag = path.oldest
+        return _Path(False, math.inf, math.inf)
+
+    def _route(
+        self, command: DriveCommand, velocity: DriveCommand, reaction: float
+    ) -> tuple[np.ndarray, np.ndarray, np.ndarray] | None:
+        """Places on the way to a standstill, in the vehicle's present frame;
+        ``None`` if it would still be moving after the longest time looked at."""
         dt = _FORESEE_SECONDS
         x = y = yaw = 0.0
-        velocity, places = now.velocity, []
-        reacting = math.ceil(self._reaction / dt)
+        places = []
+        reacting = math.ceil(reaction / dt)
         for step in range(_FORESEE_STEPS):
-            velocity = self.profile.next_velocity(velocity, command if step < reacting else STOP, dt)
+            velocity = self.profile.next_velocity(
+                velocity, command if step < reacting else STOP, dt
+            )
             if step >= reacting and self._pace(velocity) < 1e-3:
                 break
             middle = yaw + velocity.turn * dt / 2.0
@@ -136,6 +161,8 @@ class Governor:
             y += (math.sin(middle) * velocity.forward + math.cos(middle) * velocity.left) * dt
             yaw += velocity.turn * dt
             places.append((x, y, yaw))
+        else:
+            return None
         route = np.array(places)
         # Fill in between, so that a fast vehicle does not step over a post.
         gaps = np.abs(np.diff(route, axis=0, prepend=0.0)) @ [1.0, 1.0, self.profile.radius]
@@ -145,35 +172,59 @@ class Governor:
             fine = np.arange(1, len(route) * parts + 1) / parts
             known = np.vstack([np.zeros(3), route])
             route = np.stack([np.interp(fine, at, known[:, k]) for k in range(3)], axis=1)
-        return self._sweep(route[:, 0], route[:, 1], route[:, 2], now, t)
+        # At least one cell ahead, however slow: otherwise a crawl would only
+        # ever be checked against ground it already stands on.
+        pace = self._pace(command)
+        ahead = _drive(command, np.array([0.25, 0.5, 0.75, 1.0]) * CELL / max(pace, 1e-6))
+        return (
+            np.concatenate([route[:, 0], ahead[0]]), np.concatenate([route[:, 1], ahead[1]]),
+            np.concatenate([route[:, 2], ahead[2]]),
+        )
 
-    def _creep_share(self, command: DriveCommand, now: Odometry, t: float) -> float:
-        """Share allowed when only cells beside the body are in doubt; 0 if the
-        way beyond them has not been seen free either."""
+    def _may_creep(self, command: DriveCommand, now: Odometry, t: float) -> bool:
+        """Whether only cells beside the body are in doubt."""
         pace = self._pace(command)
         seconds = np.arange(0.0, (_CREEP_VIEW + CELL) / pace, CELL * 0.5 / pace)
         path = self._sweep(*_drive(command, seconds), now, t)
-        return 0.0 if path.occupied or path.unseen_beyond else self.profile.creep_speed / pace
+        if path.occupied:
+            return False
+        if math.hypot(command.forward, command.left) >= abs(command.turn) * self.profile.radius:
+            return path.oldest_beyond <= config.VEHICLE_FREE_VALID_SECONDS
+        # Turning on the spot never leaves the doubtful cells, so seeing further
+        # says nothing about them. They must have been seen a while ago.
+        return path.oldest <= config.VEHICLE_CREEP_MEMORY_SECONDS
 
     def _sweep(
         self, x: np.ndarray, y: np.ndarray, yaw: np.ndarray, now: Odometry, t: float
     ) -> _Path:
         """Move the outline through these places (in the vehicle's frame)."""
         foot = self.profile.footprint
-        occupied = unseen = beyond = False
+        occupied, oldest, beyond = False, -math.inf, -math.inf
         # Several outlines, one inside the other. For each, what it covers now
         # is no news. So a vehicle that stands too close to something can still
         # leave, and yet not come any nearer: one of the inner outlines would
         # then reach it.
-        for margin, outline in self._outlines:
+        for margin, outline in self._outlines if self._tight else self._outlines[-1:]:
             px, py = _placed(outline, x, y, yaw)
             away = _outside(px, py, foot, margin)
-            blocked, unknown = self._look(px, py, now, t)
-            occupied |= bool((blocked & (away > _ENTERED)).any())
+            blocked, age = self._look(px, py, now, t)
+            entered = away > _ENTERED
+            occupied |= bool((blocked & entered).any())
             if margin == self.profile.margin:
-                unseen = bool((unknown & (away > _ENTERED)).any())
-                beyond = bool((unknown & (away > _CREEP_RING)).any())
-        return _Path(occupied, unseen, beyond)
+                oldest = float(age[entered].max(initial=-math.inf))
+                beyond = float(age[away > _CREEP_RING].max(initial=-math.inf))
+        return _Path(occupied, oldest, beyond)
+
+    def _something_beside(self, now: Odometry) -> bool:
+        """Whether anything is within the margin already (or a cell beyond it).
+        Only then do the inner outlines have anything to add."""
+        foot, reach = self.profile.footprint, self.profile.margin + CELL * 1.5
+        ix, iy = np.nonzero(self.grid.occupied)
+        dx = (ix + self.grid.corner[0] + 0.5) * CELL - now.x
+        dy = (iy + self.grid.corner[1] + 0.5) * CELL - now.y
+        c, s = math.cos(now.yaw), math.sin(now.yaw)
+        ahead, left = c * dx + s * dy, -s * dx + c * dy
+        return bool((foot.distance(ahead, left) <= reach).any())
 
     def _look(
         self, px: np.ndarray, py: np.ndarray, now: Odometry, t: float
@@ -202,6 +253,7 @@ _FORESEE_SECONDS = 0.05
 _FORESEE_STEPS = 400
 
 _WHY = {
+    GO: "",
     CREEPING: "beside the body is unseen",
     OBSTACLE: "an obstacle is in the way",
     UNSEEN: "the way has not been seen free",
@@ -210,12 +262,18 @@ _WHY = {
 
 @dataclass(frozen=True)
 class _Path:
-    """Whether the outline meets something on its way."""
+    """What the outline would meet on its way."""
 
     occupied: bool
-    unseen: bool
-    unseen_beyond: bool
-    """As ``unseen``, not counting cells right beside the body."""
+    oldest: float
+    """Seconds since the place seen longest ago was seen free; infinity if one
+    never was."""
+    oldest_beyond: float
+    """The same, not counting cells right beside the body."""
+
+    @property
+    def is_free(self) -> bool:
+        return not self.occupied and self.oldest <= config.VEHICLE_FREE_VALID_SECONDS
 
 
 def _placed(
@@ -248,5 +306,5 @@ def _drive(
     return command.forward * s - command.left * c, command.forward * c + command.left * s, yaw
 
 
-def _usable(now: Odometry) -> bool:
-    return all(math.isfinite(v) for v in (now.x, now.y, now.yaw)) and now.velocity.is_finite
+def usable(now: Odometry) -> bool:
+    return all(math.isfinite(v) for v in (now.t, now.x, now.y, now.yaw)) and now.velocity.is_finite

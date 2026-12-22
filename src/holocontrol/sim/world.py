@@ -3,14 +3,19 @@
 from __future__ import annotations
 
 import math
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from itertools import pairwise
 
 import numpy as np
 
 from holocontrol import config
-from holocontrol.spatial.frames import Mount
-from holocontrol.spatial.readings import RangeReading, from_distance, from_lidar_scan
+from holocontrol.spatial.frames import CameraView, HeightBand, Mount
+from holocontrol.spatial.readings import (
+    RangeReading,
+    from_depth_map,
+    from_distance,
+    from_lidar_scan,
+)
 from holocontrol.vehicle.commands import STOP, DriveCommand, Odometry, VehicleProfile
 
 
@@ -27,6 +32,10 @@ class Obstacle:
     path: tuple[tuple[float, float], ...] = ()
     """Further points it walks to and back again, at ``speed``."""
     speed: float = 0.0
+    height: float = 2.0
+    """A flat scanner mounted higher than this looks over it."""
+    surface: str = "plain"
+    """``dark``: a lidar gets no echo. ``glass``: it sees straight through."""
 
     def centre(self, t: float) -> tuple[float, float]:
         stops = [(self.x, self.y), *self.path]
@@ -60,28 +69,31 @@ class World:
     def __init__(self, obstacles: list[Obstacle]) -> None:
         self.obstacles = obstacles
 
-    def walls(self, t: float) -> np.ndarray:
-        """(N, 4) line segments x0, y0, x1, y1 of every outline."""
-        parts = [np.empty((0, 4))]
-        for obstacle in self.obstacles:
-            corners = obstacle.outline(t)
-            parts.append(np.concatenate([corners, np.roll(corners, -1, axis=0)], axis=1))
-        return np.concatenate(parts)
+    def cast(
+        self, x: float, y: float, angles: np.ndarray, t: float, obstacles: list[Obstacle] | None = None
+    ) -> np.ndarray:
+        """Metres along each ray to the first outline; infinity if there is none."""
+        return self.cast_each(x, y, angles, t, obstacles).min(axis=0, initial=np.inf)
 
-    def cast(self, x: float, y: float, angles: np.ndarray, t: float) -> np.ndarray:
-        """Metres along each ray to the first wall; infinity if there is none."""
-        walls = self.walls(t)
-        if not len(walls):
-            return np.full(len(angles), np.inf)
+    def cast_each(
+        self, x: float, y: float, angles: np.ndarray, t: float, obstacles: list[Obstacle] | None = None
+    ) -> np.ndarray:
+        """(obstacles, rays) metres to each obstacle by itself."""
+        obstacles = self.obstacles if obstacles is None else obstacles
         dx, dy = np.cos(angles)[:, None], np.sin(angles)[:, None]
-        ax, ay = walls[:, 0] - x, walls[:, 1] - y
-        ex, ey = walls[:, 2] - walls[:, 0], walls[:, 3] - walls[:, 1]
-        cross = dx * ey - dy * ex
-        with np.errstate(divide="ignore", invalid="ignore"):
-            along = (ax * ey - ay * ex) / cross
-            across = (ax * dy - ay * dx) / cross
-        hit = (np.abs(cross) > 1e-12) & (along >= 0.0) & (across >= 0.0) & (across <= 1.0)
-        return np.asarray(np.where(hit, along, np.inf).min(axis=1))
+        out = np.full((len(obstacles), len(angles)), np.inf)
+        for i, obstacle in enumerate(obstacles):
+            corners = obstacle.outline(t)
+            ends = np.roll(corners, -1, axis=0)
+            ax, ay = corners[:, 0] - x, corners[:, 1] - y
+            ex, ey = ends[:, 0] - corners[:, 0], ends[:, 1] - corners[:, 1]
+            cross = dx * ey - dy * ex
+            with np.errstate(divide="ignore", invalid="ignore"):
+                along = (ax * ey - ay * ex) / cross
+                across = (ax * dy - ay * dx) / cross
+            hit = (np.abs(cross) > 1e-12) & (along >= 0.0) & (across >= 0.0) & (across <= 1.0)
+            out[i] = np.where(hit, along, np.inf).min(axis=1)
+        return out
 
     def clearance(self, profile: VehicleProfile, at: Odometry, t: float) -> float:
         """Metres between the vehicle's outline and the nearest obstacle; 0 is contact."""
@@ -117,6 +129,10 @@ class SimSensor:
     silent_from: float = math.inf
     """When it stops working."""
     seed: int = 0
+    step_deg: float = 1.0
+    """Between the rays of a lidar or distance sensor."""
+    low: float | None = None
+    """A camera ignores what is lower than this; ``None``: the usual height."""
     _next: float = 0.0
     _late: list[tuple[float, RangeReading]] = field(default_factory=list)
 
@@ -138,11 +154,18 @@ class SimSensor:
         c, s = math.cos(at.yaw), math.sin(at.yaw)
         x = at.x + c * self.mount.x - s * self.mount.y
         y = at.y + s * self.mount.x + c * self.mount.y
+        if self.kind == "camera":
+            return self._picture(world, x, y, at.yaw, t)
         full = self.fov_deg >= 360.0
-        count = max(3, math.ceil(self.fov_deg / (2.0 if self.kind == "distance" else 1.0)))
+        count = max(3, math.ceil(self.fov_deg / self.step_deg))
         half = math.radians(self.fov_deg) / 2.0
         angles = np.linspace(-half, half, count, endpoint=not full)
-        ranges = world.cast(x, y, angles + at.yaw + math.radians(self.mount.yaw_deg), t)
+        # What is lower than the sensor passes under it.
+        tall = [o for o in world.obstacles if o.height > self.mount.z]
+        if self.kind == "lidar":
+            tall = [o for o in tall if o.surface != "glass"]
+        each = world.cast_each(x, y, angles + at.yaw + math.radians(self.mount.yaw_deg), t, tall)
+        ranges = each.min(axis=0, initial=np.inf)
         ranges[ranges > self.max_range] = np.inf
         if self.kind == "distance":
             nearest = float(ranges.min())
@@ -150,22 +173,39 @@ class SimSensor:
                 self.name, t, None if math.isinf(nearest) else nearest, self.mount,
                 beam_deg=self.fov_deg, max_range=self.max_range,
             )
-        if self.kind == "lidar":
-            ranges = ranges * (1.0 + self._random.normal(0.0, 0.007, count).clip(-0.02, 0.02))
-            ranges[self._random.random(count) < 0.01] = np.nan
-            return from_lidar_scan(
-                self.name, t, angles, ranges, self.mount, max_range=self.max_range
-            )
-        ranges = ranges * self._scale * self._random.uniform(0.95, 1.05)
-        reading = from_lidar_scan(
-                self.name, t, angles, ranges, self.mount, max_range=self.max_range
-            )
-        # What a real depth camera declares about itself.
-        return RangeReading(
-            reading.sensor, reading.t, reading.points, reading.passed, reading.origin,
-            reading.open_bearings, reading.unsure_bearings, config.SPATIAL_CAMERA_ERROR, 1,
-            config.SPATIAL_CAMERA_VALID_SECONDS, self.max_range,
+        if len(tall):
+            dark = np.array([o.surface == "dark" for o in tall])[each.argmin(axis=0)]
+            ranges[dark & np.isfinite(ranges)] = np.nan
+        ranges = ranges * (1.0 + self._random.normal(0.0, 0.007, count).clip(-0.02, 0.02))
+        ranges[self._random.random(count) < 0.01] = np.nan
+        return from_lidar_scan(
+            self.name, t, angles, ranges, self.mount, max_range=self.max_range
         )
+
+    def _picture(self, world: World, x: float, y: float, yaw: float, t: float) -> RangeReading:
+        """A depth image, turned into a reading by the code a real camera uses.
+        Pitch and roll of the mount are not simulated: it looks level."""
+        view = CameraView(self.fov_deg)
+        columns, rows = 84, 63
+        right = np.asarray(view.across((np.arange(columns) + 0.5) / columns))
+        down = np.asarray(view.across((np.arange(rows) + 0.5) / rows)) * rows / columns
+        ways = np.arctan2(-right, 1.0) + yaw + math.radians(self.mount.yaw_deg)
+        # Depth is measured along the view axis, not along the ray.
+        ahead = world.cast_each(x, y, ways, t) / np.hypot(1.0, right)
+        with np.errstate(divide="ignore"):
+            floor = np.where(down > 0, self.mount.z / np.maximum(down, 1e-9), np.inf)
+        depth = np.repeat(floor[:, None], columns, axis=1)
+        for obstacle, distance in zip(world.obstacles, ahead, strict=True):
+            # Height at which each row's ray meets it.
+            distance = np.minimum(distance, 1e6)  # far away instead of infinity
+            meets = self.mount.z - down[:, None] * distance[None, :]
+            depth = np.where((meets <= obstacle.height) & (meets >= 0.0), np.minimum(depth, distance), depth)
+        depth = np.minimum(depth * self._scale * self._random.uniform(0.95, 1.05), 50.0)
+        band = HeightBand(config.SPATIAL_MIN_HEIGHT_METRES, config.SPATIAL_MAX_HEIGHT_METRES)
+        if self.low is not None:
+            band = replace(band, low=self.low)
+        reading = from_depth_map(self.name, t, depth, view, self.mount, band)
+        return replace(reading, max_range=self.max_range)
 
 
 # -- vehicles ----------------------------------------------------------------
@@ -175,10 +215,20 @@ class SimVehicle:
     """Carries out commands with inertia, and stops when they cease."""
 
     def __init__(
-        self, profile: VehicleProfile, x: float, y: float, yaw: float, *, strength: float = 1.0
+        self,
+        profile: VehicleProfile,
+        x: float,
+        y: float,
+        yaw: float,
+        *,
+        strength: float = 1.0,
+        delay: float = 0.15,
     ) -> None:
         """``strength`` below 1 accelerates and brakes worse than the profile
-        promises, as a real vehicle on a bad day would."""
+        promises. ``delay`` is how long a command takes to have an effect. The
+        profile's reaction time has to cover both this and one control step."""
+        self._delay = delay
+        self._sent: list[tuple[float, DriveCommand]] = []
         self._profile = profile
         self.t = 0.0
         self.x, self.y, self.yaw = x, y, yaw
@@ -192,11 +242,13 @@ class SimVehicle:
         )
 
     def send(self, command: DriveCommand) -> None:
-        self._command, self._command_at = command, self.t
+        self._sent.append((self.t, command))
 
     def advance(self, dt: float) -> None:
         p = self._profile
-        fresh = self.t - self._command_at <= config.VEHICLE_COMMAND_VALID_SECONDS
+        while self._sent and self._sent[0][0] + self._delay <= self.t + 1e-9:
+            self._command_at, self._command = self._sent.pop(0)
+        fresh = self.t - self._command_at <= config.VEHICLE_COMMAND_VALID_SECONDS + self._delay
         wanted = p.limited(self._command) if fresh else STOP
         self._velocity = v = p.next_velocity(self._velocity, wanted, dt * self._strength)
         yaw = self.yaw + v.turn * dt / 2.0

@@ -348,8 +348,8 @@ and stops it when sensors, position or commands fall silent. The files in
 (`silent_from`).
 
 **No real vehicle is connected, and simulation does not prove that one would be
-safe.** One forward camera is not enough to drive: a lidar or three wide cameras
-are.
+safe.** Cameras alone are not enough yet; plan for a lidar, plus distance sensors
+for what a lidar misses (glass, low things).
 
 ## Permissions
 
