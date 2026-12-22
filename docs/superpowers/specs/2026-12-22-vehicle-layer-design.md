@@ -106,7 +106,7 @@ each now fixed and covered by a test:
 - A camera needs a few picture rows on a thing to know its height. Set the lower
   edge of the height band 5 cm below the lowest thing that matters.
 - **Moving things are predicted in a straight line only,** and the vehicle slows
-  down for them but does not step aside
+  down for them or plans round them, but does not step aside once it stands
   (`2026-12-22-motion-prediction-design.md`).
 - **The planner does not reverse.** A car can end up in a place it would have to
   back out of. It then stands still and reports `blocked`.

@@ -37,18 +37,29 @@ after:
 
 | | before | after |
 |---|---|---|
-| touched something moving while driving | 34 | 13 |
-| ... of these at more than 0.3 m/s | 21 | 7 |
-| walked into while standing | 45 | 77 |
-| goal reached (of 160) | 114 | 106 |
+| touched something moving while driving | 34 | 14 |
+| ... of these at more than 0.3 m/s | 21 | 6 |
+| walked into while standing | 45 | 71 |
+| goal reached (of 160) | 114 | 104 |
 
 The vehicle waits more, and the simulated walkers never look where they are
-going, so more of them walk into it while it stands.
+going, so more of them walk into it while it stands. The fastest remaining
+contact was a car at 1.9 m/s.
+
+The first version took the speed from the middle of what was visible. A boat
+coming into view then seemed four times as fast, and the harbour example ended in
+a contact. Now each side is followed and only what both share counts as motion.
+The planner also avoids where a mover will be when the vehicle gets there. Over
+the random runs neither made a measurable difference (13 and 16 contacts without
+them); they fix the case above.
+
+With more than 3,000 cells or 100 groups in one reading (rain, leaves, a dense
+cloud) nothing is followed: the stop command must not wait.
 
 ## Limits
 
-- It only slows down or stops. Stepping aside for someone is the planner's job
-  and not part of this.
+- The governor only slows down or stops. The planner goes round where it can, but
+  nobody steps aside for someone who walks up to a standing vehicle.
 - Something that goes straight away from the sensor counts as standing: its back
   is where its own shadow was, so nothing shows that the place used to be free.
   The vehicle is then more careful than it needs to be.
