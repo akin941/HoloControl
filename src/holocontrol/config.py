@@ -840,3 +840,28 @@ SPATIAL_CAMERA_SUPPORT: float = 0.01
 
 # Share of a direction that must be seen before it may be called clear.
 SPATIAL_CLEAR_COVERAGE: float = 0.5
+
+# Used for the main camera when no rig file describes it. GUESSES: neither has
+# been measured on the owner's camera. A wrong field of view shifts directions,
+# not distances; a rig file replaces both.
+SPATIAL_DEFAULT_HFOV_DEG: float = 65.0
+SPATIAL_DEFAULT_CAMERA_HEIGHT: float = 1.0
+
+# Two calibration distances may disagree by this much. Twice the 12 % median
+# error measured on NYUv2, so an ordinary spread passes and a wrong distance
+# (standing at 1.5 m instead of 2 m is 33 %) does not.
+SPATIAL_CALIBRATION_MAX_DISAGREEMENT: float = 0.25
+
+# A correction outside this range means a mistake. NYUv2 needed about 0.63.
+SPATIAL_SCALE_RANGE: tuple[float, float] = (0.1, 5.0)
+
+# One camera's depth per this many seconds; several cameras take turns.
+# Measured on 4 cloud CPU cores with the hand tracker at 30 fps: hand latency
+# p50 26.3 ms alone, 26.5 ms with depth every 0.5 s on 2 threads (293 ms a run).
+SPATIAL_DEPTH_INTERVAL_SECONDS: float = 0.5
+SPATIAL_DEPTH_THREADS: int = 2
+
+# Pixels in the model's input. 252 x 336 gave the same obstacle error as
+# 392 x 518 on NYUv2 (median 9 % against 10 %) in 40 % of the time; 196 x 252
+# was clearly worse (18 %).
+SPATIAL_DEPTH_INPUT_PIXELS: int = 252 * 336

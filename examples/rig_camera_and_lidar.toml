@@ -1,0 +1,40 @@
+# Example rig: the main camera, plus a roof lidar played from a recording, so
+# the whole system can be tried before owning a lidar:
+#
+#   uv run holocontrol --cursor-debug --spatial --rig examples/rig_camera_and_lidar.toml
+#
+# Vehicle frame: x forward, y left, z up, in metres, origin on the ground.
+
+[vehicle]
+near_metres = 1.5     # nearer than this is "near"
+min_height = 0.3      # lower than this is floor ...
+max_height = 1.8      # ... and higher than this passes over the vehicle
+
+[[sensor]]
+name = "main"         # also the name its calibration is saved under
+type = "camera"
+# device = 0          # camera index; the first camera may leave it to --device
+hfov_deg = 65         # horizontal field of view
+x = 0.0
+y = 0.0
+z = 1.0               # height above the ground
+yaw_deg = 0           # positive turns left; 180 looks backwards
+pitch_deg = 0         # positive looks up
+roll_deg = 0          # positive leans right
+
+# A second camera looking backwards. It needs its own calibration:
+#   uv run holocontrol --distance-calibrate rear --rig my_rig.toml
+#
+# [[sensor]]
+# name = "rear"
+# type = "camera"
+# device = 1
+# yaw_deg = 180
+# z = 1.0
+
+[[sensor]]
+name = "roof-lidar"
+type = "replay"       # a real lidar gets its own type; see spatial/sensors.py
+path = "lidar_walkby.jsonl"
+loop = true
+z = 1.2

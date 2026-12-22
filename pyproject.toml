@@ -14,6 +14,13 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
+# Distance and obstacles (--spatial). Pinned like mediapipe, and for the same
+# reason: 1.32.0 contains Microsoft's telemetry client, on by default; 1.27.0
+# does not. Its macOS wheel needs macOS 14. Audit any other version first (see
+# tests/test_depth_estimator.py).
+spatial = [
+    "onnxruntime==1.27.0",
+]
 dev = [
     "pytest>=8",
     "ruff>=0.6",

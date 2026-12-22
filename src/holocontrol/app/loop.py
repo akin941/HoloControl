@@ -161,16 +161,15 @@ def run_loop(
     # Environment perception (people, animals, vehicles). Off until its
     # capability is on. Runs on its own thread for the live camera, inline for
     # a file source; its results never reach Session or RealOutput.
+    from holocontrol.app.background import FAILED, run_inline
     from holocontrol.app.environment_runtime import (
-        FAILED,
         EnvironmentRuntime,
         describe_event,
-        detect_inline,
         environment_telemetry,
     )
 
     env_runtime = EnvironmentRuntime(
-        synchronous=detect_inline(
+        synchronous=run_inline(
             source_kind, real_output=real_cursor and not real_cursor_dry_run
         )
     )

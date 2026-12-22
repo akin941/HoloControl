@@ -94,10 +94,27 @@ OBJECT_DETECTOR = ModelSpec(
     size_bytes=7_254_339,
 )
 
+# Spatial perception (2026-12-22): Depth Anything V2 Small, metric, indoor
+# (Apache-2.0). The authors publish no ONNX file, so this is a community
+# export, pinned to one commit. Its output was compared with a second,
+# independent export of the same weights (k-okada/depth-anything-v2-metric-
+# small-onnx): the largest relative difference was 2e-6.
+DEPTH_INDOOR = ModelSpec(
+    key="depth_indoor",
+    filename="depth_anything_v2_metric_indoor_small.onnx",
+    url=(
+        "https://huggingface.co/Rishabh12j/depth-anything-v2-metric-indoor-small-ONNX/"
+        "resolve/9997d351b740748a0e9d6fa9ccd307a2d7553732/onnx/model.onnx"
+    ),
+    sha256="c030d091f7bc81d6ae984b932f69cef5a28d1056f6b3993a5cfbd28c298a7ed5",
+    size_bytes=99_124_506,
+)
+
 MODELS: dict[str, ModelSpec] = {
     HAND_LANDMARKER.key: HAND_LANDMARKER,
     FACE_LANDMARKER.key: FACE_LANDMARKER,
     OBJECT_DETECTOR.key: OBJECT_DETECTOR,
+    DEPTH_INDOOR.key: DEPTH_INDOOR,
 }
 
 # Backward-compatible aliases (pre-T29 call sites and any external script

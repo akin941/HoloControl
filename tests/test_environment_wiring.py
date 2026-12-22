@@ -9,11 +9,11 @@ import numpy as np
 import pytest
 
 from holocontrol.app import environment_runtime, loop
+from holocontrol.app.background import run_inline
 from holocontrol.app.cli import main
 from holocontrol.app.environment_runtime import (
     EnvironmentView,
     describe_event,
-    detect_inline,
     environment_telemetry,
 )
 from holocontrol.app.headless import format_status_line
@@ -94,7 +94,7 @@ def test_the_reason_for_a_failure_reaches_the_page_and_the_overlay():
     [("camera", False, False), ("video", False, True), ("video", True, False), ("camera", True, False)],
 )
 def test_detection_is_never_inline_while_a_real_button_could_be_held(source, real_output, inline):
-    assert detect_inline(source, real_output=real_output) is inline
+    assert run_inline(source, real_output=real_output) is inline
 
 
 def test_the_status_line_shows_whether_it_runs():

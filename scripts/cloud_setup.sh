@@ -12,4 +12,4 @@ if [ "$(uname -s)" = "Linux" ] && ! ldconfig -p | grep -q 'libGL\.so\.1'; then
 fi
 
 command -v uv >/dev/null || pip install -q uv
-uv sync --extra dev
+uv sync --extra dev --extra spatial
