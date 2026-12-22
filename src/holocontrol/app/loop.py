@@ -34,7 +34,7 @@ from holocontrol.app.outputs import (
     DryRunScrollOutput,
     RealOutput,
 )
-from holocontrol.app.session import Session
+from holocontrol.app.session import Session, SessionFrame
 from holocontrol.capabilities import Capability, CapabilitySet
 from holocontrol.cursor import TargetPanel, VirtualDragDemo
 from holocontrol.logging_setup import RingBufferHandler, log_event
@@ -504,6 +504,64 @@ def run_loop(
 
         print(f"GESTURE BENCH: about {bench_script.total_seconds() / 60:.0f} minutes; "
               "follow the instructions in the preview window.")
+
+    def apply_camera_silence(sf: SessionFrame) -> None:
+        """Apply the release Session decided because the camera went silent.
+
+        The OS release comes first; the rest keeps the counters and the trace
+        in step with it. The trace needs the record: without it a replay would
+        keep holding a pinch the live session had dropped.
+        """
+        real_frame = (
+            real_driver.apply(
+                sf.cursor.movement_state, sf.cursor.cursor_dx, sf.cursor.cursor_dy
+            )
+            if real_driver is not None
+            else None
+        )
+        real_output.apply(sf, real_frame)
+        cursor_drag.force_release()
+        metrics.observe(sf)
+        # Every other surface is redrawn per frame and stays frozen until the
+        # camera returns; do not let the HUD keep saying the button is down.
+        print("\nCAMERA SILENT: held button released, waiting for frames")
+        if status_hud is not None:
+            with contextlib.suppress(Exception):
+                status_hud.update(
+                    state=sf.interaction,
+                    hint=interaction_hint(sf.interaction),
+                    fps=0.0,
+                    control_hand=None,
+                    face_active=face_tracker is not None,
+                )
+        for latch in (button_latch, right_button_latch):
+            if latch is not None:
+                latch.record("EMERGENCY_UP", 0.0, 0.0, time.monotonic())
+        if trace_writer is not None:
+            record = build_frame_record(
+                seq=sf.seq,
+                t=sf.t,
+                dt=sf.dt,
+                fps=fps_tracker.fps,
+                hands=[],
+                readings=sf.readings,
+                cursor=sf.cursor,
+                real_frame=real_frame,
+                button=(
+                    {
+                        "state": sf.button_state,
+                        "event": sf.button_event,
+                        "click_state": sf.click_state,
+                        "emergency": sf.emergency,
+                    }
+                    if session.button is not None
+                    else None
+                ),
+            )
+            if bench_start is not None:
+                record["bench_stage"] = bench_script.position(sf.t - bench_start).stage
+            trace_writer.write_frame(record)
+
     try:
         while True:
             if stop_requested.is_set():
@@ -520,6 +578,15 @@ def run_loop(
                     # will never arrive.
                     print(f"source exhausted after {sequence + 1} frames")
                     break
+                # Before the sleep, so the clock is read right after the "no
+                # new frame" answer: if the sleep overran, frames delivered
+                # meanwhile would otherwise be mistaken for silence.
+                if source_kind == "camera" and prev_frame_t is not None:
+                    silent = session.release_if_camera_silent(
+                        time.monotonic(), prev_frame_t, sequence
+                    )
+                    if silent is not None:
+                        apply_camera_silence(silent)
                 if effective_pace == "fast":
                     # A file source paced "fast" never needs a real sleep
                     # between frames; a short one still lets 'q' register.

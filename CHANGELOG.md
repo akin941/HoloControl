@@ -18,6 +18,15 @@ this project uses semantic versioning from 0.2.0 onward.
   press until the hand clearly moves. To be set from bench data.
 
 ### Fixed
+- A held mouse button (left or right) is released when the camera stops
+  delivering frames (unplugged, driver stall). The hand-loss rule only ran on
+  new frames, so the button used to stay down until frames came back or the
+  program quit. After 0.25 s without a frame
+  (`CAMERA_SILENCE_RELEASE_SECONDS`) the ordinary hand-loss release now runs
+  once: the pending double-click is dropped, the cursor does not move when the
+  picture returns, and a pinch that is still closed has to open before it can
+  press again. Shorter gaps keep the drag. The session log says
+  `button force-released: camera silent`.
 - A pinch made with the other fingers curled no longer counts as a fist:
   with the thumb tip on the index tip and the index reaching out, the
   pinch is not released, does not clutch, and can start. In the owner's

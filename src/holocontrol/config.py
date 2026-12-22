@@ -274,6 +274,24 @@ PINCH_TIP_MIN_REACH_3D: float = 0.50
 # that a hand genuinely leaving the frame still releases the button promptly.
 HAND_DROPOUT_GRACE_SECONDS: float = 0.15
 
+# Camera silence: the hand-loss rule above runs once per NEW frame, so a
+# camera that stops delivering (unplugged, driver stall) never reaches it.
+# When the newest frame is older than this while a button is held, the loop
+# releases it (Session.release_if_camera_silent). Reasoned, not measured: no
+# recorded session has frame-gap statistics yet, only a 29.9 fps average.
+#   Lower bound: it must exceed HAND_DROPOUT_GRACE_SECONDS, or Session would
+#   bridge the missing hand instead of releasing; and a drag must survive
+#   ordinary jitter. 0.25 s rides out 6 missed frames in a row at 30 fps
+#   (a 0.233 s gap) and 2 in a row at 15 fps (0.2 s), the slowest rate the
+#   interaction model is tested at.
+#   Upper bound: nobody should notice the button outliving the picture, and
+#   past 0.25 s the loop clamps dt, so speed and gain no longer reflect the
+#   real elapsed time and a longer held drag would resume with wrong motion.
+# A hand lost just before the camera goes silent has already used up to
+# HAND_DROPOUT_GRACE_SECONDS, so the worst case for a held button is the sum,
+# 0.40 s. A trace shows real gaps as differences between frame "t" values.
+CAMERA_SILENCE_RELEASE_SECONDS: float = 0.25
+
 
 # ------------------------------------------------------------------ #
 # Phase 2.5: Pinch Contact Calibration Correctness

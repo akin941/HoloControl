@@ -14,7 +14,7 @@ the press.
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 from holocontrol import config
 from holocontrol.capabilities import Capability, CapabilitySet
@@ -610,6 +610,30 @@ class Session:
             pinch_end_reason=reading.pinch_end_reason if reading is not None else "",
             fist_now=reading.fist_now if reading is not None else False,
         )
+
+    def release_if_camera_silent(
+        self, now: float, last_frame_t: float, seq: int = 0
+    ) -> SessionFrame | None:
+        """Release a held button when the camera has stopped delivering.
+
+        ``step`` runs once per new frame, so without frames its hand-loss rule
+        never fires. The live loop calls this while it waits: once the newest
+        frame is older than ``config.CAMERA_SILENCE_RELEASE_SECONDS`` and a
+        button is down, "no picture" is treated as "no hand" and goes through
+        the ordinary hand-loss step. That one path releases both buttons,
+        drops the double-click history, forgets the held pinch (a pinch still
+        closed when the picture returns has to open before it can press) and
+        takes a fresh cursor baseline (no jump).
+
+        Returns the frame for the caller to apply, or None when there is
+        nothing to do. It cannot return a second release for the same press:
+        afterwards no button is down.
+        """
+        held = any(b is not None and b.is_down for b in (self._button, self._right_button))
+        silence = now - last_frame_t
+        if not held or silence <= config.CAMERA_SILENCE_RELEASE_SECONDS:
+            return None
+        return replace(self.step([], now, silence, seq), emergency="camera silent")
 
     def _clear_pinch_travel(self) -> None:
         self._pinch_origin = None

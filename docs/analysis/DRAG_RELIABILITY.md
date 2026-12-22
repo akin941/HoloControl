@@ -107,7 +107,12 @@ with notes. Every note was fixed and has a test: cursor drift during a
 bridge, scrolling from a bridged hand, dt-summed grace, mismatched label-flip
 distances, and engine state surviving `hand_tracking` being switched off.
 
-- **The button always outlives its hand by at most 0.15 s.** A bridged hand
+- **No frames counts as no hand.** The rules here run once per new frame. If
+  the camera itself goes silent while a button is held,
+  `Session.release_if_camera_silent` runs the same hand-loss release once the
+  newest frame is older than `CAMERA_SILENCE_RELEASE_SECONDS` (0.25 s). A hand
+  already being bridged at that moment is released within 0.40 s.
+- **While frames arrive, the button outlives its hand by at most 0.15 s.** A bridged hand
   stops being bridged when the grace period expires. The hand is then
   reported lost, and the unchanged emergency path releases the button.
   CLAUDE.md invariant #3 now defines hand loss this way.
