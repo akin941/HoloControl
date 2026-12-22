@@ -17,6 +17,7 @@ uv run holocontrol-sim examples/sim/room.toml --drift 0.05 --no-localize
 uv run holocontrol-sim examples/sim/open_water.toml
 ```
 
+- [ ] In the room, pink circles follow the person, and the vehicle slows near them.
 - [ ] The window opens and runs smoothly; space stops and releases, `q` quits.
 - [ ] All but the third arrive; that one stops beside the goal.
 

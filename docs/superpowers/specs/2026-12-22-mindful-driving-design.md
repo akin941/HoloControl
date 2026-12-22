@@ -48,7 +48,28 @@ of a box could be someone lying down nearby as well as someone standing far away
 
 ## Result
 
-Being measured on this version.
+The same random furnished worlds with up to three people in them who look out for
+nobody, 60 seconds at most; rover and drone 24 runs each, car and boat 16. The
+detectors overlook someone in 30 % of the pictures and are off by 14 % in distance.
+
+| | fastest within 1 m of a person, without / with four detectors | goal reached in time | mean time to the goal |
+|---|---|---|---|
+| rover | 0.80 / 0.22 m/s | 20 / 12 of 24 | 18 / 46 s |
+| drone | 1.83 m/s / never that near | 22 / 15 of 24 | 10 / 38 s |
+| car | 2.35 / 0.30 m/s | 14 / 11 of 16 | 12 / 26 s |
+| boat | 1.00 / 0.14 m/s | 11 / 5 of 16 | 25 / 45 s |
+
+- **The price is time.** Most runs that did not arrive were still under way after 60
+  seconds. An earlier version arrived twice as often, but it did not count how old a
+  sighting was and broke rule 2.
+- With one detector in front, people it did not see were still passed at up to 0.75 m/s
+  (rover) and 1.70 m/s (drone). **It takes a view all round.**
+- With people invented in 5 % of the pictures it hardly gets anywhere (rover 4 of 24,
+  drone 8 of 24). False sightings cost much more than missed ones.
+- Nobody was touched while driving with four detectors. Some people walked into the
+  standing vehicle.
+- To be quicker without being less careful it would have to know which way people walk;
+  now everyone is taken to walk straight at it.
 
 ## Limits
 
