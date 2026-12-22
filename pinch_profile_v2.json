@@ -1,0 +1,43 @@
+{
+  "contact_enter_2d": 0.2974,
+  "contact_exit_2d": 0.3699,
+  "local_gap_enter": 1.0,
+  "min_pose_score": 0.6407,
+  "pose_min_margin": 0.3547,
+  "pose_confusion": {
+    "OPEN_PALM": {
+      "OPEN_PALM": 51,
+      "FIST": 0,
+      "POINT": 20,
+      "TWO_FINGER": 0,
+      "UNKNOWN": 19
+    },
+    "FIST": {
+      "OPEN_PALM": 0,
+      "FIST": 88,
+      "POINT": 0,
+      "TWO_FINGER": 0,
+      "UNKNOWN": 2
+    },
+    "POINT": {
+      "OPEN_PALM": 0,
+      "FIST": 13,
+      "POINT": 68,
+      "TWO_FINGER": 0,
+      "UNKNOWN": 9
+    },
+    "TWO_FINGER": {
+      "OPEN_PALM": 0,
+      "FIST": 0,
+      "POINT": 0,
+      "TWO_FINGER": 86,
+      "UNKNOWN": 4
+    }
+  },
+  "middle_contact_enter_2d": 0.247,
+  "middle_contact_exit_2d": 0.3013,
+  "middle_local_gap_enter": 1.0,
+  "ring_contact_enter_2d": 0.1917,
+  "ring_contact_exit_2d": 0.2273,
+  "ring_local_gap_enter": 0.9834
+}
