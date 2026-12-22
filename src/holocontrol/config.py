@@ -753,3 +753,44 @@ PREVIEW_FPS: float = 5.0
 
 # JPEG quality (0-100) for the preview encode.
 PREVIEW_JPEG_QUALITY: int = 60
+
+# ------------------------------------------------------------------ #
+# Environment perception: people, animals, vehicles (off by default)
+# docs/superpowers/specs/2026-12-22-environment-perception-design.md
+# ------------------------------------------------------------------ #
+
+# At most one detection per this many seconds, on a separate thread. Measured
+# 2026-12-22 on 4 cloud CPU cores with the hand tracker running at 30 fps:
+# hand latency was p50 24.6 ms alone, 24.5 ms at 0.2 s and 26.0 ms at 0.1 s,
+# where single frames also reached 95 ms. Not yet measured on the owner's Mac.
+ENVIRONMENT_DETECT_INTERVAL_SECONDS: float = 0.2
+
+# A detection at or above START may begin a track; one at or above KEEP only
+# continues it. PROVISIONAL: the correct detections in the two sample photos
+# tried scored 0.50-0.79, which is a sanity check and not a measurement.
+ENVIRONMENT_START_SCORE: float = 0.5
+ENVIRONMENT_KEEP_SCORE: float = 0.35
+
+# Most boxes the detector returns for one frame.
+ENVIRONMENT_MAX_DETECTIONS: int = 20
+
+# Overlap needed to match a detection to a track. Low because detections are
+# 0.2 s apart: a box as wide as a quarter of the frame, crossing it in 2 s,
+# still overlaps its previous position by about 0.43.
+ENVIRONMENT_MATCH_MIN_IOU: float = 0.2
+
+# Two boxes of the same group overlapping more than this are one object the
+# model named twice (a dog also reported as "cat").
+ENVIRONMENT_DUPLICATE_IOU: float = 0.7
+
+# An object is reported as entered after this many detections spread over at
+# least this long, so a one-frame ghost is never announced.
+ENVIRONMENT_ENTER_DETECTIONS: int = 3
+ENVIRONMENT_ENTER_SECONDS: float = 0.4
+
+# Missing for this long means it left. Seven detection intervals, so a few
+# missed detections in a row do not read as leaving and coming back.
+ENVIRONMENT_EXIT_SECONDS: float = 1.5
+
+# Events kept for the overlay and the control page (memory only).
+ENVIRONMENT_RECENT_EVENTS: int = 8
