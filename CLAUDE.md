@@ -41,6 +41,16 @@ Never run the camera modes from an autonomous session unless the user asked;
 `--real-cursor` moves the user's actual mouse. Prefer `--real-cursor-dry-run`
 and unit tests.
 
+### Cloud sessions (Linux)
+
+Run `scripts/cloud_setup.sh` once; the whole suite, ruff, mypy, the scenarios,
+replay and `holocontrol-bench-eval` then work (pyobjc is a macOS-only
+dependency and is imported lazily). What a cloud session cannot do: open a
+camera, post real mouse events, or see the owner's traces. Traces
+(`~/holo_*.jsonl`) stay on the owner's Mac and are gitignored; anything that
+needs one (gesture-bench scoring, sweeps, re-measuring a threshold) needs the
+owner to provide the file, so never report such a measurement without it.
+
 ## Repository map
 
 ```

@@ -7,8 +7,10 @@ dependencies = [
     "mediapipe==0.10.21",
     "opencv-contrib-python==4.10.0.84",
     "numpy==1.26.4",
-    "pyobjc-framework-quartz==11.1",
-    "pyobjc-framework-cocoa==12.2.2",
+    # macOS only: the OS backends import these lazily, and the pure core and
+    # its tests run without them (Linux cloud sessions, CI).
+    "pyobjc-framework-quartz==11.1; sys_platform == 'darwin'",
+    "pyobjc-framework-cocoa==12.2.2; sys_platform == 'darwin'",
 ]
 
 [project.optional-dependencies]

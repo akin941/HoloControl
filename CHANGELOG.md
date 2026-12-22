@@ -6,6 +6,9 @@ this project uses semantic versioning from 0.2.0 onward.
 ## [Unreleased]
 
 ### Added
+- The project installs and passes its full suite on Linux: pyobjc is now a
+  macOS-only dependency, `scripts/cloud_setup.sh` prepares a cloud session,
+  and CI runs on both systems.
 - **Gesture bench** (`--gesture-bench --trace FILE`): a guided, labelled
   ~4.5 minute recording (rest, move, clicks, double clicks, drags,
   clutches, holds, fist drops) and `holocontrol-bench-eval FILE`, which scores it against the
