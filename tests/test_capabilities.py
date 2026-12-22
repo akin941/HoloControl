@@ -165,6 +165,7 @@ def test_as_dict_round_trips():
         "mouse_buttons": True,
         "scroll": False,
         "environment": False,
+        "spatial": False,
     }
 
 

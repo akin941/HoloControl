@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, field
 from typing import Any, Protocol
 
@@ -48,11 +48,17 @@ def describe_event(event: EnvironmentEvent) -> str:
 
 
 def environment_telemetry(
-    view: EnvironmentView, recent: Iterable[EnvironmentEvent], t: float, *, error: str = ""
+    view: EnvironmentView,
+    recent: Iterable[EnvironmentEvent],
+    t: float,
+    *,
+    error: str = "",
+    distances: Mapping[int, float] | None = None,
 ) -> dict[str, Any]:
     """The control page's data. No boxes: the page has no use for positions.
 
     ``error`` is why it last switched itself off, kept after the view is gone.
+    ``distances`` are metres by object number, where known.
     """
     return {
         "status": view.status,
@@ -66,6 +72,7 @@ def environment_telemetry(
                 "group": o.group,
                 "score": round(o.score, 2),
                 "seconds": round(o.age_seconds, 1),
+                "distance": round(distances[o.id], 1) if distances and o.id in distances else None,
             }
             for o in view.snapshot.objects
         ],

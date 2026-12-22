@@ -34,6 +34,11 @@ def control_token_path() -> Path:
     return support_dir() / "control-token"
 
 
+def distance_calibration_path() -> Path:
+    """One correction number per camera (spatial/calibration.py)."""
+    return support_dir() / "distance_calibration.json"
+
+
 def ensure_dirs() -> None:
     """Create the directories if they do not exist.  Safe to call repeatedly."""
     profiles_dir().mkdir(parents=True, exist_ok=True)

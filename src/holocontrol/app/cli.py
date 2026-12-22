@@ -11,6 +11,7 @@ from __future__ import annotations
 import argparse
 import logging
 import sys
+from pathlib import Path
 
 from holocontrol import config
 from holocontrol.app.calibration_cli import (
@@ -193,6 +194,33 @@ def main(argv: list[str] | None = None) -> int:
         "default; this flag IS the confirmation it needs. It never says who a "
         "person is, never stores an image, never drives input. The first use "
         "downloads a 7 MB model.",
+    )
+    parser.add_argument(
+        "--spatial",
+        action="store_true",
+        help="start with distance and obstacles on: metres to what is around, "
+        "from every sensor in the rig (without --rig, the main camera). Off by "
+        "default; this flag IS the confirmation it needs. Each camera must be "
+        "calibrated once (--distance-calibrate). Approximate, and never enough "
+        "on its own to stop a vehicle. The first use downloads a 99 MB model.",
+    )
+    parser.add_argument(
+        "--rig",
+        type=str,
+        default=None,
+        metavar="FILE.toml",
+        help="the sensors --spatial uses: more cameras, lidar, distance "
+        "sensors, and where each is mounted. See examples/.",
+    )
+    parser.add_argument(
+        "--distance-calibrate",
+        nargs="?",
+        const="",
+        default=None,
+        metavar="CAMERA",
+        help="calibrate one camera's distances: stand 1 m and then 2 m away "
+        "when asked (about a minute). CAMERA is a name from the --rig file; "
+        "without it, the main camera.",
     )
     parser.add_argument(
         "--save-profile",
@@ -455,6 +483,8 @@ def main(argv: list[str] | None = None) -> int:
             caps.request({Capability.FACE_TRACKING: True}, confirmed=True)
         if args.environment:
             caps.request({Capability.ENVIRONMENT: True}, confirmed=True)
+        if args.spatial:
+            caps.request({Capability.SPATIAL: True}, confirmed=True)
         print("Effective capabilities (as seeded by the other flags):")
         for cap, enabled in caps.as_dict().items():
             note = ""
@@ -466,11 +496,13 @@ def main(argv: list[str] | None = None) -> int:
                 note = "  (needs confirmation to enable; --face-tracking confirms it, T29)"
             elif cap == "environment" and not enabled:
                 note = "  (needs confirmation to enable; --environment confirms it)"
+            elif cap == "spatial" and not enabled:
+                note = "  (needs confirmation to enable; --spatial confirms it)"
             print(f"  {cap:<15} {'on' if enabled else 'off'}{note}")
         print(
             "\nThis snapshot is what the process would start with; the control "
             "server (--control-server, T27) can change any of these at runtime "
-            "-- MOUSE_BUTTONS, SCROLL, FACE_TRACKING and ENVIRONMENT still need confirmation "
+            "-- MOUSE_BUTTONS, SCROLL, FACE_TRACKING, ENVIRONMENT and SPATIAL still need confirmation "
             "there too."
         )
         return 0
@@ -487,6 +519,22 @@ def main(argv: list[str] | None = None) -> int:
             print(f"error: could not import profile: {exc}", file=sys.stderr)
             sys.exit(1)
         return 0
+
+    from holocontrol.spatial.rig import RigError, default_rig, load_rig
+
+    try:
+        rig = load_rig(Path(args.rig)) if args.rig else default_rig()
+    except RigError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        sys.exit(2)
+    device = args.device
+    if rig.cameras and rig.cameras[0].device is not None:
+        device = rig.cameras[0].device
+
+    if args.distance_calibrate is not None:
+        from holocontrol.app.distance_calibration_cli import run_distance_calibrate
+
+        sys.exit(run_distance_calibrate(rig, args.distance_calibrate, main_device=device))
 
     if args.pinch_calibrate:
         # Handle --save-profile with path or bare name
@@ -600,7 +648,7 @@ def main(argv: list[str] | None = None) -> int:
 
     sys.exit(
         run_loop(
-            args.device,
+            device,
             mirror_preview=not args.no_mirror,
             gesture_debug=args.gesture_debug,
             profile=profile,
@@ -625,6 +673,8 @@ def main(argv: list[str] | None = None) -> int:
             face_tracking=args.face_tracking,
             trace_face=args.trace_face,
             environment=args.environment,
+            spatial=args.spatial,
+            rig=rig,
             gesture_bench=args.gesture_bench,
         )
     )

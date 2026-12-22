@@ -35,6 +35,7 @@ from holocontrol.app.outputs import (
     DryRunScrollOutput,
     RealOutput,
 )
+from holocontrol.app.paths import distance_calibration_path
 from holocontrol.app.session import Session
 from holocontrol.capabilities import Capability, CapabilitySet
 from holocontrol.cursor import TargetPanel, VirtualDragDemo
@@ -46,6 +47,9 @@ from holocontrol.platform import (
     RealCursorDriver,
     ScreenMapper,
 )
+from holocontrol.spatial.calibration import CalibrationError, load_scales
+from holocontrol.spatial.obstacles import ObstacleEvent
+from holocontrol.spatial.rig import Rig, default_rig
 from holocontrol.stats import LatencyMeter, RateTracker
 from holocontrol.trace import TraceWriter, build_frame_record
 from holocontrol.vision.camera import Camera, CameraError
@@ -82,6 +86,8 @@ def run_loop(
     trace_face: bool = False,
     gesture_bench: bool = False,
     environment: bool = False,
+    spatial: bool = False,
+    rig: Rig | None = None,
 ) -> int:
     """Blocking main loop. Returns a process exit code.
 
@@ -176,6 +182,32 @@ def run_loop(
     env_error = ""  # why it last switched itself off; shown until switched on
     env_recent: deque[EnvironmentEvent] = deque(maxlen=config.ENVIRONMENT_RECENT_EVENTS)
 
+    # Distance and obstacles, from every sensor in the rig. Same rules as
+    # environment perception: beside the loop, never into Session.
+    from holocontrol.app.spatial_runtime import (
+        SpatialRuntime,
+        describe_obstacle_event,
+        describe_sector,
+        spatial_telemetry,
+    )
+
+    active_rig = rig or default_rig()
+    spatial_scales: dict[str, float] = {}
+    try:
+        spatial_scales = load_scales(distance_calibration_path())
+    except CalibrationError as exc:
+        print(f"warning: {exc}", file=sys.stderr)
+    spatial_runtime = SpatialRuntime(
+        active_rig,
+        spatial_scales,
+        synchronous=run_inline(
+            source_kind, real_output=real_cursor and not real_cursor_dry_run
+        ),
+    )
+    spatial_recent: deque[ObstacleEvent] = deque(maxlen=config.ENVIRONMENT_RECENT_EVENTS)
+    spatial_error = ""
+    spatial_health: dict[str, str] = {}
+
     fps_tracker = RateTracker(window_seconds=1.0)
     latency_meter = LatencyMeter(alpha=0.1)
     gesture_latency_meter = LatencyMeter(alpha=0.2)
@@ -253,6 +285,8 @@ def run_loop(
     if environment:
         # The CLI flag is the confirmation, as above.
         capabilities.request({Capability.ENVIRONMENT: True}, confirmed=True)
+    if spatial:
+        capabilities.request({Capability.SPATIAL: True}, confirmed=True)
 
     session = Session(
         profile=profile,
@@ -666,6 +700,39 @@ def run_loop(
                 env_recent.append(env_event)
                 log_event("environment", describe_event(env_event))
 
+            spatial_runtime.set_enabled(capabilities.is_enabled(Capability.SPATIAL))
+            spatial_runtime.submit(frame, t)
+            spatial_view = spatial_runtime.poll(t)
+            if spatial_view.status == FAILED:
+                spatial_error = spatial_view.error
+                print(spatial_error, file=sys.stderr)
+                log_event("spatial", spatial_error, level=logging.ERROR)
+                capabilities.request({Capability.SPATIAL: False})
+            if spatial_view.active:
+                spatial_error = ""
+            else:
+                spatial_recent.clear()
+                spatial_health.clear()
+            for health in spatial_view.sensors:
+                # Once per change, so a dead sensor does not fill the log.
+                if spatial_health.get(health.name) != health.status:
+                    spatial_health[health.name] = health.status
+                    if health.status != "waiting":
+                        log_event(
+                            "spatial",
+                            f"sensor {health.name}: {health.status}"
+                            + (f" ({health.detail})" if health.detail else ""),
+                            level=logging.INFO if health.status == "ok" else logging.WARNING,
+                        )
+            for obstacle_event in spatial_view.snapshot.events:
+                spatial_recent.append(obstacle_event)
+                log_event("spatial", describe_obstacle_event(obstacle_event))
+            object_distances = {
+                obj.id: metres
+                for obj in env_view.snapshot.objects
+                if (metres := spatial_runtime.distance_of(obj.box, t)) is not None
+            }
+
             # display_hands / cursor_snapshot are exactly what session.step()
             # already computed internally.  A previous version of this loop
             # recomputed the mirrored hands and called
@@ -854,7 +921,10 @@ def run_loop(
                     "scroll_lines_x": round(sf.scroll_lines_x, 2),
                     "face_tracking_active": face_tracker is not None,
                     "environment": environment_telemetry(
-                        env_view, env_recent, t, error=env_error
+                        env_view, env_recent, t, error=env_error, distances=object_distances
+                    ),
+                    "spatial": spatial_telemetry(
+                        spatial_view, spatial_recent, t, error=spatial_error
                     ),
                     "context": {
                         "attention": context_snapshot.attention,
@@ -1000,6 +1070,19 @@ def run_loop(
                     env_view.snapshot.mirrored() if mirror_preview else env_view.snapshot
                 ).objects,
                 environment_events=tuple(describe_event(e) for e in env_recent),
+                environment_distances=object_distances,
+                spatial_active=spatial_view.active,
+                spatial_error=spatial_error,
+                spatial_lines=tuple(
+                    (describe_sector(s), s.state == "near")
+                    for s in spatial_view.snapshot.sectors
+                    if s.state != "unknown"
+                ),
+                spatial_problems=tuple(
+                    f"{h.name}: {h.status}"
+                    for h in spatial_view.sensors
+                    if h.status not in ("ok", "waiting")
+                ),
             )
             renderer.show(annotated)
             key = renderer.poll_key()
@@ -1013,6 +1096,7 @@ def run_loop(
                         control_hand=cursor_snapshot.control_hand,
                         face_active=face_tracker is not None,
                         environment_active=env_view.active,
+                        spatial_active=spatial_view.active,
                     )
 
             # T21 A4: a rewriting terminal status line for headless users.
@@ -1032,6 +1116,10 @@ def run_loop(
                         face_active=face_tracker is not None,
                         environment_active=env_view.active,
                         environment_count=len(env_view.snapshot.objects),
+                        spatial_active=spatial_view.active,
+                        spatial_near=sum(
+                            s.state == "near" for s in spatial_view.snapshot.sectors
+                        ),
                     )
                     print_status_line(line, sys.stdout)
 
@@ -1100,6 +1188,7 @@ def run_loop(
             with contextlib.suppress(Exception):
                 face_tracker.close()
         env_runtime.close()
+        spatial_runtime.close()
         renderer.close()
         if status_hud is not None:
             with contextlib.suppress(Exception):

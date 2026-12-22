@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import time
 from collections import Counter, deque
+from collections.abc import Mapping
 
 import cv2
 import numpy as np
@@ -139,6 +140,11 @@ class DebugView:
         environment_error: str = "",
         environment_objects: tuple[EnvironmentObject, ...] = (),
         environment_events: tuple[str, ...] = (),
+        environment_distances: Mapping[int, float] | None = None,
+        spatial_active: bool = False,
+        spatial_error: str = "",
+        spatial_lines: tuple[tuple[str, bool], ...] = (),
+        spatial_problems: tuple[str, ...] = (),
     ) -> np.ndarray:
         frame = _display_canvas(frame)
         # Text panels start below the banner so the one indicator that must
@@ -146,7 +152,9 @@ class DebugView:
         # covered.
         self._panel_top = _BANNER_HEIGHT if real_banner else 0
         if environment_active:
-            _draw_environment(frame, environment_objects, environment_events)
+            _draw_environment(
+                frame, environment_objects, environment_events, environment_distances or {}
+            )
         elif environment_error:
             height = frame.shape[0]
             _outlined_text(frame, f"ENV: OFF  {environment_error}"[:90], (20, height - 14),
@@ -195,6 +203,11 @@ class DebugView:
             annotated, readings, hands, fps, latency_ms, gesture_latency_ms,
             gesture_debug=gesture_debug,
         )
+        if spatial_active or spatial_error:
+            _draw_spatial(
+                annotated, self._panel_top, spatial_active, spatial_error, spatial_lines,
+                spatial_problems,
+            )
         if bench_lines:
             annotated = self._draw_bench_box(annotated, bench_lines)
         return annotated
@@ -759,7 +772,10 @@ class DebugView:
 
 
 def _draw_environment(
-    frame: np.ndarray, objects: tuple[EnvironmentObject, ...], events: tuple[str, ...]
+    frame: np.ndarray,
+    objects: tuple[EnvironmentObject, ...],
+    events: tuple[str, ...],
+    distances: Mapping[int, float],
 ) -> None:
     """Boxes, plus a line that is always there while the detector runs.
 
@@ -772,12 +788,37 @@ def _draw_environment(
         x1, y1 = int(obj.box.x1 * width), int(obj.box.y1 * height)
         cv2.rectangle(frame, (x0, y0), (x1, y1), color, 2)
         # Inside the box, so an object touching the top edge keeps its name.
-        _outlined_text(frame, f"{obj.label} #{obj.id} {obj.score:.2f}", (x0 + 6, y0 + 22), color)
+        label = f"{obj.label} #{obj.id} {obj.score:.2f}"
+        if obj.id in distances:
+            label += f"  ~{distances[obj.id]:.1f} m"
+        _outlined_text(frame, label, (x0 + 6, y0 + 22), color)
     counts = Counter(o.group for o in objects)
     summary = "  ".join(f"{group} {n}" for group, n in sorted(counts.items())) or "nothing"
     lines = [*events[-3:], f"ENV: ON  {summary}"]
     for i, line in enumerate(reversed(lines)):
         _outlined_text(frame, line, (width // 2 - 110, height - 14 - 22 * i), _COLOR_TEXT)
+
+
+def _draw_spatial(
+    frame: np.ndarray,
+    top: int,
+    active: bool,
+    error: str,
+    lines: tuple[tuple[str, bool], ...],
+    problems: tuple[str, ...],
+) -> None:
+    """One line per direction some sensor covers, right of the left panel."""
+    left = 360
+    if not active:
+        _outlined_text(frame, f"SPATIAL: OFF  {error}"[:80], (left, top + 24), _COLOR_ACTIVE_WARNING)
+        return
+    note = "" if lines else "  no direction measured"
+    _outlined_text(frame, f"SPATIAL: ON{note}", (left, top + 24), _COLOR_TEXT)
+    rows = [*lines, *((p, True) for p in problems)]
+    for i, (text, warn) in enumerate(rows, start=1):
+        _outlined_text(
+            frame, text, (left, top + 24 + 22 * i), _COLOR_ACTIVE_WARNING if warn else _COLOR_TEXT
+        )
 
 
 def _outlined_text(

@@ -185,6 +185,15 @@ table.kv td:last-child { font-family: var(--mono); text-align: right; }
   </div>
 </section>
 
+<section class="panel" id="spatialPanel">
+  <h2>Distance and obstacles <span class="hint" id="spatialStatus"></span></h2>
+  <table class="kv" id="spatialTable"></table>
+  <div class="hint">
+    Approximate. "unknown" means no sensor covers that direction; it does not
+    mean clear. Never use it as the only thing that stops a vehicle.
+  </div>
+</section>
+
 <section class="panel">
   <h2>Camera preview</h2>
   <div class="preview-toggle">
@@ -267,7 +276,7 @@ table.kv td:last-child { font-family: var(--mono); text-align: right; }
 
   // -- capabilities ---------------------------------------------------------
 
-  var CONFIRM_NEEDED = {mouse_buttons: true, face_tracking: true, scroll: true, environment: true};
+  var CONFIRM_NEEDED = {mouse_buttons: true, face_tracking: true, scroll: true, environment: true, spatial: true};
   var lastState = {};
 
   function renderCapabilities(state) {
@@ -415,7 +424,8 @@ table.kv td:last-child { font-family: var(--mono); text-align: right; }
     document.getElementById("environmentStatus").textContent =
       "(" + e.status + (e.error ? ": " + e.error : "") + ")";
     var rows = (e.objects || []).map(function (o) {
-      return [o.label + " #" + o.id, Math.round(o.score * 100) + "%, " + Math.round(o.seconds) + " s"];
+      return [o.label + " #" + o.id, Math.round(o.score * 100) + "%, " + Math.round(o.seconds) + " s" +
+        (o.distance == null ? "" : ", ~" + o.distance.toFixed(1) + " m")];
     });
     if (active && !rows.length) rows.push(["in view", "nothing"]);
     (e.events || []).slice().reverse().forEach(function (ev) {
@@ -424,6 +434,36 @@ table.kv td:last-child { font-family: var(--mono); text-align: right; }
     document.getElementById("environmentTable").innerHTML = rows.map(function (r) {
       return "<tr><td>" + r[0] + "</td><td>" + r[1] + "</td></tr>";
     }).join("");
+  }
+
+  function renderSpatial(t) {
+    var s = t.spatial || {status: "off"};
+    var active = s.status === "running" || s.status === "loading";
+    document.getElementById("spatialPanel").style.opacity = active ? "1" : "0.45";
+    document.getElementById("spatialStatus").textContent =
+      "(" + s.status + (s.error ? ": " + s.error : "") + ")";
+    var rows = [];
+    if (active) {
+      (s.sectors || []).forEach(function (d) {
+        rows.push([d.name, d.distance == null ? d.state :
+          (d.state === "near" ? "NEAR " : "") + "~" + d.distance.toFixed(1) + " m (" + d.sensor + ")"]);
+      });
+      (s.sensors || []).forEach(function (x) {
+        rows.push(["sensor " + x.name, x.status + (x.detail ? ": " + x.detail : "")]);
+      });
+      (s.events || []).slice().reverse().forEach(function (ev) {
+        rows.push([Math.round(ev.seconds_ago) + " s ago", ev.text]);
+      });
+    }
+    // Built from text, not HTML: names come from the rig file and details from
+    // error messages.
+    var table = document.getElementById("spatialTable");
+    table.textContent = "";
+    rows.forEach(function (r) {
+      var row = table.insertRow();
+      row.insertCell().textContent = r[0];
+      row.insertCell().textContent = r[1];
+    });
   }
 
   // -- preview ------------------------------------------------------------
@@ -524,6 +564,7 @@ table.kv td:last-child { font-family: var(--mono); text-align: right; }
       renderSignals(t);
       renderContext(t);
       renderEnvironment(t);
+      renderSpatial(t);
     }).catch(function () { setConnected(false); });
   }
 

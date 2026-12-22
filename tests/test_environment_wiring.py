@@ -71,7 +71,7 @@ def test_telemetry_is_plain_json_values():
         "error": "",
         "detect_ms": 37.0,
         "counts": {"animal": 1},
-        "objects": [{"id": 2, "label": "dog", "group": "animal", "score": 0.81, "seconds": 4.2}],
+        "objects": [{"id": 2, "label": "dog", "group": "animal", "score": 0.81, "seconds": 4.2, "distance": None}],
         "events": [{"text": "dog #2 entered", "seconds_ago": 2.0}],
     }
 

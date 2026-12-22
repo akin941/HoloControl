@@ -14,8 +14,9 @@ Security, all mandatory (see ``docs/analysis/CONTROL_PLANE.md``):
   rebinding); a present ``Origin`` must match the server's own origin
   (stops a page loaded from elsewhere from driving this API through the
   browser).  No ``Access-Control-Allow-Origin`` is ever sent.
-* Increasing a capability (enabling mouse_buttons, scroll, face_tracking or environment) needs
-  ``"confirm": true`` in the request body; decreasing never does.
+* Increasing a capability (enabling mouse_buttons, scroll, face_tracking,
+  environment or spatial) needs ``"confirm": true`` in the request body;
+  decreasing never does.
 
 The server thread never touches the OS or the pipeline: it only reads
 published state and queues capability-change requests onto a

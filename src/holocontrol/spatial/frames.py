@@ -62,12 +62,15 @@ class CameraView:
 
     hfov_deg: float
 
+    def across(self, u: np.ndarray | float) -> np.ndarray | float:
+        """Metres to the right, per metre ahead, at image position ``u`` (0 to 1)."""
+        return (u - 0.5) * 2.0 * math.tan(math.radians(self.hfov_deg) / 2.0)
+
     def to_points(self, depth: np.ndarray) -> np.ndarray:
         """Depth image (metres along the view axis) to (N, 3) points, x forward."""
         h, w = depth.shape
-        half = math.tan(math.radians(self.hfov_deg) / 2.0)
-        right = ((np.arange(w) + 0.5) / w - 0.5) * 2.0 * half
-        down = ((np.arange(h) + 0.5) / h - 0.5) * 2.0 * half * h / w
+        right = np.asarray(self.across((np.arange(w) + 0.5) / w))
+        down = np.asarray(self.across((np.arange(h) + 0.5) / h)) * h / w
         return np.stack(
             [depth, -right[None, :] * depth, -down[:, None] * depth], axis=-1
         ).reshape(-1, 3)
