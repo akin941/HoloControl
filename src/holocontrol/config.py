@@ -1019,3 +1019,29 @@ ANCHOR_FIX_CAUTION: float = 3.0
 # row say so.
 ANCHOR_GATE_SIGMAS: float = 4.0
 ANCHOR_REJECT_IN_A_ROW: int = 15
+
+# People and animals near a vehicle
+# (docs/superpowers/specs/2026-12-22-mindful-driving-design.md).
+
+# How fast someone may walk towards it: the figure of ISO 13855.
+BEING_WALKING_SPEED: float = 1.6
+# Up to this speed, metres per second, it may pass closer than walking speed would
+# allow: the reduced speed of ISO 10218-1.
+BEING_REDUCED_SPEED: float = 0.25
+# Never nearer than this, metres. CHOICE: an arm's length.
+BEING_KEEP_METRES: float = 0.5
+# Half the width of a body, at least and at most (a horse from the side).
+BEING_RADIUS_METRES: float = 0.3
+BEING_MAX_RADIUS_METRES: float = 1.2
+# Someone is minded for this long after the last sighting: detectors blink, and one
+# who stepped behind a sofa is still there. CHOICE.
+BEING_MEMORY_SECONDS: float = 3.0
+# After this long an older sighting within walking distance of a new one counts as
+# the same person, unless the two were once in one picture. A shorter time lets
+# distance errors leave fewer ghosts, a longer one is safer.
+BEING_BLINK_SECONDS: float = 0.7
+# What two cameras see at about the same place within this time is one person.
+BEING_SAME_MOMENT_SECONDS: float = 0.15
+# A distance can be this much too far, metres, at most: beyond that a sighting would
+# stop the vehicle wherever it is.
+BEING_MAX_DOUBT_METRES: float = 1.0

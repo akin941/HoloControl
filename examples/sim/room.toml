@@ -32,6 +32,18 @@ z = 0.4               # where it sits on the vehicle: x, y, z, yaw_deg, ...
                       # because the vehicle passes under it. Set it, or a low
                       # camera will not let the vehicle move
 
+[[detector]]          # recognizes people and animals; delete both to see the difference
+name = "front eye"
+z = 0.5
+fov_deg = 95
+# miss = 0.3          # share of the pictures in which it overlooks someone
+# invent = 0.01       # share in which it sees someone who is not there
+[[detector]]
+name = "rear eye"
+z = 0.5
+yaw_deg = 180
+fov_deg = 95
+
 [[obstacle]]          # walls
 x = 4.0
 y = -2.1
@@ -73,5 +85,7 @@ radius = 0.25
 x = 4.4
 y = -1.0
 radius = 0.25
+being = "person"      # or "animal"
+attentive = true      # waits rather than walk into the vehicle
 path = [[4.4, 5.0]]
 speed = 0.5

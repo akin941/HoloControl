@@ -123,7 +123,7 @@ def test_contact_while_driving_is_never_called_being_hit():
         for speed in (0.8, 0.03):
             sim = Simulation(_drive("rover", [thing], DriveCommand(speed), seconds=90.0))
             # Without the governor, to have something to report.
-            sim.controller.step = lambda readings, t, s=sim, v=speed: _ungoverned(s, v)
+            sim.controller.step = lambda readings, t, seen, s=sim, v=speed: _ungoverned(s, v)
             assert sim.run().outcome == expected
             assert sim.report.contact_speed == pytest.approx(speed, abs=0.01)
             assert "contact at" in sim.report.lines()[-1]

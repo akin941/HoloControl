@@ -79,6 +79,7 @@ class Simulation:
         # Sensors have a state of their own; a scenario may be run again.
         self._sensors = copy.deepcopy(scenario.sensors)
         self._gps = copy.deepcopy(scenario.gps)
+        self._detectors = copy.deepcopy(scenario.detectors)
         self.world = World(list(scenario.obstacles))
         self.vehicle = SimVehicle(scenario.profile, *scenario.start, drift=scenario.drift)
         self.controller = VehicleController(self.vehicle, scenario.profile)
@@ -95,11 +96,13 @@ class Simulation:
             here = self.vehicle.truth()
             readings = [r for s in self._sensors for r in s.poll(self.world, here, t)]
             self.controller.want(self._wish(t), t)
-            decision = self.controller.step(readings, t)
+            sightings = [s for d in self._detectors for s in d.poll(self.world, here, t)]
+            decision = self.controller.step(readings, t, sightings)
             if self.navigator is not None:
                 self.navigator.see(readings, t, self._gps.poll(here) if self._gps else ())
             self.report.limits[decision.limit] += 1
             yield decision
+            self.world.look_out(self.scenario.profile, here, CONTROL_SECONDS)
             for _ in range(_PHYSICS_STEPS):
                 self.vehicle.advance(CONTROL_SECONDS / _PHYSICS_STEPS)
             if self._measure(here.x, here.y):

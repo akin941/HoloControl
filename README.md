@@ -362,7 +362,8 @@ uv run holocontrol-sim examples/sim/open_water.toml              # nothing to re
 ```
 
 Green is space seen to be free, red is a remembered obstacle, grey is unknown,
-white outlines are the real world, blue is the planned way. Space is the
+white outlines are the real world, blue is the planned way, pink circles are people
+and the distance kept from them. Space is the
 emergency stop, `q` quits, `--headless` prints only the report.
 
 The simulated sensors feed the code a real vehicle would use. It lets the

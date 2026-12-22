@@ -5,8 +5,10 @@ from __future__ import annotations
 import math
 from bisect import bisect_left
 from collections import deque
+from collections.abc import Sequence
 
 from holocontrol.spatial.readings import RangeReading
+from holocontrol.vehicle.beings import Sighting, usable_sighting
 from holocontrol.vehicle.commands import (
     STOP,
     DriveCommand,
@@ -18,6 +20,8 @@ from holocontrol.vehicle.governor import Decision, Governor, usable
 
 # Seconds of past positions kept: longer than any sensor's delay.
 _HISTORY_SECONDS = 3.0
+# Pictures searched for people that are taken in one step, the newest: a bound on time.
+_MOST_PICTURES = 8
 
 
 class VehicleController:
@@ -38,7 +42,9 @@ class VehicleController:
     def position(self) -> Odometry | None:
         return self._history[-1] if self._history else None
 
-    def step(self, readings: list[RangeReading], t: float) -> Decision:
+    def step(
+        self, readings: list[RangeReading], t: float, sightings: Sequence[Sighting] = ()
+    ) -> Decision:
         """Any error on the way stops the vehicle and is then raised."""
         try:
             now = self._vehicle.odometry()
@@ -53,6 +59,13 @@ class VehicleController:
                 at = self.where_at(reading.t)
                 if at is not None:
                     self.governor.see(reading, at)
+            pictures: dict[float, list[Sighting]] = {}
+            for sighting in filter(usable_sighting, sightings or ()):
+                pictures.setdefault(sighting.t, []).append(sighting)
+            for taken_at in sorted(pictures)[-_MOST_PICTURES:]:
+                at = self.where_at(taken_at)
+                if at is not None:
+                    self.governor.notice(pictures[taken_at], at)
             decision = self.governor.decide(self._wanted, self._wanted_at, now, t)
         except Exception:
             self._vehicle.send(STOP)

@@ -18,8 +18,9 @@ this project uses semantic versioning from 0.2.0 onward.
   slows down for where moving things will be. Its count of its own motion may
   drift (`--drift`); it then finds its position by recognizing what the lidar has
   seen before, or from satellite positions (`[gps]`). Thin dark posts no longer
-  keep it from setting off, and it no longer creeps into them. No real vehicle is
-  connected.
+  keep it from setting off, and it no longer creeps into them. Near people and
+  animals that a camera recognizes it goes only as fast as it could stop if they
+  walked at it, and keeps half a metre. No real vehicle is connected.
 - **Distance and obstacles from any mix of sensors** (`--spatial`): eight
   directions around the vehicle, each near / obstacle / clear / unknown, plus
   metres on detected people, animals and vehicles. Sensors are listed in a rig

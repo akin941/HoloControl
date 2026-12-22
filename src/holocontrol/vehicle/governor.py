@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import math
+from collections.abc import Iterable
 from dataclasses import dataclass
 
 import numpy as np
@@ -10,6 +11,7 @@ import numpy as np
 from holocontrol import config
 from holocontrol.spatial.obstacles import Footprint
 from holocontrol.spatial.readings import RangeReading
+from holocontrol.vehicle.beings import Being, Beings, Sighting, gaps
 from holocontrol.vehicle.commands import (
     STOP,
     DriveCommand,
@@ -24,6 +26,7 @@ GO = "go"
 OBSTACLE = "obstacle"
 UNSEEN = "unseen"
 CREEPING = "creeping"
+CAREFUL = "careful"
 STOPPED = "stopped"
 
 
@@ -33,7 +36,7 @@ class Decision:
     """What the vehicle is told."""
     wanted: DriveCommand
     limit: str
-    """``go``, ``obstacle``, ``unseen``, ``creeping`` or ``stopped``."""
+    """``go``, ``obstacle``, ``unseen``, ``creeping``, ``careful`` or ``stopped``."""
     reason: str = ""
 
 
@@ -50,6 +53,7 @@ class Governor:
         ]
         self._emergency = ""
         self._tight = True
+        self.beings = Beings(profile.footprint)
         self.movers: list[Mover] = []
         """What was seen moving at the last decision."""
 
@@ -59,6 +63,11 @@ class Governor:
         """Take a sensor reading, with the vehicle's position when it was made."""
         self.grid.follow(at.x, at.y)
         self.grid.add(reading, at)
+
+    def notice(self, sightings: Iterable[Sighting], at: Odometry) -> None:
+        """People and animals someone recognized when the vehicle was at ``at``.
+        This can only make it more careful."""
+        self.beings.see(sightings, at)
 
     def emergency_stop(self, reason: str) -> None:
         """Stop, and stay stopped until ``release`` is called."""
@@ -91,6 +100,7 @@ class Governor:
             return Decision(STOP, wanted, GO)
         self._tight = self._something_beside(now)
         self.movers = self.grid.movers(t)
+        near = self.beings.around(t)
         # Whatever is decided now takes effect only after the reaction time, so
         # carrying on as it moves already has to be possible first.
         carrying_on = self._foresee(now.velocity, now, t)
@@ -105,6 +115,9 @@ class Governor:
             slower = command.scaled(share)
             if self._pace(slower) < config.VEHICLE_MIN_SPEED:
                 break
+            if near and not self._minds(near, slower, now, t):
+                limit = CAREFUL if limit == GO else limit
+                continue
             path = self._foresee(slower, now, t)
             if limit == GO and not path.is_free:
                 limit = OBSTACLE if path.occupied else UNSEEN
@@ -116,6 +129,37 @@ class Governor:
                 if creep:
                     return Decision(slower, wanted, CREEPING, _WHY[CREEPING])
         return Decision(STOP, wanted, limit, _WHY[limit] or "slower than it can go")
+
+    # -- people and animals ------------------------------------------------
+
+    def _minds(
+        self, near: list[Being], command: DriveCommand, now: Odometry, t: float
+    ) -> bool:
+        """Whether obeying ``command`` keeps enough distance from everyone."""
+        route = self._route(command, now.velocity, self.profile.reaction)
+        if route is None:
+            return False
+        x, y, yaw = route
+        c, s = math.cos(now.yaw), math.sin(now.yaw)
+        x = np.concatenate([[0.0], x])
+        y, yaw = np.concatenate([[0.0], y]), np.concatenate([[0.0], yaw])
+        gap = gaps(
+            near, self.profile.footprint.distance,
+            now.x + c * x - s * y, now.y + s * x + c * y, now.yaw + yaw,
+        )
+        keep = config.BEING_KEEP_METRES
+        if self._pace(command) <= config.BEING_REDUCED_SPEED:
+            # Slowly it may pass, and always leave, but not come too near.
+            # Only rounding is forgiven: millimetres would add up, step by step.
+            return bool(((gap >= keep) | (gap >= gap[:, :1] - 1e-6)).all())
+        places = gap.shape[1] - 1 - _AHEAD_POINTS  # those have no time of their own
+        after = np.concatenate([
+            np.arange(places + 1) / places * self._route_seconds,
+            np.full(_AHEAD_POINTS, self._route_seconds),
+        ])
+        # They may have set off when they were last seen, not just now.
+        since = np.array([t - one.seen_at for one in near])[:, None]
+        return bool((gap >= keep + config.BEING_WALKING_SPEED * (since + after)).all())
 
     # -- looking ahead -----------------------------------------------------
 
@@ -313,6 +357,7 @@ _WHY = {
     CREEPING: "beside the body is unseen",
     OBSTACLE: "an obstacle is in the way",
     UNSEEN: "the way has not been seen free",
+    CAREFUL: "slowly: a person or an animal is near",
 }
 
 

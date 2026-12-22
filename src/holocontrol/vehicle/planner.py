@@ -10,10 +10,12 @@ from __future__ import annotations
 
 import heapq
 import math
+from collections.abc import Sequence
 
 import numpy as np
 
 from holocontrol import config
+from holocontrol.vehicle.beings import Being
 from holocontrol.vehicle.commands import STOP, DriveCommand, Odometry, VehicleProfile
 from holocontrol.vehicle.grid import CELL, LocalGrid
 
@@ -25,6 +27,11 @@ _STEP = CELL * _COARSE
 _UNSEEN_COST = 1.0
 _NEAR_COST = 3.0
 _DOUBT_COST = 8.0  # in directions where a sensor keeps failing: it will be held up
+_TOO_NEAR_COST = 15.0  # where the governor would stop for a person or an animal
+_SLOW_COST = 4.0  # around that, falling to nothing over _BERTH_METRES
+_BERTH_METRES = 1.5
+_SWITCH_COST = 1.0
+_WALKED_ON_SECONDS = 3.0
 _MEET_COST = 10.0  # where something will be when the vehicle gets there
 
 
@@ -42,21 +49,28 @@ class Planner:
         near = max(0.3, self._profile.footprint.length / 4.0)
         return math.hypot(self.goal[0] - now.x, self.goal[1] - now.y) <= near
 
-    def command(self, grid: LocalGrid, now: Odometry, t: float) -> DriveCommand:
+    def command(
+        self, grid: LocalGrid, now: Odometry, t: float, beings: Sequence[Being] = ()
+    ) -> DriveCommand:
         if self.arrived(now):
             return STOP
         if not 0.0 <= t - self._planned_at < 0.5:
             self._planned_at = t
-            self.path = self._plan(grid, now, t)
+            self.path = self._plan(grid, now, t, beings)
         moving = math.hypot(now.velocity.forward, now.velocity.left) > 0.02
         if moving or self._still_since is None or t < self._still_since:
             self._still_since = t
         # Asked to go and not allowed to: face the way first, where possible.
-        return self._follow(now, held_up=t - self._still_since > 1.5) if self.path else STOP
+        return self._follow(now, held_up=self._is_held_up(t)) if self.path else STOP
+
+    def _is_held_up(self, t: float) -> bool:
+        return self._still_since is not None and t - self._still_since > 1.5
 
     # -- finding a way -----------------------------------------------------
 
-    def _plan(self, grid: LocalGrid, now: Odometry, t: float) -> list[tuple[float, float]]:
+    def _plan(
+        self, grid: LocalGrid, now: Odometry, t: float, beings: Sequence[Being]
+    ) -> list[tuple[float, float]]:
         n = grid.cells // _COARSE
         blocks = (n, _COARSE, n, _COARSE)
         size = n * _COARSE
@@ -86,11 +100,41 @@ class Planner:
         cost = 1.0 + _UNSEEN_COST * unseen + _NEAR_COST * close
         cost += _DOUBT_COST * _grown(doubt, half)
         cost += _MEET_COST * self._meets(grid, now, t, n, half)
+        cost += self._regard(grid, now, beings, n)
+        if self.path and beings and not self._is_held_up(t):
+            # Stay with the way chosen unless another one is clearly better. Someone
+            # walking about would otherwise make it turn round again and again. But
+            # not where the governor will not let it go on.
+            chosen = np.zeros((n, n), dtype=bool)
+            for x, y in self.path:
+                chosen[cell(x, y)] = True
+            cost += _SWITCH_COST * ~_grown(chosen, 2.0 * _STEP)
         cells = _cheapest(walls, cost, start, goal)
         return [
             ((i + 0.5) * _STEP + grid.corner[0] * CELL, (j + 0.5) * _STEP + grid.corner[1] * CELL)
             for i, j in cells
         ]
+
+    def _regard(
+        self, grid: LocalGrid, now: Odometry, beings: Sequence[Being], n: int
+    ) -> np.ndarray:
+        """Dear where the governor would not pass, less so where it would go slowly.
+        Never closed: the one who said so may be wrong."""
+        cost = np.zeros((n, n))
+        x = (np.arange(n)[:, None] + 0.5) * _STEP + grid.corner[0] * CELL
+        y = (np.arange(n)[None, :] + 0.5) * _STEP + grid.corner[1] * CELL
+        # Where the vehicle gets to later, whoever stands there now has walked on:
+        # going round them already would make it run after every step they take.
+        arrives = 1.5 * np.hypot(x - now.x, y - now.y) / self._profile.max_speed
+        stays = np.clip((_WALKED_ON_SECONDS - arrives) / (_WALKED_ON_SECONDS / 2.0), 0.0, 1.0)
+        for one in beings:
+            gap = np.hypot(x - one.x, y - one.y) - one.reach - self._profile.footprint.width / 2.0
+            keep = config.BEING_KEEP_METRES + _STEP
+            cost = np.maximum(cost, stays * np.where(
+                gap < keep, _TOO_NEAR_COST,
+                _SLOW_COST * np.clip(1.0 - (gap - keep) / _BERTH_METRES, 0.0, 1.0),
+            ))
+        return cost
 
     def _meets(self, grid: LocalGrid, now: Odometry, t: float, n: int, half: float) -> np.ndarray:
         """Planning cells where something that moves will be about when the vehicle

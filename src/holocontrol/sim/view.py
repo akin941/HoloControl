@@ -9,7 +9,7 @@ import numpy as np
 from holocontrol import config
 from holocontrol.sim.run import Simulation
 from holocontrol.vehicle.commands import DriveCommand
-from holocontrol.vehicle.governor import CREEPING, GO, OBSTACLE, STOPPED, UNSEEN, Decision
+from holocontrol.vehicle.governor import CAREFUL, CREEPING, GO, OBSTACLE, STOPPED, UNSEEN, Decision
 from holocontrol.vehicle.grid import CELL
 
 SIZE = 900
@@ -22,12 +22,14 @@ _REMEMBERED = (60, 60, 230)
 _REAL = (200, 200, 200)
 _WAY = (230, 180, 60)
 _GOAL = (80, 220, 255)
+_BEING = (230, 120, 220)
 _LIMIT_COLORS = {
     GO: (90, 200, 90),
     OBSTACLE: (60, 60, 230),
     UNSEEN: (40, 160, 240),
     CREEPING: (40, 160, 240),
     STOPPED: (60, 60, 230),
+    CAREFUL: (230, 120, 220),
 }
 
 
@@ -61,7 +63,7 @@ def draw(sim: Simulation, decision: Decision) -> np.ndarray:
         return np.asarray((points - [true.x, true.y]) @ turned + [here.x, here.y])
 
     for obstacle in sim.world.obstacles:
-        cv2.polylines(picture, [pixels(seen_from_here(obstacle.outline(t)))], True, _REAL, 2, cv2.LINE_AA)
+        cv2.polylines(picture, [pixels(seen_from_here(sim.world.outline(obstacle, t)))], True, _REAL, 2, cv2.LINE_AA)
     if sim.planner is not None:
         if len(sim.planner.path) > 1:
             cv2.polylines(
@@ -69,6 +71,11 @@ def draw(sim: Simulation, decision: Decision) -> np.ndarray:
             )
         spot = pixels(np.array([sim.planner.goal]))[0]
         cv2.drawMarker(picture, tuple(int(v) for v in spot), _GOAL, cv2.MARKER_STAR, 18, 2)
+
+    for one in sim.controller.governor.beings.around(t):
+        middle = tuple(int(v) for v in pixels(np.array([[one.x, one.y]]))[0])
+        for reach in (one.reach, one.reach + config.BEING_KEEP_METRES):
+            cv2.circle(picture, middle, max(1, round(reach * scale)), _BEING, 1, cv2.LINE_AA)
 
     foot = sim.scenario.profile.footprint
     c, s = math.cos(here.yaw), math.sin(here.yaw)

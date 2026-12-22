@@ -75,7 +75,8 @@ class Navigator:
         if here is None:
             return STOP
         try:
-            return self.planner.command(self._controller.governor.grid, here, t)
+            governor = self._controller.governor
+            return self.planner.command(governor.grid, here, t, governor.beings.around(t))
         except Exception:
             self._controller.halt()
             raise

@@ -167,7 +167,8 @@ for robots, drones and land, sea and air vehicles. Order:
    and distance sensors (owner's request). Only camera depth is real so far;
    drivers wait for hardware. Not yet tried on the owner's camera.
 4. ~~Vehicle command layer, simulator first.~~ **CODE DONE** in simulation:
-   ground, car, boat and drone behind one governor. Next, when there is hardware:
+   ground, car, boat and drone behind one governor, which knows its position in
+   spite of drift and minds people and animals. Next, when there is hardware:
    an adapter and a measured profile for it, wheels off the ground first.
    Stabilization and emergency stop always stay in the vehicle's own controller.
 

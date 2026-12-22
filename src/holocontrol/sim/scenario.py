@@ -8,7 +8,7 @@ from dataclasses import dataclass, field, fields
 from pathlib import Path
 from typing import Any
 
-from holocontrol.sim.world import Drift, Obstacle, SimGps, SimSensor
+from holocontrol.sim.world import Drift, Obstacle, SimDetector, SimGps, SimSensor
 from holocontrol.spatial.frames import Mount
 from holocontrol.toml_checks import TomlError, number, reject_unknown, table
 from holocontrol.vehicle.commands import PROFILES, DriveCommand, VehicleProfile
@@ -41,6 +41,7 @@ class Scenario:
     seconds: float = 60.0
     drift: Drift = field(default_factory=Drift)
     gps: SimGps | None = None
+    detectors: tuple[SimDetector, ...] = ()
     localize: bool = True
     """Correct the position by what the lidar recognizes."""
 
@@ -53,7 +54,7 @@ def load_scenario(path: Path, *, vehicle: str | None = None, seed: int = 0) -> S
         raise TomlError(f"cannot read scenario {path}: {exc.strerror}") from exc
     except (tomllib.TOMLDecodeError, UnicodeDecodeError) as exc:
         raise TomlError(f"{path} is not valid TOML: {exc}") from exc
-    reject_unknown(data, ("vehicle", "goal", "run", "gps", "sensor", "obstacle", "command"), str(path))
+    reject_unknown(data, ("vehicle", "goal", "run", "gps", "sensor", "detector", "obstacle", "command"), str(path))
 
     where = f"{path}: [vehicle]"
     about = table(data.get("vehicle", {}), where)
@@ -91,6 +92,10 @@ def load_scenario(path: Path, *, vehicle: str | None = None, seed: int = 0) -> S
         tuple(_obstacle(raw, w) for raw, w in _blocks(data, "obstacle", path)),
         goal, tuple(sorted(commands, key=lambda c: c.t)), seconds, drift,
         _gps(table(data["gps"], f"{path}: [gps]"), f"{path}: [gps]", seed) if "gps" in data else None,
+        tuple(
+            _detector(raw, w, seed * 100 + 50 + i)
+            for i, (raw, w) in enumerate(_blocks(data, "detector", path))
+        ),
     )
 
 
@@ -112,6 +117,21 @@ def _gps(raw: dict[str, Any], where: str, seed: int) -> SimGps:
     except (TypeError, ValueError):
         raise TomlError(f"{where}: gaps must be a list of [from, to] seconds") from None
     return SimGps(noise, wander, hz, gaps, seed)
+
+
+def _detector(raw: dict[str, Any], where: str, seed: int) -> SimDetector:
+    plain = {"fov_deg": 90.0, "max_range": 8.0, "hz": 5.0, "delay": 0.25, "miss": 0.3,
+             "invent": 0.01, "silent_from": 1e9}
+    reject_unknown(raw, ("name", *plain, *_MOUNT), where)
+    values = {key: number(raw, key, usual, where) for key, usual in plain.items()}
+    if not (0 < values["fov_deg"] < 180 and values["max_range"] > 0 and values["hz"] > 0):
+        raise TomlError(f"{where}: fov_deg must be within 0 to 180, max_range and hz above 0")
+    if not (0 <= values["miss"] <= 1 and 0 <= values["invent"] <= 1 and 0 <= values["delay"] <= 2):
+        raise TomlError(f"{where}: miss and invent are shares from 0 to 1, delay is 0 to 2 s")
+    return SimDetector(
+        str(raw.get("name", f"detector-{seed % 50 + 1}")),
+        Mount(**{key: number(raw, key, 0.0, where) for key in _MOUNT}), **values, seed=seed,
+    )
 
 
 def _drift(raw: dict[str, Any], where: str) -> Drift:
@@ -168,7 +188,7 @@ def _sensor(raw: dict[str, Any], where: str, seed: int) -> SimSensor:
 def _obstacle(raw: dict[str, Any], where: str) -> Obstacle:
     reject_unknown(
         raw, ("x", "y", "radius", "length", "width", "yaw_deg", "path", "speed", "height",
-              "surface"), where
+              "surface", "being", "attentive"), where
     )
     n = {k: number(raw, k, 0.0, where) for k in ("x", "y", "radius", "length", "width", "yaw_deg", "speed")}
     if not (n["radius"] > 0) != (n["length"] > 0 and n["width"] > 0):
@@ -176,11 +196,17 @@ def _obstacle(raw: dict[str, Any], where: str) -> Obstacle:
     surface = raw.get("surface", "plain")
     if surface not in ("plain", "dark", "glass"):
         raise TomlError(f"{where}: surface must be plain, dark or glass")
+    being = raw.get("being", "")
+    if being not in ("", "person", "animal"):
+        raise TomlError(f"{where}: being must be person or animal, or left out")
+    attentive = raw.get("attentive", False)
+    if not isinstance(attentive, bool):
+        raise TomlError(f"{where}: attentive must be true or false")
     try:
         path = tuple((float(x), float(y)) for x, y in raw.get("path", []))
     except (TypeError, ValueError):
         raise TomlError(f"{where}: path must be a list of [x, y] points") from None
     return Obstacle(
         n["x"], n["y"], n["radius"], n["length"], n["width"], math.radians(n["yaw_deg"]),
-        path, n["speed"], number(raw, "height", 2.0, where), surface,
+        path, n["speed"], number(raw, "height", 2.0, where), surface, being, attentive,
     )

@@ -17,6 +17,7 @@ from holocontrol.spatial.readings import (
     from_lidar_scan,
 )
 from holocontrol.vehicle.anchor import PositionFix
+from holocontrol.vehicle.beings import Sighting
 from holocontrol.vehicle.commands import STOP, DriveCommand, Odometry, VehicleProfile
 
 
@@ -37,6 +38,10 @@ class Obstacle:
     """A flat scanner mounted higher than this looks over it."""
     surface: str = "plain"
     """``dark``: a lidar gets no echo. ``glass``: it sees straight through."""
+    being: str = ""
+    """``person`` or ``animal``: what a detector would call it."""
+    attentive: bool = False
+    """Waits rather than walk into the vehicle. Others look out for nobody."""
 
     def centre(self, t: float) -> tuple[float, float]:
         stops = [(self.x, self.y), *self.path]
@@ -66,9 +71,37 @@ class Obstacle:
         return half @ np.array([[c, s], [-s, c]]) + [cx, cy]
 
 
+# How near an attentive person walks up to the vehicle.
+_POLITE_METRES = 0.4
+
+
 class World:
     def __init__(self, obstacles: list[Obstacle]) -> None:
         self.obstacles = obstacles
+        self._waited: dict[Obstacle, float] = {}
+
+    def time_of(self, obstacle: Obstacle, t: float) -> float:
+        """How long it has been walking at time ``t``."""
+        return t - self._waited.get(obstacle, 0.0)
+
+    def outline(self, obstacle: Obstacle, t: float) -> np.ndarray:
+        return obstacle.outline(self.time_of(obstacle, t))
+
+    def look_out(self, profile: VehicleProfile, at: Odometry, dt: float) -> None:
+        """Whoever is attentive and would come too near in the next ``dt`` waits."""
+        c, s = math.cos(at.yaw), math.sin(at.yaw)
+        for one in self.obstacles:
+            if not one.attentive:
+                continue
+            gaps = []
+            for t in (at.t, at.t + dt):
+                x, y = one.centre(self.time_of(one, t))
+                x, y = x - at.x, y - at.y
+                gaps.append(float(profile.footprint.distance(
+                    np.array([c * x + s * y]), np.array([-s * x + c * y])
+                )[0]) - one.radius)
+            if gaps[1] < gaps[0] and gaps[1] < _POLITE_METRES:
+                self._waited[one] = self._waited.get(one, 0.0) + dt
 
     def cast(
         self, x: float, y: float, angles: np.ndarray, t: float, obstacles: list[Obstacle] | None = None
@@ -84,7 +117,7 @@ class World:
         dx, dy = np.cos(angles)[:, None], np.sin(angles)[:, None]
         out = np.full((len(obstacles), len(angles)), np.inf)
         for i, obstacle in enumerate(obstacles):
-            corners = obstacle.outline(t)
+            corners = self.outline(obstacle, t)
             ends = np.roll(corners, -1, axis=0)
             ax, ay = corners[:, 0] - x, corners[:, 1] - y
             ex, ey = ends[:, 0] - corners[:, 0], ends[:, 1] - corners[:, 1]
@@ -101,7 +134,7 @@ class World:
         nearest = math.inf
         c, s = math.cos(at.yaw), math.sin(at.yaw)
         for obstacle in self.obstacles:
-            corners = obstacle.outline(t)
+            corners = self.outline(obstacle, t)
             ends = np.roll(corners, -1, axis=0)
             longest = float(np.hypot(*(ends - corners).T).max())
             share = np.linspace(0.0, 1.0, max(2, math.ceil(longest / 0.03)))[:, None, None]
@@ -211,6 +244,71 @@ class SimSensor:
         )
         reading = from_depth_map(self.name, t, depth, view, self.mount, band)
         return replace(reading, max_range=self.max_range)
+
+
+@dataclass
+class SimDetector:
+    """A camera whose pictures are searched for people and animals. It misses some,
+    sees some that are not there, and is wrong about distances."""
+
+    name: str
+    mount: Mount
+    fov_deg: float = 90.0
+    max_range: float = 8.0
+    hz: float = 5.0
+    delay: float = 0.25
+    miss: float = 0.3
+    """Share of the pictures in which someone in view is overlooked."""
+    invent: float = 0.01
+    """Share of the pictures in which someone is seen who is not there."""
+    silent_from: float = math.inf
+    seed: int = 0
+
+    def __post_init__(self) -> None:
+        self._random = np.random.default_rng(self.seed + 7)
+        self._next = 0.0
+        self._late: list[tuple[float, list[Sighting]]] = []
+
+    def poll(self, world: World, at: Odometry, t: float) -> list[Sighting]:
+        if t + 1e-9 >= self._next and t < self.silent_from:
+            self._next = t + 1.0 / self.hz
+            self._late.append((t + self.delay, self._look(world, at, t)))
+        ready = [s for due, found in self._late if due <= t + 1e-9 for s in found]
+        self._late = [(due, found) for due, found in self._late if due > t + 1e-9]
+        return ready
+
+    def _look(self, world: World, at: Odometry, t: float) -> list[Sighting]:
+        c, s = math.cos(at.yaw), math.sin(at.yaw)
+        eye_x = at.x + c * self.mount.x - s * self.mount.y
+        eye_y = at.y + s * self.mount.x + c * self.mount.y
+        way, half = at.yaw + math.radians(self.mount.yaw_deg), math.radians(self.fov_deg) / 2.0
+        found = []
+        for i, one in enumerate(world.obstacles):
+            if not one.being:
+                continue
+            x, y = one.centre(world.time_of(one, t))
+            bearing = math.remainder(math.atan2(y - eye_y, x - eye_x) - way, 2.0 * math.pi)
+            distance = math.hypot(x - eye_x, y - eye_y)
+            if abs(bearing) > half or distance > self.max_range:
+                continue
+            first = world.cast_each(eye_x, eye_y, np.array([way + bearing]), t)[:, 0]
+            if int(first.argmin()) == i and self._random.random() >= self.miss:
+                found.append(self._sighting(one.being, bearing, distance, t))
+        if self._random.random() < self.invent:
+            found.append(self._sighting(
+                "person", self._random.uniform(-half, half), self._random.uniform(1.0, self.max_range), t
+            ))
+        return found
+
+    def _sighting(self, being: str, bearing: float, distance: float, t: float) -> Sighting:
+        # Off by 14 % typically, as measured for the depth model.
+        told = distance * max(0.3, 1.0 + self._random.normal(0.0, 0.14))
+        a = bearing + self._random.normal(0.0, 0.02)
+        place = self.mount.to_vehicle(np.array([[told * math.cos(a), told * math.sin(a), 0.0]]))[0]
+        return Sighting(
+            t, being, float(place[0]), float(place[1]), config.SPATIAL_CAMERA_ERROR * told,
+            detector=self.name,
+        )
 
 
 # -- vehicles ----------------------------------------------------------------
