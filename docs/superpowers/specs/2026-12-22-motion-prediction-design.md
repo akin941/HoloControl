@@ -30,6 +30,21 @@ is.
   walked into cannot be prevented by driving slower.
 - If a thing cannot be followed, the vehicle behaves as before.
 
+## Result
+
+The same 320 random runs with a lidar and mostly moving obstacles, before and
+after:
+
+| | before | after |
+|---|---|---|
+| touched something moving while driving | 34 | 13 |
+| ... of these at more than 0.3 m/s | 21 | 7 |
+| walked into while standing | 45 | 77 |
+| goal reached (of 160) | 114 | 106 |
+
+The vehicle waits more, and the simulated walkers never look where they are
+going, so more of them walk into it while it stands.
+
 ## Limits
 
 - It only slows down or stops. Stepping aside for someone is the planner's job

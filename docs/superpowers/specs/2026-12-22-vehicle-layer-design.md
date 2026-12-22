@@ -105,8 +105,9 @@ each now fixed and covered by a test:
   scanner at 10 Hz, posts under 4 cm at 2 m/s and under 7 cm at 4 m/s.
 - A camera needs a few picture rows on a thing to know its height. Set the lower
   edge of the height band 5 cm below the lowest thing that matters.
-- **Moving things are not predicted.** The vehicle stops before what it sees, but
-  may still be moving when something comes at it.
+- **Moving things are predicted in a straight line only,** and the vehicle slows
+  down for them but does not step aside
+  (`2026-12-22-motion-prediction-design.md`).
 - **The planner does not reverse.** A car can end up in a place it would have to
   back out of. It then stands still and reports `blocked`.
 - Creeping can touch something that stands unseen right beside the body. Set

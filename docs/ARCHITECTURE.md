@@ -178,7 +178,7 @@ goal ─▶ Planner ─▶ command ─▶ Governor ─▶ allowed command ─▶
 
 - `vehicle/` is pure. `grid.py` remembers what was seen free or occupied while
   the vehicle moves. `governor.py` is the only way to the vehicle and can only
-  slow or stop. `planner.py` finds a way and is not trusted with safety.
+  slow or stop. `movers.py` follows what moves and predicts it. `planner.py` finds a way and is not trusted with safety.
   `controller.py` runs one step and places late readings where they were made.
 - `sim/` stands in for sensors and vehicle; everything between is the real code.
 - **A real vehicle** needs a `VehicleAdapter` (position in, command out, stops by

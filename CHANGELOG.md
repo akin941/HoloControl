@@ -8,8 +8,8 @@ this project uses semantic versioning from 0.2.0 onward.
 ### Added
 - **Vehicle layer and simulator** (`holocontrol-sim FILE.toml`): drive a
   simulated rover, car, boat or drone to a goal or by plain commands. A governor
-  only lets it move where it can still stop within space seen to be free. No real
-  vehicle is connected.
+  only lets it move where it can still stop within space seen to be free, and
+  slows down for where moving things will be. No real vehicle is connected.
 - **Distance and obstacles from any mix of sensors** (`--spatial`): eight
   directions around the vehicle, each near / obstacle / clear / unknown, plus
   metres on detected people, animals and vehicles. Sensors are listed in a rig
