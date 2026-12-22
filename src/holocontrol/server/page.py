@@ -194,6 +194,15 @@ table.kv td:last-child { font-family: var(--mono); text-align: right; }
   </div>
 </section>
 
+<section class="panel" id="firePanel">
+  <h2>Fire watch <span class="hint" id="fireStatus"></span></h2>
+  <table class="kv" id="fireTable"></table>
+  <div class="hint">
+    A hint from the camera. It misses fires and mistakes lamps and sunsets for
+    them. Never a replacement for a smoke detector.
+  </div>
+</section>
+
 <section class="panel">
   <h2>Camera preview</h2>
   <div class="preview-toggle">
@@ -276,7 +285,7 @@ table.kv td:last-child { font-family: var(--mono); text-align: right; }
 
   // -- capabilities ---------------------------------------------------------
 
-  var CONFIRM_NEEDED = {mouse_buttons: true, face_tracking: true, scroll: true, environment: true, spatial: true};
+  var CONFIRM_NEEDED = {mouse_buttons: true, face_tracking: true, scroll: true, environment: true, spatial: true, fire_watch: true};
   var lastState = {};
 
   function renderCapabilities(state) {
@@ -466,6 +475,31 @@ table.kv td:last-child { font-family: var(--mono); text-align: right; }
     });
   }
 
+  function renderFire(t) {
+    var f = t.fire || {status: "off"};
+    var active = f.status === "running" || f.status === "loading";
+    document.getElementById("firePanel").style.opacity = active ? "1" : "0.45";
+    document.getElementById("fireStatus").textContent =
+      "(" + f.status + (f.error ? ": " + f.error : "") + ")";
+    var table = document.getElementById("fireTable");
+    table.textContent = "";
+    if (!active) return;
+    var rows = (f.states || []).map(function (s) {
+      return [s.kind, (s.state === "warning" ? "POSSIBLE " + s.kind.toUpperCase() + ", " +
+        Math.round(s.seconds) + " s" : s.state) + " (" + Math.round(s.score * 100) + "%)",
+        s.state === "warning"];
+    });
+    (f.events || []).slice().reverse().forEach(function (ev) {
+      rows.push([Math.round(ev.seconds_ago) + " s ago", ev.text, false]);
+    });
+    rows.forEach(function (r) {
+      var row = table.insertRow();
+      row.insertCell().textContent = r[0];
+      row.insertCell().textContent = r[1];
+      if (r[2]) row.style.color = "var(--red)";
+    });
+  }
+
   // -- preview ------------------------------------------------------------
 
   var previewTimer = null;
@@ -565,6 +599,7 @@ table.kv td:last-child { font-family: var(--mono); text-align: right; }
       renderContext(t);
       renderEnvironment(t);
       renderSpatial(t);
+      renderFire(t);
     }).catch(function () { setConnected(false); });
   }
 

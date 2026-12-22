@@ -36,6 +36,7 @@ uv run holocontrol-bench-eval ~/holo_bench.jsonl [--sweep NAME=V1,V2]   # labell
 uv run holocontrol --environment --headless --source video --source-path clip.mp4   # environment perception, no camera
 uv run holocontrol --distance-calibrate [CAMERA] [--rig FILE]   # camera; owner only
 uv run holocontrol --spatial [--rig examples/rig_camera_and_lidar.toml] ...   # distance and obstacles
+uv run holocontrol --fire-watch --headless --source video --source-path clip.mp4   # possible fire or smoke
 uv run holocontrol-sim examples/sim/room.toml --headless   # vehicle layer in the simulator
 uv run ruff check src tests     # lint
 uv run mypy                     # type check
@@ -63,6 +64,7 @@ src/holocontrol/
   config.py          all tunables as constants; every threshold has a comment with its rationale
   context.py         T30: advisory attention/fatigue/expression from face blendshapes; no clock, no OS
   environment.py     pure tracker: people/animals/vehicles -> objects, entered/left events; no clock, no OS
+  fire.py            pure: when signs of fire or smoke, look after look, deserve a warning
   spatial/           pure, sensor-neutral distance and obstacles: frames, readings, obstacle map, rig file,
                      sensor adapters, camera calibration
   vehicle/           pure: commands, remembered grid, governor (may only slow or stop), planner, controller
@@ -78,13 +80,14 @@ src/holocontrol/
     cli.py           argparse + mode flags (virtual / real-cursor / real-left-button / --headless / ...)
     session.py       Session: holds engine, cursor, button(s), scroll, clicks; step(hands, t, dt, seq)
     loop.py          live loop: camera -> hand (+ optional face) tracker -> Session.step -> RealOutput.apply
-    background.py    worker thread shared by the two runtimes below; the loop never waits for it
-    environment_runtime.py, spatial_runtime.py  object detection; depth + every rig sensor
+    background.py    worker thread shared by the three runtimes below; the loop never waits for it
+    environment_runtime.py, spatial_runtime.py, fire_runtime.py  object detection; depth + every rig sensor;
+                     fire watch
     outputs.py       RealOutput: dry-run / real cursor / left+right button / scroll; emergency-up guards
     headless.py      T21: pure status-line formatting + the stop-signal handler
     calibration_cli.py  pinch, pose & cursor calibration CLIs
   vision/            camera (latest-frame thread), hand/face MediaPipe wrappers, landmarks, model_store
-                     (table of pinned models), object_detector.py, depth_estimator.py, depth_process.py, perception.py (Protocol), renderer.py (headless seam),
+                     (table of pinned models), object_detector.py, fire_classifier.py (+ fire_head.npz, trained by scripts/train_fire_head.py), depth_estimator.py, depth_process.py, perception.py (Protocol), renderer.py (headless seam),
                      debug_view (OpenCV overlay)
   gestures/          geometry (features), detector (pose scores), state_machine (pinch FSMs + per-hand
                      tracker, N-channel mutual exclusion for index/middle/ring), calibration
@@ -132,6 +135,9 @@ first thing to learn when something feels wrong.
    more: `onnxruntime` stays at the audited 1.27.0 (1.32.0 has Microsoft
    telemetry on by default), and `clear` must be earned: anything not fully
    seen is `unknown`.
+   The fire watch (`fire.py`, `Capability.FIRE_WATCH`) follows them too. It is a
+   hint: never call it an alarm or a detector to rely on, and never let it call
+   for help or drive anything without the owner's decision.
    The vehicle layer (`vehicle/`, `sim/`) is simulator only. Every command goes
    through `Governor`. Connecting a real vehicle needs the owner's decision, a
    measured profile and a safety review.

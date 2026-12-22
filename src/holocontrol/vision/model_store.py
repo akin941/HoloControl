@@ -110,11 +110,25 @@ DEPTH_INDOOR = ModelSpec(
     size_bytes=99_124_506,
 )
 
+# Fire watch (2026-12-22): MobileNetV3 image embedder, float32, same GCS bucket
+# family. SHA256 and size measured on a downloaded copy.
+IMAGE_EMBEDDER = ModelSpec(
+    key="image_embedder",
+    filename="mobilenet_v3_large.tflite",
+    url=(
+        "https://storage.googleapis.com/mediapipe-models/image_embedder/"
+        "mobilenet_v3_large/float32/1/mobilenet_v3_large.tflite"
+    ),
+    sha256="11af3c560dfeed7737cb4c03c23bf52a8403020784192d4dea0b74862a12828d",
+    size_bytes=10889458,
+)
+
 MODELS: dict[str, ModelSpec] = {
     HAND_LANDMARKER.key: HAND_LANDMARKER,
     FACE_LANDMARKER.key: FACE_LANDMARKER,
     OBJECT_DETECTOR.key: OBJECT_DETECTOR,
     DEPTH_INDOOR.key: DEPTH_INDOOR,
+    IMAGE_EMBEDDER.key: IMAGE_EMBEDDER,
 }
 
 # Backward-compatible aliases (pre-T29 call sites and any external script

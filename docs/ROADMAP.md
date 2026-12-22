@@ -159,9 +159,10 @@ for robots, drones and land, sea and air vehicles. Order:
 
 1. ~~People, animals, vehicles: detect, track, report.~~ **CODE DONE**, not yet
    tried on the owner's camera; thresholds provisional.
-2. Fire and smoke. No ready model with a clear licence was found, so this
-   needs one trained by us, and evidence over several seconds. A warning aid,
-   never a replacement for a smoke detector.
+2. ~~Fire and smoke.~~ **CODE DONE**: a small head trained by us, and evidence
+   over several seconds. A warning aid, never a replacement for a smoke detector.
+   Not yet tried on the owner's camera. If it is not good enough, the next step is
+   a fine-tuned detector, which needs a graphics card.
 3. ~~Distance and obstacles.~~ **CODE DONE**, built for any mix of cameras, lidar
    and distance sensors (owner's request). Only camera depth is real so far;
    drivers wait for hardware. Not yet tried on the owner's camera.

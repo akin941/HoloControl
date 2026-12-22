@@ -21,6 +21,7 @@ def format_status_line(
     environment_count: int = 0,
     spatial_active: bool = False,
     spatial_near: int = 0,
+    fire_label: str = "off",
 ) -> str:
     """Render the one-line headless status text (no leading \\r; the caller
     decides how/whether to write it)."""
@@ -31,7 +32,7 @@ def format_status_line(
     return (
         f"[{state:<11}]  fps {fps:4.1f}  hand {hand_label:<5}  "
         f"clicks {clicks:<4}  scroll {scroll_state.lower():<8}  "
-        f"face {face_label:<3}  env {env_label:<3}  near {near_label:<3}  ^C to quit"
+        f"face {face_label:<3}  env {env_label:<3}  near {near_label:<3}  fire {fire_label:<7}  ^C to quit"
     )
 
 

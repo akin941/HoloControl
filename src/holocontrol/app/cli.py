@@ -205,6 +205,14 @@ def main(argv: list[str] | None = None) -> int:
         "on its own to stop a vehicle. The first use downloads a 99 MB model.",
     )
     parser.add_argument(
+        "--fire-watch",
+        action="store_true",
+        help="start with the fire watch on: says 'possible fire' or 'possible "
+        "smoke' when the camera has seen it for a few seconds. A hint, NEVER a "
+        "replacement for a smoke detector. Off by default; this flag IS the "
+        "confirmation it needs. The first use downloads a small model.",
+    )
+    parser.add_argument(
         "--rig",
         type=str,
         default=None,
@@ -485,6 +493,8 @@ def main(argv: list[str] | None = None) -> int:
             caps.request({Capability.ENVIRONMENT: True}, confirmed=True)
         if args.spatial:
             caps.request({Capability.SPATIAL: True}, confirmed=True)
+        if args.fire_watch:
+            caps.request({Capability.FIRE_WATCH: True}, confirmed=True)
         print("Effective capabilities (as seeded by the other flags):")
         for cap, enabled in caps.as_dict().items():
             note = ""
@@ -498,11 +508,13 @@ def main(argv: list[str] | None = None) -> int:
                 note = "  (needs confirmation to enable; --environment confirms it)"
             elif cap == "spatial" and not enabled:
                 note = "  (needs confirmation to enable; --spatial confirms it)"
+            elif cap == "fire_watch" and not enabled:
+                note = "  (needs confirmation to enable; --fire-watch confirms it)"
             print(f"  {cap:<15} {'on' if enabled else 'off'}{note}")
         print(
             "\nThis snapshot is what the process would start with; the control "
             "server (--control-server, T27) can change any of these at runtime "
-            "-- MOUSE_BUTTONS, SCROLL, FACE_TRACKING, ENVIRONMENT and SPATIAL still need confirmation "
+            "-- MOUSE_BUTTONS, SCROLL, FACE_TRACKING, ENVIRONMENT, SPATIAL and FIRE_WATCH still need confirmation "
             "there too."
         )
         return 0
@@ -676,6 +688,7 @@ def main(argv: list[str] | None = None) -> int:
             trace_face=args.trace_face,
             environment=args.environment,
             spatial=args.spatial,
+            fire_watch=args.fire_watch,
             rig=rig,
             gesture_bench=args.gesture_bench,
         )

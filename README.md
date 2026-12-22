@@ -328,6 +328,27 @@ the top of `src/holocontrol/spatial/sensors.py`. Nothing else changes.
 3. Hold a large object close to the camera: `ahead` turns `NEAR`.
 4. Move the cursor and pinch: it feels the same as without `--spatial`.
 
+### Fire watch
+
+> **Never a replacement for a smoke detector.** It misses fires, above all small
+> or hidden ones, and can mistake lamps and sunsets for flames.
+
+```bash
+uv run holocontrol --cursor-debug --fire-watch
+```
+
+It looks once per second and says `POSSIBLE FIRE` or `POSSIBLE SMOKE` when most
+looks over about five seconds agree. The warning ends after ten seconds without a
+sign. It calls nobody and makes no sound.
+
+**Check on your camera:**
+
+1. Let it run for ten minutes in normal light, then with lamps on: no warning.
+2. Show it a video of a fire on a phone or tablet, large in the picture: a
+   warning within about ten seconds. No real flame is needed.
+3. Take the video away: the warning ends after about ten seconds.
+4. Move the cursor and pinch: it feels the same as without `--fire-watch`.
+
 ### Vehicle simulator
 
 ```bash

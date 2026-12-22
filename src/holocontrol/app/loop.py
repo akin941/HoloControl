@@ -41,6 +41,7 @@ from holocontrol.app.session import Session
 from holocontrol.capabilities import Capability, CapabilitySet
 from holocontrol.cursor import TargetPanel, VirtualDragDemo
 from holocontrol.environment import EnvironmentEvent
+from holocontrol.fire import FireEvent
 from holocontrol.logging_setup import RingBufferHandler, log_event
 from holocontrol.platform import (
     ButtonDebugLatch,
@@ -93,6 +94,7 @@ def run_loop(
     gesture_bench: bool = False,
     environment: bool = False,
     spatial: bool = False,
+    fire_watch: bool = False,
     rig: Rig | None = None,
 ) -> int:
     """Blocking main loop. Returns a process exit code.
@@ -173,9 +175,10 @@ def run_loop(
     # Environment perception (people, animals, vehicles). Off until its
     # capability is on. Runs on its own thread for the live camera, inline for
     # a file source; its results never reach Session or RealOutput.
-    from holocontrol.app.background import FAILED, run_inline
+    from holocontrol.app.background import FAILED, OFF, RUNNING, run_inline
     from holocontrol.app.environment_runtime import (
         EnvironmentRuntime,
+        EnvironmentView,
         describe_event,
         environment_telemetry,
     )
@@ -190,6 +193,13 @@ def run_loop(
 
     # Distance and obstacles, from every sensor in the rig. Same rules as
     # environment perception: beside the loop, never into Session.
+    from holocontrol.app.fire_runtime import (
+        FireRuntime,
+        FireView,
+        describe_fire_event,
+        describe_fire_state,
+        fire_telemetry,
+    )
     from holocontrol.app.spatial_runtime import (
         SpatialRuntime,
         SpatialView,
@@ -197,6 +207,14 @@ def run_loop(
         describe_sector,
         spatial_telemetry,
     )
+
+    fire_runtime = FireRuntime(
+        synchronous=run_inline(
+            source_kind, real_output=real_cursor and not real_cursor_dry_run
+        )
+    )
+    fire_recent: deque[FireEvent] = deque(maxlen=config.ENVIRONMENT_RECENT_EVENTS)
+    fire_error = ""
 
     active_rig = rig or default_rig()
     saved_calibrations: dict[str, CameraCalibration] = {}
@@ -302,6 +320,8 @@ def run_loop(
         capabilities.request({Capability.ENVIRONMENT: True}, confirmed=True)
     if spatial:
         capabilities.request({Capability.SPATIAL: True}, confirmed=True)
+    if fire_watch:
+        capabilities.request({Capability.FIRE_WATCH: True}, confirmed=True)
 
     session = Session(
         profile=profile,
@@ -623,6 +643,28 @@ def run_loop(
             log_event("spatial", describe_obstacle_event(obstacle_event))
         return spatial_view
 
+    def update_fire(now: float) -> FireView:
+        """Collect finished looks and report what changed. Also called while the
+        main camera is silent, so that an old "clear" does not stay up."""
+        nonlocal fire_error
+        fire_view = fire_runtime.poll(now)
+        if fire_view.status == FAILED:
+            fire_error = fire_view.error
+            print(fire_error, file=sys.stderr)
+            log_event("fire", fire_error, level=logging.ERROR)
+            capabilities.request({Capability.FIRE_WATCH: False})
+        if fire_view.active:
+            fire_error = ""
+        else:
+            fire_recent.clear()
+        for fire_event in fire_view.events:
+            fire_recent.append(fire_event)
+            log_event(
+                "fire", describe_fire_event(fire_event),
+                level=logging.WARNING if fire_event.warning else logging.INFO,
+            )
+        return fire_view
+
     logger.info("vision + gesture debug loop started")
     exit_code = 0
     # Gesture bench: elapsed time is measured from the first processed frame.
@@ -667,12 +709,26 @@ def run_loop(
                     renderer.notice("MAIN CAMERA SILENT - this picture is old")
                     apply_capability_requests()
                     env_runtime.set_enabled(capabilities.is_enabled(Capability.ENVIRONMENT))
+                    fire_runtime.set_enabled(capabilities.is_enabled(Capability.FIRE_WATCH))
                     spatial_runtime.set_enabled(capabilities.is_enabled(Capability.SPATIAL))
                     spatial_runtime.submit(None, now)
                     silent_view = update_spatial(now)
+                    silent_fire = update_fire(now)
                     if control_bridge is not None:
                         control_bridge.publish_telemetry({
                             **control_bridge.telemetry(),
+                            # Nobody was seen leaving; nobody is seen at all.
+                            "environment": environment_telemetry(
+                                EnvironmentView(
+                                    RUNNING if capabilities.is_enabled(Capability.ENVIRONMENT)
+                                    else OFF,
+                                    error="main camera silent",
+                                ),
+                                env_recent, now,
+                            ),
+                            "fire": fire_telemetry(
+                                silent_fire, fire_recent, now, error=fire_error
+                            ),
                             "spatial": spatial_telemetry(
                                 silent_view, spatial_recent, now, error=spatial_error
                             ),
@@ -772,6 +828,10 @@ def run_loop(
             for env_event in env_view.events:
                 env_recent.append(env_event)
                 log_event("environment", describe_event(env_event))
+
+            fire_runtime.set_enabled(capabilities.is_enabled(Capability.FIRE_WATCH))
+            fire_runtime.submit(frame, t)
+            fire_view = update_fire(t)
 
             spatial_runtime.set_enabled(capabilities.is_enabled(Capability.SPATIAL))
             spatial_runtime.submit(frame, t)
@@ -975,6 +1035,7 @@ def run_loop(
                     "spatial": spatial_telemetry(
                         spatial_view, spatial_recent, t, error=spatial_error
                     ),
+                    "fire": fire_telemetry(fire_view, fire_recent, t, error=fire_error),
                     "context": {
                         "attention": context_snapshot.attention,
                         "attention_seconds": round(context_snapshot.attention_seconds, 1),
@@ -1120,6 +1181,16 @@ def run_loop(
                 ).objects,
                 environment_events=tuple(describe_event(e) for e in env_recent),
                 environment_distances=object_distances,
+                fire_active=fire_view.active,
+                fire_error=fire_error,
+                fire_lines=tuple(
+                    (describe_fire_state(s), s.state == "warning") for s in fire_view.states
+                ),
+                fire_boxes=tuple(
+                    (s.kind, s.where.mirrored() if mirror_preview else s.where)
+                    for s in fire_view.states
+                    if s.where is not None and s.state in ("suspected", "warning")
+                ),
                 spatial_active=spatial_view.active,
                 spatial_error=spatial_error,
                 spatial_lines=tuple(
@@ -1146,6 +1217,10 @@ def run_loop(
                         face_active=face_tracker is not None,
                         environment_active=env_view.active,
                         spatial_active=spatial_view.active,
+                        fire_note=(
+                            " ".join(f"POSSIBLE {k.upper()}" for k in fire_view.warnings)
+                            or ("FIRE WATCH: ON" if fire_view.looking else "FIRE WATCH: WAITING")
+                        ) if fire_view.active else "",
                     )
 
             # T21 A4: a rewriting terminal status line for headless users.
@@ -1168,6 +1243,10 @@ def run_loop(
                         spatial_active=spatial_view.active,
                         spatial_near=sum(
                             s.state == "near" for s in spatial_view.snapshot.sectors
+                        ),
+                        fire_label=(
+                            ("WARNING" if fire_view.warnings else "on" if fire_view.looking else "waiting")
+                            if fire_view.active else "off"
                         ),
                     )
                     print_status_line(line, sys.stdout)
@@ -1238,6 +1317,7 @@ def run_loop(
                 face_tracker.close()
         env_runtime.close()
         spatial_runtime.close()
+        fire_runtime.close()
         renderer.close()
         if status_hud is not None:
             with contextlib.suppress(Exception):

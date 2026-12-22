@@ -25,7 +25,7 @@ from holocontrol.cursor.types import (
     VirtualDragDemo,
     pinch_marker_state,
 )
-from holocontrol.environment import ANIMAL, PERSON, VEHICLE, EnvironmentObject
+from holocontrol.environment import ANIMAL, PERSON, VEHICLE, Box, EnvironmentObject
 from holocontrol.gestures.geometry import nearest_finger_name
 from holocontrol.gestures.types import Action, Gesture, GestureReading
 from holocontrol.vision.landmarks import HAND_CONNECTIONS, Hand
@@ -141,6 +141,10 @@ class DebugView:
         environment_objects: tuple[EnvironmentObject, ...] = (),
         environment_events: tuple[str, ...] = (),
         environment_distances: Mapping[int, float] | None = None,
+        fire_active: bool = False,
+        fire_error: str = "",
+        fire_lines: tuple[tuple[str, bool], ...] = (),
+        fire_boxes: tuple[tuple[str, Box], ...] = (),
         spatial_active: bool = False,
         spatial_error: str = "",
         spatial_lines: tuple[tuple[str, bool], ...] = (),
@@ -208,6 +212,8 @@ class DebugView:
                 annotated, self._panel_top, spatial_active, spatial_error, spatial_lines,
                 spatial_problems,
             )
+        if fire_active or fire_error:
+            _draw_fire(annotated, self._panel_top, fire_error, fire_lines, fire_boxes)
         if bench_lines:
             annotated = self._draw_bench_box(annotated, bench_lines)
         return annotated
@@ -816,6 +822,34 @@ def _draw_spatial(
     _outlined_text(frame, f"SPATIAL: ON{note}", (left, top + 24), _COLOR_TEXT)
     rows = [*lines, *((p, True) for p in problems)]
     for i, (text, warn) in enumerate(rows, start=1):
+        _outlined_text(
+            frame, text, (left, top + 24 + 22 * i), _COLOR_ACTIVE_WARNING if warn else _COLOR_TEXT
+        )
+
+
+def _draw_fire(
+    frame: np.ndarray,
+    top: int,
+    error: str,
+    lines: tuple[tuple[str, bool], ...],
+    boxes: tuple[tuple[str, Box], ...],
+) -> None:
+    """State at the right of the spatial lines, and where the sign was seen."""
+    height, width = frame.shape[:2]
+    left = min(720, width - 300)
+    if error:
+        _outlined_text(frame, f"FIRE WATCH: OFF  {error}"[:60], (left, top + 24), _COLOR_ACTIVE_WARNING)
+        return
+    for kind, box in boxes:
+        corner = (int(box.x0 * width), int(box.y0 * height))
+        cv2.rectangle(
+            frame, corner, (int(box.x1 * width) - 1, int(box.y1 * height) - 1),
+            _COLOR_ACTIVE_WARNING, 2,
+        )
+        _outlined_text(frame, f"{kind}?", (corner[0] + 8, corner[1] + 48), _COLOR_ACTIVE_WARNING)
+    _outlined_text(frame, "FIRE WATCH: ON (a hint, no alarm)", (left, top + 24), _COLOR_TEXT)
+    for i, (text, warn) in enumerate(lines, start=1):
+        text = f"POSSIBLE {text.upper()}" if warn else text
         _outlined_text(
             frame, text, (left, top + 24 + 22 * i), _COLOR_ACTIVE_WARNING if warn else _COLOR_TEXT
         )

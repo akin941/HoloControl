@@ -32,6 +32,7 @@ class Capability(str, Enum):
     SCROLL = "scroll"
     ENVIRONMENT = "environment"
     SPATIAL = "spatial"
+    FIRE_WATCH = "fire_watch"
 
 
 #: A capability on the left cannot be enabled unless the one on the right is
@@ -53,6 +54,8 @@ REQUIRES: dict[Capability, Capability] = {
 #:
 #: ENVIRONMENT drives nothing, but it reports on other people in view, so it
 #: is as deliberate a choice as face tracking. SPATIAL may open more cameras.
+#: FIRE_WATCH only needs it to be a deliberate choice, like every other look at
+#: the camera beyond the hands.
 NEEDS_CONFIRMATION: frozenset[Capability] = frozenset(
     {
         Capability.MOUSE_BUTTONS,
@@ -60,6 +63,7 @@ NEEDS_CONFIRMATION: frozenset[Capability] = frozenset(
         Capability.SCROLL,
         Capability.ENVIRONMENT,
         Capability.SPATIAL,
+        Capability.FIRE_WATCH,
     }
 )
 
@@ -71,6 +75,7 @@ _DEFAULTS: dict[Capability, bool] = {
     Capability.SCROLL: False,
     Capability.ENVIRONMENT: False,
     Capability.SPATIAL: False,
+    Capability.FIRE_WATCH: False,
 }
 
 

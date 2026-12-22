@@ -178,8 +178,8 @@ goal ─▶ Planner ─▶ command ─▶ Governor ─▶ allowed command ─▶
 
 - `vehicle/` is pure. `grid.py` remembers what was seen free or occupied while
   the vehicle moves. `governor.py` is the only way to the vehicle and can only
-  slow or stop. `movers.py` follows what moves and predicts it. `planner.py` finds a way and is not trusted with safety.
-  `controller.py` runs one step and places late readings where they were made.
+  slow or stop. `movers.py` follows what moves and predicts it. `planner.py`
+  finds a way and is not trusted with safety. `controller.py` runs one step and places late readings where they were made.
 - `sim/` stands in for sensors and vehicle; everything between is the real code.
 - **A real vehicle** needs a `VehicleAdapter` (position in, command out, stops by
   itself when commands cease) and a measured `VehicleProfile`.
@@ -187,7 +187,16 @@ goal ─▶ Planner ─▶ command ─▶ Governor ─▶ allowed command ─▶
 
 Design: `docs/superpowers/specs/2026-12-22-vehicle-layer-design.md`.
 
-## 9. Known structural debt
+## 9. Fire watch
+
+`vision/fire_classifier.py` looks at ten parts of a frame once per second: the
+pinned MediaPipe describes each in numbers, `fire_head.npz` judges them. `fire.py`
+(pure) turns agreeing looks into a warning. `app/fire_runtime.py` runs both beside
+the frame loop, like the other perception.
+
+Design and measurements: `docs/superpowers/specs/2026-12-22-fire-watch-design.md`.
+
+## 10. Known structural debt
 
 T16 moved the button, click, emergency and snap decisions into `Session.step`,
 so the live loop and replay no longer duplicate them.  What remains:

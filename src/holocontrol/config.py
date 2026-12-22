@@ -925,14 +925,17 @@ VEHICLE_MIN_SPEED: float = 0.02
 
 # How long a group is watched before its speed is believed.
 VEHICLE_MOVER_WATCH_SECONDS: float = 0.8
-# Share of its cells that must have been free space a moment ago. The edges of
-# standing things flicker by a cell, so not zero; the back of a slow mover stands
-# where it stood before, so not one.
-VEHICLE_MOVER_FRESH_SHARE: float = 0.4
+# Share of its cells that must have been free space a moment ago. A boat 3 m long
+# moving lengthwise at 0.4 m/s enters only a fifth of its own length in that time.
+VEHICLE_MOVER_FRESH_SHARE: float = 0.1
 # Slower than this, metres per second, it is treated as standing.
 VEHICLE_MOVER_MIN_SPEED: float = 0.15
 # Larger groups, metres, are walls and furniture pushed together.
 VEHICLE_MOVER_MAX_SIZE: float = 4.0
+# With more cells or groups than this in one reading nothing is followed and the
+# vehicle behaves as without prediction: the stop command must not wait.
+VEHICLE_MOVER_MAX_CELLS: int = 3000
+VEHICLE_MOVER_MAX_GROUPS: int = 100
 # Furthest, metres, from where it was expected that it still counts as the same.
 VEHICLE_MOVER_MAX_JUMP: float = 0.6
 # Without a new sighting for this long its place is no longer predicted.
@@ -940,3 +943,25 @@ VEHICLE_MOVER_FORGET_SECONDS: float = 1.0
 # How fast the doubt about its place grows, metres per second: it may speed up,
 # slow down or turn a little.
 VEHICLE_MOVER_DOUBT: float = 0.2
+
+# ------------------------------------------------------------------ #
+# Fire watch (off by default)
+# docs/superpowers/specs/2026-12-22-fire-watch-design.md
+# ------------------------------------------------------------------ #
+
+# One look per this many seconds. A fire that matters lasts longer than that.
+FIRE_LOOK_INTERVAL_SECONDS: float = 1.0
+
+# A sign becomes a warning when at least CONFIRM_LOOKS of the last LOOKS showed it,
+# all within SPAN (so that a slow machine still warns, but looks minutes apart do
+# not add up). CHOICES: single pictures were measured, sequences were not.
+FIRE_LOOKS: int = 6
+FIRE_CONFIRM_LOOKS: int = 5
+FIRE_SPAN_SECONDS: float = 15.0
+
+# Without a look for this long nothing is known.
+FIRE_STALE_SECONDS: float = 6.0
+
+# A warning ends after looking for this long without any sign. Time in which
+# nothing was looked at does not count.
+FIRE_CLEAR_SECONDS: float = 10.0

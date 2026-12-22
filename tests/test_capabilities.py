@@ -166,6 +166,7 @@ def test_as_dict_round_trips():
         "scroll": False,
         "environment": False,
         "spatial": False,
+        "fire_watch": False,
     }
 
 

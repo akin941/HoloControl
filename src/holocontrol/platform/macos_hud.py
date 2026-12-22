@@ -134,6 +134,7 @@ class MacOSHud:
         face_active: bool = False,
         environment_active: bool = False,
         spatial_active: bool = False,
+        fire_note: str = "",
     ) -> None:
         if self._closed:
             return
@@ -148,6 +149,7 @@ class MacOSHud:
         face_note = "  FACE: ON" if face_active else ""
         env_note = "  ENV: ON" if environment_active else ""
         env_note += "  SPATIAL: ON" if spatial_active else ""
+        env_note += f"  {fire_note}" if fire_note else ""
         self._hint_label.setStringValue_(f"{hint}{hand_note}  {fps:.0f} fps{face_note}{env_note}")
 
         # No NSApplication run loop is running here (the caller drives its

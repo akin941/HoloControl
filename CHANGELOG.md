@@ -6,6 +6,12 @@ this project uses semantic versioning from 0.2.0 onward.
 ## [Unreleased]
 
 ### Added
+- **Fire watch** (`--fire-watch`, or the `fire_watch` switch on the control
+  page): says "possible fire" or "possible smoke" when the camera has seen it for
+  a few seconds, and marks where. **A hint, never a replacement for a smoke
+  detector**: it misses fires and has false alarms. Off by default, needs
+  confirmation, stores no image, cannot affect the mouse. Downloads one more
+  hash-pinned model (11 MB) on first use. `scripts/train_fire_head.py` retrains it.
 - **Vehicle layer and simulator** (`holocontrol-sim FILE.toml`): drive a
   simulated rover, car, boat or drone to a goal or by plain commands. A governor
   only lets it move where it can still stop within space seen to be free, and
