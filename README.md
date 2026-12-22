@@ -290,7 +290,9 @@ The overlay and the control page show the nearest obstacle in each direction a
 sensor covers (`ahead ~1.1 m  NEAR`), and metres on every detected person,
 animal and vehicle. With one camera that is only what is in front of it.
 
-- **`unknown` is not `clear`.** It means no working sensor covers that direction.
+- **`unknown` is not `clear`.** It means the direction was not fully seen. One
+  camera sees only `ahead` in full; to its sides it reports obstacles, but never
+  `clear`.
 - **A camera's metres are approximate.** On indoor photos with sensor ground
   truth it reported 103 of 112 obstacles nearer than 1.5 m, and warned in 27 of
   126 directions that had none. The distance was typically off by 17 %, and by
@@ -312,6 +314,7 @@ uv run holocontrol --cursor-debug --spatial --rig examples/rig_camera_and_lidar.
 ```
 
 Calibrate each extra camera by name: `--distance-calibrate rear --rig my_rig.toml`.
+A calibration belongs to the camera number it was made on.
 A real lidar or distance sensor needs a small adapter class; the interface is at
 the top of `src/holocontrol/spatial/sensors.py`. Nothing else changes.
 

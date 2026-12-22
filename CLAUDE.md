@@ -80,7 +80,7 @@ src/holocontrol/
     headless.py      T21: pure status-line formatting + the stop-signal handler
     calibration_cli.py  pinch, pose & cursor calibration CLIs
   vision/            camera (latest-frame thread), hand/face MediaPipe wrappers, landmarks, model_store
-                     (table of pinned models), object_detector.py, depth_estimator.py, perception.py (Protocol), renderer.py (headless seam),
+                     (table of pinned models), object_detector.py, depth_estimator.py, depth_process.py, perception.py (Protocol), renderer.py (headless seam),
                      debug_view (OpenCV overlay)
   gestures/          geometry (features), detector (pose scores), state_machine (pinch FSMs + per-hand
                      tracker, N-channel mutual exclusion for index/middle/ring), calibration
@@ -126,8 +126,8 @@ first thing to learn when something feels wrong.
    needs a separate decision by the owner.
    Spatial perception (`spatial/`, `Capability.SPATIAL`) follows them too. Two
    more: `onnxruntime` stays at the audited 1.27.0 (1.32.0 has Microsoft
-   telemetry on by default), and a direction no working sensor covers is
-   `unknown`, never `clear`.
+   telemetry on by default), and `clear` must be earned: anything not fully
+   seen is `unknown`.
 2. **OS input is opt-in and minimal**: only `platform/macos_cursor.py` may
    import Quartz; it is lazily imported and used only behind `--real-cursor` /
    `--real-left-button` / `--real-right-button` (T19) / `--real-scroll`

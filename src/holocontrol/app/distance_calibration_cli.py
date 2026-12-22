@@ -7,6 +7,7 @@ so nothing has to be drawn, and no image is kept.
 
 from __future__ import annotations
 
+import contextlib
 import statistics
 import sys
 import time
@@ -18,7 +19,12 @@ import numpy as np
 from holocontrol.app.paths import distance_calibration_path
 from holocontrol.app.spatial_runtime import depth_in_box
 from holocontrol.environment import PERSON, Detection
-from holocontrol.spatial.calibration import CalibrationError, save_scale, scale_from_samples
+from holocontrol.spatial.calibration import (
+    CalibrationError,
+    CameraCalibration,
+    save_calibration,
+    scale_from_samples,
+)
 from holocontrol.spatial.rig import Rig
 
 DISTANCES = (1.0, 2.0)
@@ -109,10 +115,17 @@ def run_distance_calibrate(rig: Rig, name: str, *, main_device: int) -> int:
             print("  done")
         result = scale_from_samples(samples)
         path = distance_calibration_path()
-        save_scale(path, camera_config.name, result.scale)
+        moved = save_calibration(
+            path, camera_config.name, CameraCalibration(result.scale, device)
+        )
+        if moved is not None:
+            print(f"note: the old calibration file was damaged and is now {moved}; "
+                  "other cameras need calibrating again")
         print(
             f"\nSaved: camera {camera_config.name!r} x {result.scale:.2f} "
-            f"(the two distances agree within {result.disagreement:.0%}) -> {path}"
+            f"(the two distances agree within {result.disagreement:.0%}) -> {path}\n"
+            "Now check it, because two wrong distances can agree with each other: run "
+            "--environment --spatial, stand 1.5 m away and compare with the number on your box."
         )
         return 0
     except KeyboardInterrupt:
@@ -124,4 +137,5 @@ def run_distance_calibrate(rig: Rig, name: str, *, main_device: int) -> int:
     finally:
         for device_or_model in (camera, detector, estimator):
             if device_or_model is not None:
-                device_or_model.close()
+                with contextlib.suppress(Exception):
+                    device_or_model.close()

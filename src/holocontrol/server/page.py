@@ -189,7 +189,7 @@ table.kv td:last-child { font-family: var(--mono); text-align: right; }
   <h2>Distance and obstacles <span class="hint" id="spatialStatus"></span></h2>
   <table class="kv" id="spatialTable"></table>
   <div class="hint">
-    Approximate. "unknown" means no sensor covers that direction; it does not
+    Approximate. "unknown" means the direction was not fully seen; it does not
     mean clear. Never use it as the only thing that stops a vehicle.
   </div>
 </section>

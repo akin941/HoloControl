@@ -5,16 +5,18 @@ from __future__ import annotations
 import json
 import math
 import pathlib
+import subprocess
 
-import numpy as np
 import pytest
 
 from holocontrol import config
 from holocontrol.spatial.calibration import (
     CalibrationError,
-    load_scales,
-    save_scale,
+    CameraCalibration,
+    load_calibrations,
+    save_calibration,
     scale_from_samples,
+    usable_scales,
 )
 from holocontrol.spatial.frames import Mount
 from holocontrol.spatial.obstacles import ObstacleMap
@@ -40,6 +42,7 @@ name = "rear"
 type = "camera"
 device = 1
 yaw_deg = 180
+z = 0.5
 
 [[sensor]]
 name = "roof"
@@ -83,15 +86,18 @@ def test_without_a_file_the_rig_is_the_main_camera():
         ("[vehicle]\n", "no sensors"),
         ('[[sensor]]\ntype = "camera"\n', "needs a name"),
         ('[[sensor]]\nname = "a"\n', "needs a type"),
-        ('[[sensor]]\nname="a"\ntype="camera"\n[[sensor]]\nname="a"\ntype="camera"\n', "twice"),
+        ('[[sensor]]\nname="a"\ntype="camera"\nz=1\n[[sensor]]\nname="a"\ntype="camera"\nz=1\n', "twice"),
         ('[[sensor]]\nname="a"\ntype="lidarr"\n', "lidarr"),
-        ('[[sensor]]\nname="a"\ntype="camera"\nyaw="left"\n', "yaw"),
-        ('[[sensor]]\nname="a"\ntype="camera"\nyaw_deg="left"\n', "yaw_deg"),
-        ('[[sensor]]\nname="a"\ntype="camera"\nhfov_deg=200\n', "hfov_deg"),
+        ('[[sensor]]\nname="a"\ntype="camera"\nz=1\nyaw="left"\n', "yaw"),
+        ('[[sensor]]\nname="a"\ntype="camera"\nz=1\nyaw_deg="left"\n', "yaw_deg"),
+        ('[[sensor]]\nname="a"\ntype="camera"\nz=1\nhfov_deg=200\n', "hfov_deg"),
         ('[[sensor]]\nname="a"\ntype="camera"\nz=nan\n', "z"),
         ("[vehicle]\nnear=1\n", "near"),
+        ("[vehicle]\nlength=-1\n", "length"),
+        ('[[sensor]]\nname="a"\ntype="camera"\n', "needs z"),
+        ('[[sensor]]\nname="a"\ntype="camera"\nz=1\ndevice=2\n[[sensor]]\nname="b"\ntype="camera"\nz=1\ndevice=2\n', "same device"),
         ("[vehicle]\nmin_height=2\nmax_height=1\n", "min_height"),
-        ('[[sensor]]\nname="a"\ntype="camera"\n[[sensor]]\nname="b"\ntype="camera"\n', "device"),
+        ('[[sensor]]\nname="a"\ntype="camera"\nz=1\n[[sensor]]\nname="b"\ntype="camera"\nz=1\n', "device"),
     ],
 )
 def test_mistakes_in_a_rig_file_are_named(tmp_path, text, message):
@@ -110,7 +116,7 @@ def test_a_missing_rig_file_is_named(tmp_path):
 def _replay(tmp_path, lines, extra=""):
     (tmp_path / "rec.jsonl").write_text("\n".join(json.dumps(line) for line in lines))
     rig = load_rig(_write(
-        tmp_path, f'[[sensor]]\nname="s"\ntype="replay"\npath="rec.jsonl"\n{extra}'
+        tmp_path, f'[[sensor]]\nname="s"\ntype="replay"\npath="rec.jsonl"\n{extra or "z=0"}'
     ))
     return open_sensor(rig.sensors[0], rig)
 
@@ -125,7 +131,7 @@ def test_a_recording_plays_back_against_the_callers_clock(tmp_path):
     assert sensor.poll(200.1) == []
     late = sensor.poll(201.2)
     assert [r.t for r in late] == [200.5, 201.0]
-    assert len(late[1].points) == 0 and len(late[1].seen_bearings) > 0
+    assert len(late[1].points) == 0 and len(late[1].open_bearings) > 0
     assert sensor.poll(500.0) == []
 
 
@@ -133,7 +139,7 @@ def test_a_looping_recording_starts_again(tmp_path):
     sensor = _replay(
         tmp_path,
         [{"t": 0.0, "kind": "distance", "distance": 3.0}, {"t": 0.5, "kind": "distance", "distance": 1.0}],
-        extra="loop=true",
+        extra="loop=true\nz=0",
     )
     times = [r.t for i in range(30) for r in sensor.poll(i * 0.1)]
     assert len(times) > 4 and times == sorted(times)
@@ -174,7 +180,7 @@ def test_a_new_sensor_type_needs_only_an_adapter(tmp_path):
 
     register_sensor_type("bumper", Bumper)
     try:
-        rig = load_rig(_write(tmp_path, '[[sensor]]\nname="b"\ntype="bumper"\nyaw_deg=180\n'))
+        rig = load_rig(_write(tmp_path, '[[sensor]]\nname="b"\ntype="bumper"\nz=0\nyaw_deg=180\n'))
         world = ObstacleMap()
         for reading in open_sensor(rig.sensors[0], rig).poll(1.0):
             world.add(reading)
@@ -224,24 +230,54 @@ def test_an_impossible_scale_is_refused():
         scale_from_samples([(1.0, 20.0), (2.0, 40.0)])
 
 
-def test_scales_are_kept_per_camera(tmp_path):
+def test_calibrations_are_kept_per_camera(tmp_path):
     path = tmp_path / "sub" / "distance_calibration.json"
-    assert load_scales(path) == {}
-    save_scale(path, "front", 0.62)
-    save_scale(path, "rear", 0.7)
-    save_scale(path, "front", 0.6)
-    assert load_scales(path) == {"front": 0.6, "rear": 0.7}
+    assert load_calibrations(path) == {}
+    save_calibration(path, "front", CameraCalibration(0.62, 0))
+    save_calibration(path, "rear", CameraCalibration(0.7, 1))
+    assert save_calibration(path, "front", CameraCalibration(0.6, 0)) is None
+    assert load_calibrations(path) == {
+        "front": CameraCalibration(0.6, 0), "rear": CameraCalibration(0.7, 1)
+    }
 
 
-@pytest.mark.parametrize("text", ["{", "[]", '{"scales": {"front": "x"}}', '{"scales": {"front": -1}}', '{"scales": {"front": 50}}'])
-def test_a_damaged_calibration_file_is_refused_not_guessed(tmp_path, text):
+@pytest.mark.parametrize("entry", ['{"scale": "x", "device": 0}', '{"scale": -1, "device": 0}', '{"scale": 50, "device": 0}', '{"scale": 1}', "1"])
+def test_a_damaged_calibration_file_is_refused_not_guessed(tmp_path, entry):
     path = tmp_path / "c.json"
-    path.write_text(text)
-    with pytest.raises(CalibrationError, match=r"c\.json"):
-        load_scales(path)
+    for text in ("{", "[]", f'{{"cameras": {{"front": {entry}}}}}'):
+        path.write_text(text)
+        with pytest.raises(CalibrationError, match=r"c\.json"):
+            load_calibrations(path)
 
 
-def test_numpy_is_not_needed_in_the_file(tmp_path):
+def test_a_damaged_file_is_moved_aside_not_erased(tmp_path):
     path = tmp_path / "c.json"
-    save_scale(path, "front", float(np.float32(0.5)))
-    assert json.loads(path.read_text()) == {"scales": {"front": 0.5}}
+    path.write_text('{"cameras": {"rear": {"scale": "0,7", "device": 1}}}')
+    moved = save_calibration(path, "front", CameraCalibration(0.6, 0))
+    assert "0,7" in moved.read_text()
+    assert list(load_calibrations(path)) == ["front"]
+
+
+def test_a_calibration_belongs_to_the_camera_it_was_made_on(tmp_path):
+    saved = {"main": CameraCalibration(0.6, 0)}
+    scales, reasons = usable_scales(default_rig().with_main_device(0).cameras, saved)
+    assert (scales, reasons) == ({"main": 0.6}, {})
+    scales, reasons = usable_scales(default_rig().with_main_device(1).cameras, saved)
+    assert scales == {} and "calibrated on camera 0, now on 1" in reasons["main"]
+    # With a recording there is no device to compare.
+    assert usable_scales(default_rig().cameras, saved)[0] == {"main": 0.6}
+
+
+def test_the_main_camera_cannot_also_be_an_extra_one(tmp_path):
+    rig = load_rig(_write(tmp_path, '[[sensor]]\nname="a"\ntype="camera"\nz=1\n[[sensor]]\nname="b"\ntype="camera"\nz=1\ndevice=0\n'))
+    assert [c.device for c in rig.with_main_device(1).cameras] == [1, 0]
+    with pytest.raises(RigError, match="same device"):
+        rig.with_main_device(0)
+
+
+def test_the_example_recording_is_in_the_repository():
+    # *.jsonl is ignored in general, and this suite needs the file.
+    tracked = subprocess.run(["git", "ls-files", "examples"], capture_output=True, text=True, check=False)
+    if tracked.returncode != 0:
+        pytest.skip("not a git checkout")
+    assert "examples/lidar_walkby.jsonl" in tracked.stdout

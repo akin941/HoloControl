@@ -10,10 +10,12 @@ from __future__ import annotations
 import json
 import math
 import os
+from collections.abc import Iterable
 from dataclasses import dataclass
 from pathlib import Path
 
 from holocontrol import config
+from holocontrol.spatial.rig import CameraConfig
 
 
 class CalibrationError(ValueError):
@@ -51,26 +53,69 @@ def _check(scale: float) -> None:
         raise CalibrationError(f"a correction of {scale:.2f} is not plausible ({low} to {high})")
 
 
-def load_scales(path: Path) -> dict[str, float]:
+@dataclass(frozen=True)
+class CameraCalibration:
+    scale: float
+    device: int
+    """The camera index it was measured on; another camera needs its own."""
+
+
+def load_calibrations(path: Path) -> dict[str, CameraCalibration]:
     """Saved corrections by camera name; empty if nothing was saved yet."""
     if not path.exists():
         return {}
     try:
-        scales = {str(k): float(v) for k, v in json.loads(path.read_text())["scales"].items()}
-        for scale in scales.values():
-            _check(scale)
+        saved = {
+            str(name): CameraCalibration(float(entry["scale"]), int(entry["device"]))
+            for name, entry in json.loads(path.read_text())["cameras"].items()
+        }
+        for calibration in saved.values():
+            _check(calibration.scale)
     except (OSError, ValueError, KeyError, TypeError, AttributeError) as exc:
         raise CalibrationError(f"{path} is damaged ({exc}); calibrate again") from exc
-    return scales
+    return saved
 
 
-def save_scale(path: Path, camera: str, scale: float) -> None:
+def save_calibration(path: Path, camera: str, calibration: CameraCalibration) -> Path | None:
+    """Save one camera's correction and keep the others.
+
+    A damaged file is moved aside rather than overwritten; its new place is
+    returned so that the user can be told.
+    """
+    moved = None
     try:
-        scales = load_scales(path)
+        saved = load_calibrations(path)
     except CalibrationError:
-        scales = {}
-    scales[camera] = round(scale, 4)
+        saved, moved = {}, path.with_suffix(".damaged.json")
+        os.replace(path, moved)
+    saved[camera] = calibration
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_suffix(".tmp")
-    tmp.write_text(json.dumps({"scales": scales}, indent=2, sort_keys=True))
+    cameras = {n: {"scale": round(c.scale, 4), "device": c.device} for n, c in saved.items()}
+    tmp.write_text(json.dumps({"cameras": cameras}, indent=2, sort_keys=True))
     os.replace(tmp, path)
+    return moved
+
+
+def usable_scales(
+    cameras: Iterable[CameraConfig], saved: dict[str, CameraCalibration]
+) -> tuple[dict[str, float], dict[str, str]]:
+    """Scale by camera name, and why each other camera has none.
+
+    A camera whose device is not known (a recording is playing) is trusted by
+    name.
+    """
+    scales: dict[str, float] = {}
+    reasons: dict[str, str] = {}
+    for camera in cameras:
+        found = saved.get(camera.name)
+        command = f"run holocontrol --distance-calibrate {camera.name}"
+        if found is None:
+            reasons[camera.name] = command
+        elif camera.device is not None and camera.device != found.device:
+            reasons[camera.name] = (
+                f"calibrated on camera {found.device}, now on {camera.device}: {command}"
+            )
+        else:
+            scales[camera.name] = found.scale
+    return scales, reasons

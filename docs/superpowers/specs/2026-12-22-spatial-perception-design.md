@@ -33,15 +33,19 @@ file.
 
 ## Fusion rules
 
-1. **Unknown is not clear.** A direction no working sensor covers says
-   `unknown`.
+1. **Unknown is not clear.** "Clear" means nearly all of a direction was seen to
+   be free beyond the near distance. No sensor there, rays that could not
+   measure, floor seen only at one's feet, or a few near points too weak to call
+   an obstacle all give `unknown`.
 2. **The nearest warning wins.** Each reading carries its expected error; the
    warning uses distance minus that error. A precise sensor never cancels a
    nearer reading from another, because a flat lidar scan cannot see a table top.
 3. **Old data expires.** A stalled or unplugged sensor makes its directions
    unknown within a stated time.
 4. **One failed sensor does not stop the others,** and is shown as failed.
-5. **Warn at once, clear slowly.**
+5. **Warn at once, clear slowly,** and only the sensor that saw an obstacle can
+   withdraw it. If that sensor falls silent, its direction stays `unknown` until
+   it looks again.
 
 ## Single-camera depth: what was measured
 
@@ -80,6 +84,9 @@ assumed. The owner's camera has not been measured.
 - OpenCV can run the model without a new dependency, but only at 518x518
   (about 2 s per frame); on the smaller export it returned wrong depth with no
   error.
+- The model runs in its own process: building it holds Python's global lock for
+  about 0.28 s, which in the main process would freeze the loop that releases a
+  held mouse button. With its own process the longest pause was 4 ms.
 - Same rules as environment perception: off by default, confirmed, no images
   stored, shown on every surface, cannot influence the mouse, never blocks the
   frame loop.

@@ -59,6 +59,9 @@ class DepthEstimator:
         os.environ["ORT_DISABLE_TELEMETRY"] = "1"
         import onnxruntime as ort
 
+        if ort.__version__ != AUDITED_ONNXRUNTIME:  # another package under the same name
+            raise RuntimeError(f"onnxruntime {ort.__version__} has not been checked for telemetry")
+
         path = model_path or model_store.ensure_model(model_store.DEPTH_INDOOR)
         options = ort.SessionOptions()
         options.intra_op_num_threads = config.SPATIAL_DEPTH_THREADS

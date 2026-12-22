@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import threading
 import time
 
 import numpy as np
@@ -20,6 +21,15 @@ DT = config.SPATIAL_DEPTH_INTERVAL_SECONDS
 VIEW = CameraView(65.0)
 FRONT = CameraConfig("front", None, VIEW, Mount(z=1.0))
 REAR = CameraConfig("rear", 1, VIEW, Mount(z=1.0, yaw_deg=180))
+
+
+def _until(condition, seconds=5.0):
+    deadline = time.monotonic() + seconds
+    while time.monotonic() < deadline:
+        if condition():
+            return
+        time.sleep(0.005)
+    raise AssertionError("condition not reached")
 
 
 class FakeDepth:
@@ -256,6 +266,145 @@ def test_the_frame_loop_never_waits_for_devices_or_the_model():
     assert rt.poll(0.0).status == "loading"
     assert time.monotonic() - started < 0.2
     rt.close()
+
+
+def test_nothing_is_opened_after_switching_off():
+    opened, building = [], threading.Event()
+    proceed = threading.Event()
+
+    def model():
+        building.set()
+        assert proceed.wait(5)
+        return FakeDepth()
+
+    rt = SpatialRuntime(
+        Rig((FRONT, REAR)), {"front": 1.0, "rear": 1.0}, estimator_factory=model,
+        open_camera=lambda d: opened.append(d) or FakeCamera(),
+    )
+    rt.set_enabled(True)
+    assert building.wait(5)
+    rt.set_enabled(False)
+    proceed.set()
+    rt._background._previous.join(5)
+    assert opened == []
+
+
+def test_off_and_on_again_waits_until_the_camera_is_released():
+    held = []
+
+    class Exclusive(FakeCamera):
+        def __init__(self):
+            if held:
+                raise RuntimeError("device busy")
+            held.append(1)
+            super().__init__()
+
+        def close(self):
+            time.sleep(0.2)
+            held.clear()
+
+    rt = SpatialRuntime(
+        Rig((FRONT, REAR)), {"front": 1.0, "rear": 1.0}, estimator_factory=FakeDepth,
+        open_camera=lambda d: Exclusive(),
+    )
+    for wanted in (True, False, True):
+        rt.set_enabled(wanted)
+        if wanted:
+            _until(lambda: rt.poll(0.0).status == "running")
+    rt.submit(_frame(20), 0.0)
+    _until(lambda: _health(rt.poll(0.0))["front"] == "ok")
+    assert _health(rt.poll(0.0))["rear"] == "waiting"
+    rt.close()
+
+
+def test_a_camera_that_breaks_later_does_not_stop_the_rest(sonar):
+    class Breaking(FakeCamera):
+        def latest(self):
+            raise OSError("usb gone")
+
+    rt = _runtime(
+        Rig((FRONT, REAR), (BACK,)), {"front": 1.0, "rear": 1.0}, FakeDepth(),
+        open_camera=lambda d: Breaking(),
+    )
+    for i in range(4):
+        rt.submit(_frame(20), i * DT)
+        view = rt.poll(i * DT)
+    assert _health(view) == {"front": "ok", "rear": "failed", "back": "ok"}
+
+
+def test_a_depth_map_of_the_wrong_shape_fails_only_that_camera(sonar):
+    class Flat(FakeDepth):
+        def estimate(self, frame):
+            return np.zeros(7)
+
+    rt = _runtime(Rig((FRONT,), (BACK,)), {"front": 1.0}, Flat())
+    rt.submit(FRAME, 0.0)
+    view = rt.poll(0.0)
+    assert view.status == "running"
+    assert _health(view) == {"front": "failed", "back": "ok"}
+
+
+def test_a_driver_that_hangs_only_makes_its_own_sensor_stale(sonar):
+    release = threading.Event()
+    calls = []
+
+    class Hanging:
+        def __init__(self, sensor, rig):
+            self.sensor = sensor
+
+        def poll(self, t):
+            calls.append(threading.get_ident())
+            if len(calls) > 1:
+                release.wait(10)
+            return [from_distance(self.sensor.name, t, 3.0, self.sensor.mount)]
+
+        def close(self):
+            pass
+
+    register_sensor_type("hanging", Hanging)
+    try:
+        rt = SpatialRuntime(Rig((), (SensorConfig("slow", "hanging", Mount()), BACK)), {})
+        rt.set_enabled(True)
+        _until(lambda: rt.poll(time.monotonic()).status == "running")
+        rt.submit(FRAME, time.monotonic())
+        _until(lambda: _health(rt.poll(time.monotonic())).get("slow") == "stale")
+        started = time.monotonic()
+        view = rt.poll(started)
+        assert time.monotonic() - started < 0.1
+        assert _health(view)["back"] == "ok"
+        assert threading.get_ident() not in calls
+    finally:
+        release.set()
+        rt.close()
+        del SENSOR_TYPES["hanging"]
+
+
+def test_a_reading_newer_than_the_frame_still_counts(sonar):
+    class Ahead:
+        def __init__(self, sensor, rig):
+            self.sensor = sensor
+
+        def poll(self, t):
+            return [from_distance(self.sensor.name, t + 0.02, 3.0, self.sensor.mount, beam_deg=60)]
+
+        def close(self):
+            pass
+
+    register_sensor_type("ahead", Ahead)
+    try:
+        rt = _runtime(Rig((), (SensorConfig("s", "ahead", Mount()),)), {}, FakeDepth())
+        rt.submit(FRAME, 1.0)
+        assert _sector(rt.poll(1.0), "ahead").distance == pytest.approx(3.0)
+        # A frame stamped a moment before the last poll is not a restart.
+        assert _sector(rt.poll(0.99), "ahead").distance == pytest.approx(3.0)
+    finally:
+        del SENSOR_TYPES["ahead"]
+
+
+def test_the_reason_a_camera_is_not_calibrated_is_shown():
+    rt = _runtime(default_rig(), {}, FakeDepth(), uncalibrated={"main": "calibrated on camera 0"})
+    rt.submit(FRAME, 0.0)
+    assert rt.poll(0.0).sensors[0].detail == "calibrated on camera 0"
 
 
 def test_the_distance_of_an_object_is_the_depth_inside_its_box():

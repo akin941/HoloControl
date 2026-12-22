@@ -2,10 +2,14 @@
 
 Rules (the design document gives the reasons):
 
-1. A direction no working sensor covers is ``unknown``, never ``clear``.
+1. ``clear`` has to be earned: nearly all of the direction must be seen to be
+   free beyond the near distance. Anything less is ``unknown``: no sensor there,
+   rays that failed, or a few near points too weak to call an obstacle.
 2. The nearest warning wins, after subtracting each sensor's expected error.
 3. Old readings expire.
-4. ``near`` is reported at once and withdrawn slowly.
+4. ``near`` is reported at once and withdrawn slowly, and only the sensor that
+   saw the obstacle can withdraw it. If that sensor falls silent the direction
+   is ``unknown``, whatever the others say: they may be unable to see it.
 """
 
 from __future__ import annotations
@@ -37,9 +41,10 @@ _SLICE_DEG = 45.0 / _SLICES
 class SectorState:
     name: str
     state: str
-    """``unknown``, ``clear`` (seen, nothing in range), ``obstacle`` or ``near``."""
+    """``unknown``, ``clear``, ``obstacle`` (further than near) or ``near``."""
     distance: float | None = None
-    """Metres to the nearest obstacle, as measured (error not subtracted)."""
+    """Metres from the vehicle's edge to the nearest obstacle, as measured
+    (error not subtracted)."""
     sensor: str | None = None
     """Which sensor that distance came from."""
 
@@ -47,7 +52,7 @@ class SectorState:
 @dataclass(frozen=True)
 class ObstacleEvent:
     kind: str
-    """``near``, ``cleared``, or ``lost`` (was near, no longer visible)."""
+    """``near``, ``cleared``, or ``lost`` (was near, its sensor cannot see it now)."""
     sector: str
     t: float
     distance: float | None = None
@@ -62,28 +67,65 @@ class ObstacleSnapshot:
 
 
 @dataclass(frozen=True)
-class _Scan:
-    """One reading reduced to what the sectors need."""
+class Footprint:
+    """The vehicle's outline, centred on the origin. Zero: a point."""
 
-    reading: RangeReading
+    length: float = 0.0
+    width: float = 0.0
+
+    def edge(self, bearings: np.ndarray) -> np.ndarray:
+        """Metres from the origin to the outline in each direction."""
+        with np.errstate(divide="ignore", invalid="ignore"):
+            along = self.length / 2.0 / np.abs(np.cos(bearings))
+            across = self.width / 2.0 / np.abs(np.sin(bearings))
+        return np.asarray(np.fmin(along, across))
+
+
+@dataclass(frozen=True)
+class Scan:
+    """One reading reduced to eight directions; cheap to fuse on every frame."""
+
+    sensor: str
+    t: float
+    relative_error: float
+    valid_for: float
     nearest: np.ndarray
-    """(8,) metres; infinity where nothing is in range."""
-    covered: np.ndarray
-    """(8, slices) bool."""
+    """(8,) metres; infinity where no obstacle was found."""
+    free: np.ndarray
+    """(8, slices) bool: seen to be free beyond the near distance."""
+    doubtful: np.ndarray
+    """(8,) bool: something is there, too weak to call an obstacle."""
+
+    def sees(self, i: int) -> bool:
+        """Whether this scan says anything definite about direction ``i``."""
+        return bool(np.isfinite(self.nearest[i]) or (self.free[i].any() and not self.doubtful[i]))
 
 
 class ObstacleMap:
-    def __init__(self, near_metres: float = config.SPATIAL_NEAR_METRES) -> None:
+    def __init__(
+        self,
+        near_metres: float = config.SPATIAL_NEAR_METRES,
+        footprint: Footprint | None = None,
+    ) -> None:
         self._near = near_metres
-        self._scans: dict[str, _Scan] = {}
+        self._footprint = footprint or Footprint()
+        self._scans: dict[str, Scan] = {}
         self._is_near = [False] * len(SECTOR_NAMES)
+        self._near_by: list[set[str]] = [set() for _ in SECTOR_NAMES]
         self._far_since: list[float | None] = [None] * len(SECTOR_NAMES)
 
-    def add(self, reading: RangeReading) -> None:
+    def reduce(self, reading: RangeReading) -> Scan:
+        """The slow half of ``add``. Uses no changing state, so any thread may
+        call it and hand the result over."""
+        return _reduce(reading, self._near * config.SPATIAL_CLEAR_FACTOR, self._footprint)
+
+    def add(self, reading: RangeReading | Scan) -> None:
         """Take a reading; it replaces the same sensor's previous one."""
-        self._scans[reading.sensor] = _scan(reading)
+        scan = reading if isinstance(reading, Scan) else self.reduce(reading)
+        self._scans[scan.sensor] = scan
 
     def remove(self, sensor: str) -> None:
+        """Drop a failed sensor's data. What it last saw near stays unknown."""
         self._scans.pop(sensor, None)
 
     def evaluate(self, t: float) -> ObstacleSnapshot:
@@ -91,7 +133,7 @@ class ObstacleMap:
         scans = [
             s for s in self._scans.values()
             # A negative age means the source's clock restarted.
-            if -1e-6 <= t - s.reading.t <= s.reading.valid_for
+            if -1e-6 <= t - s.t <= s.valid_for
         ]
         sectors, events = [], []
         for i in range(len(SECTOR_NAMES)):
@@ -102,37 +144,48 @@ class ObstacleMap:
         return ObstacleSnapshot(tuple(sectors), tuple(events))
 
     def _sector(
-        self, i: int, scans: list[_Scan], t: float
+        self, i: int, scans: list[Scan], t: float
     ) -> tuple[SectorState, ObstacleEvent | None]:
-        name = SECTOR_NAMES[i]
-        hits = [
-            (float(s.nearest[i]) * (1.0 - s.reading.relative_error), s)
-            for s in scans
-            if np.isfinite(s.nearest[i])
-        ]
-        if hits:
-            bound, scan = min(hits, key=lambda hit: hit[0])
-            sensor, distance = scan.reading.sensor, float(scan.nearest[i])
-            state = OBSTACLE
-        else:
-            bound, sensor, distance = float("inf"), None, None
-            covered = np.any([s.covered[i] for s in scans], axis=0) if scans else np.zeros(1)
-            state = CLEAR if covered.mean() >= config.SPATIAL_CLEAR_COVERAGE else UNKNOWN
-
-        was_near = self._is_near[i]
-        if state == UNKNOWN:
-            self._is_near[i], self._far_since[i] = False, None
-            event = ObstacleEvent("lost", name, t) if was_near else None
-            return SectorState(name, UNKNOWN), event
-        if bound < self._near:
+        name, was_near = SECTOR_NAMES[i], self._is_near[i]
+        hits = sorted(
+            ((float(s.nearest[i]) * (1.0 - s.relative_error), s) for s in scans
+             if np.isfinite(s.nearest[i])),
+            key=lambda hit: hit[0],
+        )
+        warning = {s.sensor for bound, s in hits if bound < self._near}
+        silent = self._near_by[i] - {s.sensor for s in scans if s.sees(i)}
+        if warning:
+            nearest = hits[0][1]
+            distance = float(nearest.nearest[i])
             self._is_near[i], self._far_since[i] = True, None
-            event = None if was_near else ObstacleEvent("near", name, t, distance, sensor)
-            return SectorState(name, NEAR, distance, sensor), event
+            self._near_by[i] = warning | silent
+            event = (
+                None if was_near else ObstacleEvent("near", name, t, distance, nearest.sensor)
+            )
+            return SectorState(name, NEAR, distance, nearest.sensor), event
+        if silent or not (hits or self._is_free(i, scans)):
+            self._is_near[i], self._far_since[i] = False, None
+            self._near_by[i] = silent
+            return SectorState(name, UNKNOWN), ObstacleEvent("lost", name, t) if was_near else None
+        if hits:
+            bound, found = hits[0]
+            state = SectorState(name, OBSTACLE, float(found.nearest[i]), found.sensor)
+        else:
+            bound, state = float("inf"), SectorState(name, CLEAR)
         if was_near and not self._has_cleared(i, bound, t):
-            return SectorState(name, NEAR, distance, sensor), None
+            return SectorState(name, NEAR, state.distance, state.sensor), None
         self._is_near[i], self._far_since[i] = False, None
-        event = ObstacleEvent("cleared", name, t, distance, sensor) if was_near else None
-        return SectorState(name, state, distance, sensor), event
+        self._near_by[i] = set()
+        event = (
+            ObstacleEvent("cleared", name, t, state.distance, state.sensor) if was_near else None
+        )
+        return state, event
+
+    def _is_free(self, i: int, scans: list[Scan]) -> bool:
+        if not scans or any(s.doubtful[i] for s in scans):
+            return False
+        free = np.any([s.free[i] for s in scans], axis=0)
+        return bool(free.mean() >= config.SPATIAL_CLEAR_COVERAGE)
 
     def _has_cleared(self, i: int, bound: float, t: float) -> bool:
         if bound < self._near * config.SPATIAL_CLEAR_FACTOR:
@@ -144,20 +197,38 @@ class ObstacleMap:
         return t - since >= config.SPATIAL_CLEAR_SECONDS
 
 
-def _scan(reading: RangeReading) -> _Scan:
-    points = reading.points
-    distance = np.hypot(points[:, 0], points[:, 1])
-    slices = _slice_of(np.arctan2(points[:, 1], points[:, 0]))
-    counts = np.bincount(slices, minlength=len(SECTOR_NAMES) * _SLICES) + np.bincount(
-        _slice_of(reading.seen_bearings), minlength=len(SECTOR_NAMES) * _SLICES
-    )
+def _reduce(reading: RangeReading, free_beyond: float, footprint: Footprint) -> Scan:
+    sectors, slices = len(SECTOR_NAMES), len(SECTOR_NAMES) * _SLICES
+    distance, where = _polar(reading.points, footprint)
+    passed_distance, passed_where = _polar(reading.passed, footprint)
+
     in_range = distance <= config.SPATIAL_MAX_RANGE_METRES
-    nearest = np.full(len(SECTOR_NAMES), np.inf)
-    for i in range(len(SECTOR_NAMES)):
-        here = distance[in_range & (slices // _SLICES == i)]
+    nearest = np.full(sectors, np.inf)
+    doubtful = np.zeros(sectors, dtype=bool)
+    for i in range(sectors):
+        here = distance[in_range & (where // _SLICES == i)]
         if len(here) >= reading.min_points:
             nearest[i] = np.partition(here, reading.min_points - 1)[reading.min_points - 1]
-    return _Scan(reading, nearest, (counts > 0).reshape(len(SECTOR_NAMES), _SLICES))
+        doubtful[i] = 0 < len(here) < reading.min_points
+
+    # How far each slice was seen: to the furthest surface, or without limit.
+    reach = np.zeros(slices)
+    np.maximum.at(reach, where, distance)
+    np.maximum.at(reach, passed_where, passed_distance)
+    reach[_slice_of(reading.open_bearings)] = np.inf
+    free = reach > free_beyond
+    free[_slice_of(reading.unsure_bearings)] = False
+    return Scan(
+        reading.sensor, reading.t, reading.relative_error, reading.valid_for,
+        nearest, free.reshape(sectors, _SLICES), doubtful,
+    )
+
+
+def _polar(points: np.ndarray, footprint: Footprint) -> tuple[np.ndarray, np.ndarray]:
+    """Distance from the vehicle's edge, and slice number, of each point."""
+    bearings = np.arctan2(points[:, 1], points[:, 0])
+    distance = np.hypot(points[:, 0], points[:, 1]) - footprint.edge(bearings)
+    return np.maximum(distance, 0.0), _slice_of(bearings)
 
 
 def _slice_of(bearings: np.ndarray) -> np.ndarray:

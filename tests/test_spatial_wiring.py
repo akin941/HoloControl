@@ -2,8 +2,9 @@
 
 from __future__ import annotations
 
+import json
 import logging
-import math
+import time
 from pathlib import Path
 
 import cv2
@@ -24,7 +25,12 @@ from holocontrol.app.spatial_runtime import (
 from holocontrol.capabilities import Capability, CapabilitySet
 from holocontrol.environment import Box, Detection, EnvironmentObject
 from holocontrol.server.page import PAGE_HTML
-from holocontrol.spatial.calibration import CalibrationError, load_scales, save_scale
+from holocontrol.spatial.calibration import (
+    CalibrationError,
+    CameraCalibration,
+    load_calibrations,
+    save_calibration,
+)
 from holocontrol.spatial.obstacles import ObstacleEvent, ObstacleSnapshot, SectorState
 from holocontrol.spatial.rig import default_rig, load_rig
 from holocontrol.vision.debug_view import DebugView
@@ -139,7 +145,7 @@ def _messages(caplog):
 
 
 def test_a_calibrated_run_reports_the_obstacle(monkeypatch, tmp_path, caplog):
-    save_scale(loop.distance_calibration_path(), "main", 0.5)
+    save_calibration(loop.distance_calibration_path(), "main", CameraCalibration(0.5, 0))
     with caplog.at_level(logging.INFO):
         assert _run(monkeypatch, tmp_path, _Wall, spatial=True) == 0
     assert "sensor main: ok" in _messages(caplog)
@@ -170,7 +176,7 @@ def test_the_example_rig_reports_the_recorded_lidar(monkeypatch, tmp_path, caplo
 
 
 def test_a_failure_switches_it_off_and_the_run_continues(monkeypatch, tmp_path, capsys):
-    save_scale(loop.distance_calibration_path(), "main", 0.5)
+    save_calibration(loop.distance_calibration_path(), "main", CameraCalibration(0.5, 0))
     attempts = []
 
     def broken():
@@ -182,8 +188,54 @@ def test_a_failure_switches_it_off_and_the_run_continues(monkeypatch, tmp_path, 
     assert "onnxruntime is not installed" in capsys.readouterr().err
 
 
+def test_when_the_main_camera_freezes_the_other_sensors_go_on(monkeypatch, tmp_path, caplog):
+    """The lidar must still be read, and old camera distances must expire."""
+
+    class FreezingCamera:
+        def __init__(self, device):
+            self.started = self.last = None
+
+        def latest(self):
+            now = time.monotonic()
+            self.started = self.started or now
+            if now - self.started > 3.2:
+                raise KeyboardInterrupt
+            if self.last is None or (now - self.started < 0.3 and now - self.last[1] > 0.03):
+                sequence = self.last[2] + 1 if self.last else 1
+                self.last = (np.zeros((48, 64, 3), dtype=np.uint8), now, sequence)
+            return self.last
+
+        def close(self):
+            pass
+
+    (tmp_path / "late.jsonl").write_text(
+        "\n".join(
+            json.dumps({"t": i / 10, "kind": "distance", "distance": 5.0 if i < 10 else 0.5})
+            for i in range(40)
+        )
+    )
+    rig_file = tmp_path / "rig.toml"
+    rig_file.write_text(
+        '[[sensor]]\nname="main"\ntype="camera"\nz=1\n'
+        '[[sensor]]\nname="late"\ntype="replay"\npath="late.jsonl"\nz=0.5\nyaw_deg=180\n'
+    )
+    save_calibration(loop.distance_calibration_path(), "main", CameraCalibration(0.5, 0))
+    monkeypatch.setattr(loop, "Camera", FreezingCamera)
+    monkeypatch.setattr(loop, "HandTracker", _NoHands)
+    monkeypatch.setattr(spatial_runtime, "_fetch_default_model", lambda: None)
+    monkeypatch.setattr(spatial_runtime, "_load_default_estimator", _Wall)
+    with caplog.at_level(logging.INFO):
+        loop.run_loop(
+            0, mirror_preview=True, gesture_debug=False, headless=True, hud=False,
+            spatial=True, rig=load_rig(rig_file).with_main_device(0),
+        )
+    messages = _messages(caplog)
+    assert any(m.startswith("obstacle behind ~0.5 m (late)") for m in messages)
+    assert "sensor main: stale" in messages
+
+
 def test_without_the_flag_nothing_is_loaded(monkeypatch, tmp_path):
-    save_scale(loop.distance_calibration_path(), "main", 0.5)
+    save_calibration(loop.distance_calibration_path(), "main", CameraCalibration(0.5, 0))
 
     def forbidden():
         raise AssertionError("must not load")
@@ -276,7 +328,8 @@ def test_a_whole_calibration_saves_the_scale(monkeypatch, capsys):
     monkeypatch.setattr(depth_estimator, "DepthEstimator", Estimator)
     monkeypatch.setattr(object_detector, "ObjectDetector", Detector)
     monkeypatch.setattr(calibration_cli.time, "sleep", lambda s: None)
-    assert calibration_cli.run_distance_calibrate(default_rig(), "", main_device=0) == 0
-    scales = load_scales(calibration_cli.distance_calibration_path())
-    assert scales["main"] == pytest.approx(1 / 1.6, abs=1e-3)
-    assert not math.isnan(scales["main"])
+    assert calibration_cli.run_distance_calibrate(default_rig(), "", main_device=2) == 0
+    saved = load_calibrations(calibration_cli.distance_calibration_path())["main"]
+    assert saved.scale == pytest.approx(1 / 1.6, abs=1e-3)
+    assert saved.device == 2
+    assert "check it" in capsys.readouterr().out

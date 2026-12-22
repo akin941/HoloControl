@@ -9,6 +9,8 @@
 near_metres = 1.5     # nearer than this is "near"
 min_height = 0.3      # lower than this is floor ...
 max_height = 1.8      # ... and higher than this passes over the vehicle
+# length = 0.6        # the vehicle's size: distances count from its edge
+# width = 0.4
 
 [[sensor]]
 name = "main"         # also the name its calibration is saved under
@@ -17,7 +19,7 @@ type = "camera"
 hfov_deg = 65         # horizontal field of view
 x = 0.0
 y = 0.0
-z = 1.0               # height above the ground
+z = 1.0               # height above the ground; every sensor needs it
 yaw_deg = 0           # positive turns left; 180 looks backwards
 pitch_deg = 0         # positive looks up
 roll_deg = 0          # positive leans right

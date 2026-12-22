@@ -838,8 +838,10 @@ SPATIAL_MAX_HEIGHT_METRES: float = 1.8
 # a few stray pixels are not an obstacle.
 SPATIAL_CAMERA_SUPPORT: float = 0.01
 
-# Share of a direction that must be seen before it may be called clear.
-SPATIAL_CLEAR_COVERAGE: float = 0.5
+# Share of a direction that must be seen to be free before it may be called
+# clear. It is counted in nine 5-degree slices, so this allows one unseen slice:
+# 9 cm wide at 1 m. A single bad lidar ray must not hide the whole direction.
+SPATIAL_CLEAR_COVERAGE: float = 0.85
 
 # Used for the main camera when no rig file describes it. GUESSES: neither has
 # been measured on the owner's camera. A wrong field of view shifts directions,

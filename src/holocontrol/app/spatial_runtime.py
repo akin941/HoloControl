@@ -5,9 +5,9 @@ Two speeds meet here:
 - **Cameras** need the depth model, which outlasts a camera frame. They are
   opened, read and turned into readings on the worker thread (``background``),
   one camera per run, in turn.
-- **Other sensors** already deliver distances. The worker opens them, because
-  connecting can be slow, and hands them over; the loop then reads them on
-  every frame, so a lidar never waits for the depth model.
+- **Other sensors** already deliver distances. Each gets a thread of its own
+  (``_Feed``), so a lidar never waits for the depth model, and a driver that
+  hangs never holds up the frame loop.
 
 One sensor failing is reported and leaves the others running.
 """
@@ -16,8 +16,11 @@ from __future__ import annotations
 
 import contextlib
 import logging
+import threading
+import time
+from collections import deque
 from collections.abc import Callable, Iterable
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Any, Protocol
 
 import numpy as np
@@ -30,6 +33,7 @@ from holocontrol.spatial.obstacles import (
     ObstacleEvent,
     ObstacleMap,
     ObstacleSnapshot,
+    Scan,
     SectorState,
 )
 from holocontrol.spatial.readings import RangeReading, from_depth_map
@@ -46,6 +50,9 @@ UNCALIBRATED = "uncalibrated"
 # Depth is thinned to every 4th pixel each way before it becomes points; the
 # map needs thousands of points, not tens of thousands.
 _STRIDE = 4
+
+# How often each sensor thread asks its driver for news.
+_SENSOR_POLL_SECONDS = 0.02
 
 
 class Estimator(Protocol):
@@ -135,10 +142,70 @@ class _Round:
     """What one worker run hands to the loop."""
 
     failures: dict[str, str]
-    range_sensors: dict[str, RangeSensor]
-    reading: RangeReading | None = None
+    feeds: dict[str, _Feed]
+    scan: Scan | None = None
     main_depth: np.ndarray | None = None
     """Calibrated depth of the main camera, when this run was its turn."""
+
+
+class _Feed:
+    """One lidar or distance sensor, read on its own thread.
+
+    ``threaded=False`` reads it inside ``take`` instead, for recorded sources:
+    the recording's clock is not the wall clock, and results must repeat.
+    """
+
+    def __init__(
+        self, sensor: RangeSensor, reduce: Callable[[RangeReading], Scan], *, threaded: bool
+    ) -> None:
+        self._sensor = sensor
+        self._reduce = reduce
+        self._lock = threading.Lock()
+        self._scans: deque[Scan] = deque(maxlen=16)
+        self._error: Exception | None = None
+        self._stop = threading.Event()
+        self._thread: threading.Thread | None = None
+        if threaded:
+            self._thread = threading.Thread(
+                target=self._run, name="holocontrol-sensor", daemon=True
+            )
+            self._thread.start()
+
+    def _run(self) -> None:
+        try:
+            while not self._stop.wait(_SENSOR_POLL_SECONDS):
+                self._read(time.monotonic())
+        except Exception as exc:
+            with self._lock:
+                self._error = exc
+        finally:
+            with contextlib.suppress(Exception):
+                self._sensor.close()
+
+    def _read(self, t: float) -> None:
+        for reading in self._sensor.poll(t):
+            scan = self._reduce(reading)
+            with self._lock:
+                self._scans.append(scan)
+
+    def take(self, t: float) -> list[Scan]:
+        """New scans; raises what the sensor raised. Never waits for a device."""
+        if self._thread is None:
+            self._read(t)
+        with self._lock:
+            scans = list(self._scans)
+            self._scans.clear()
+            if self._error is not None:
+                raise self._error
+        return scans
+
+    def close(self) -> None:
+        """Called on the worker, which may wait for a slow driver."""
+        self._stop.set()
+        if self._thread is None:
+            self._sensor.close()
+        else:
+            self._thread.join(timeout=5.0)
 
 
 def _fetch_default_model() -> None:
@@ -149,9 +216,9 @@ def _fetch_default_model() -> None:
 
 
 def _load_default_estimator() -> Estimator:
-    from holocontrol.vision.depth_estimator import DepthEstimator
+    from holocontrol.vision.depth_process import DepthProcess
 
-    return DepthEstimator()
+    return DepthProcess()
 
 
 def _open_camera(device: int) -> ExtraCamera:
@@ -170,14 +237,20 @@ class _RigProcessor:
         estimator_factory: Callable[[], Estimator],
         open_camera: Callable[[int], ExtraCamera],
         model_error: Exception | None,
+        cancelled: Callable[[], bool],
+        *,
+        threaded: bool,
     ) -> None:
+        self._cancelled = cancelled
+        self._threaded = threaded
+        self._reduce = ObstacleMap(rig.near_metres, rig.footprint).reduce
         self._scales = scales
         self._band = rig.band
         self._estimator: Estimator | None = None
         self._failures: dict[str, str] = {}
         self._extra: dict[str, ExtraCamera] = {}
         self._seen: dict[str, int] = {}
-        self._range_sensors: dict[str, RangeSensor] = {}
+        self._feeds: dict[str, _Feed] = {}
         self._main = rig.cameras[0].name if rig.cameras else None
         self._cameras = [c for c in rig.cameras if c.name in scales]
         self._turn = 0
@@ -195,52 +268,68 @@ class _RigProcessor:
         model_error: Exception | None,
     ) -> None:
         for sensor in rig.sensors:
+            self._stop_if_cancelled()
             try:
-                self._range_sensors[sensor.name] = open_sensor(sensor, rig)
+                self._feeds[sensor.name] = _Feed(
+                    open_sensor(sensor, rig), self._reduce, threaded=self._threaded
+                )
             except Exception as exc:
                 self._fail(sensor.name, exc)
         if self._cameras:
+            self._stop_if_cancelled()
             try:
                 if model_error is not None:
                     raise model_error
                 self._estimator = estimator_factory()
             except Exception as exc:
-                if not self._range_sensors:
+                if not self._feeds:
                     raise  # nothing at all would work
                 self._fail_all_cameras(exc)
         for camera in list(self._cameras):
             if camera.name == self._main or camera.device is None:
                 continue
+            self._stop_if_cancelled()  # never open a camera after "off"
             try:
                 self._extra[camera.name] = open_camera(camera.device)
             except Exception as exc:
-                self._fail(camera.name, exc)
-                self._cameras.remove(camera)
+                self._drop_camera(camera, exc)
+
+    def _stop_if_cancelled(self) -> None:
+        if self._cancelled():
+            raise RuntimeError("switched off while starting")
 
     def process(self, frame_bgr: np.ndarray, t: float) -> _Round:
-        reading = main_depth = None
+        scan = main_depth = None
         picked = self._next_camera(frame_bgr, t)
         if picked is not None and self._estimator is not None:
             camera, frame, frame_t = picked
             try:
-                depth = self._estimator.estimate(frame) * self._scales[camera.name]
+                raw = self._estimator.estimate(frame)
             except Exception as exc:
-                if not self._range_sensors:
-                    raise
+                if not self._feeds:
+                    raise  # nothing else is running: report it as a whole
                 self._fail_all_cameras(exc)
             else:
-                reading = from_depth_map(
-                    camera.name, frame_t,
-                    depth[_STRIDE // 2 :: _STRIDE, _STRIDE // 2 :: _STRIDE],
-                    camera.view, camera.mount, self._band,
-                    valid_for=max(
-                        config.SPATIAL_CAMERA_VALID_SECONDS,
-                        2.0 * config.SPATIAL_DEPTH_INTERVAL_SECONDS * len(self._cameras),
-                    ),
-                )
-                if camera.name == self._main:
-                    main_depth = depth
-        return _Round(dict(self._failures), dict(self._range_sensors), reading, main_depth)
+                try:
+                    depth = raw * self._scales[camera.name]
+                    scan = self._to_scan(camera, depth, frame_t)
+                    main_depth = depth if camera.name == self._main else None
+                except Exception as exc:
+                    self._drop_camera(camera, exc)
+        return _Round(dict(self._failures), dict(self._feeds), scan, main_depth)
+
+    def _to_scan(self, camera: CameraConfig, depth: np.ndarray, t: float) -> Scan:
+        thinned = depth[_STRIDE // 2 :: _STRIDE, _STRIDE // 2 :: _STRIDE]
+        valid_for = max(
+            config.SPATIAL_CAMERA_VALID_SECONDS,
+            2.0 * config.SPATIAL_DEPTH_INTERVAL_SECONDS * len(self._cameras),
+        )
+        return self._reduce(
+            from_depth_map(
+                camera.name, t, thinned, camera.view, camera.mount, self._band,
+                valid_for=valid_for,
+            )
+        )
 
     def _next_camera(
         self, main_frame: np.ndarray, t: float
@@ -251,11 +340,19 @@ class _RigProcessor:
             self._turn += 1
             if camera.name == self._main:
                 return camera, main_frame, t
-            frame, frame_t, sequence = self._extra[camera.name].latest()
+            try:
+                frame, frame_t, sequence = self._extra[camera.name].latest()
+            except Exception as exc:
+                self._drop_camera(camera, exc)
+                return None  # the others get their turn on the next run
             if frame is not None and sequence != self._seen.get(camera.name):
                 self._seen[camera.name] = sequence
                 return camera, frame, frame_t
         return None
+
+    def _drop_camera(self, camera: CameraConfig, exc: Exception) -> None:
+        self._fail(camera.name, exc)
+        self._cameras = [c for c in self._cameras if c.name != camera.name]
 
     def _fail(self, name: str, exc: Exception) -> None:
         logger.error("sensor %s failed", name, exc_info=exc)
@@ -267,7 +364,7 @@ class _RigProcessor:
         self._cameras = []
 
     def close(self) -> None:
-        for device in (self._estimator, *self._extra.values(), *self._range_sensors.values()):
+        for device in (self._estimator, *self._extra.values(), *self._feeds.values()):
             if device is not None:
                 with contextlib.suppress(Exception):
                     device.close()
@@ -286,10 +383,13 @@ class SpatialRuntime:
         *,
         estimator_factory: Callable[[], Estimator] | None = None,
         open_camera: Callable[[int], ExtraCamera] | None = None,
+        uncalibrated: dict[str, str] | None = None,
         synchronous: bool = False,
     ) -> None:
-        """``scales``: camera name to calibration. ``open_camera`` opens the
-        cameras after the first; the first one's frames come from ``submit``."""
+        """``scales``: camera name to calibration; ``uncalibrated``: why each
+        other camera has none. ``open_camera`` opens the cameras after the
+        first; the first one's frames come from ``submit``."""
+        self._uncalibrated = uncalibrated or {}
         self._rig = rig
         self._scales = scales
         calibrated = any(c.name in scales for c in rig.cameras)
@@ -305,10 +405,12 @@ class SpatialRuntime:
                 except Exception as exc:  # the other sensors may still work
                     model_error.append(exc)
 
-        def build() -> _RigProcessor:
+        def build(cancelled: Callable[[], bool]) -> _RigProcessor:
             return _RigProcessor(
                 rig, scales, factory, open_camera or _open_camera,
                 model_error[0] if model_error else None,
+                cancelled,
+                threaded=not synchronous,
             )
 
         self._background: BackgroundRuntime[_Round] = BackgroundRuntime(
@@ -321,52 +423,61 @@ class SpatialRuntime:
         self._reset()
 
     def _reset(self) -> None:
-        self._map = ObstacleMap(self._rig.near_metres)
+        self._map = ObstacleMap(self._rig.near_metres, self._rig.footprint)
         self._failures: dict[str, str] = {}
-        self._range_sensors: dict[str, RangeSensor] = {}
+        self._feeds: dict[str, _Feed] = {}
         self._valid_until: dict[str, float] = {}
         self._main_depth: tuple[np.ndarray, float] | None = None
+        self._last_poll: float | None = None
 
     def set_enabled(self, enabled: bool) -> None:
         """Start or stop. Safe to call on every frame with the wanted state."""
         if not enabled:
-            self._reset()  # before the worker closes the sensors it lent us
+            self._reset()
         self._background.set_enabled(enabled)
 
     def submit(self, frame_bgr: np.ndarray, t: float) -> None:
         self._background.submit(frame_bgr, t)
 
     def poll(self, t: float) -> SpatialView:
+        if self._last_poll is not None and 0.0 < self._last_poll - t < 1.0:
+            # Frames carry their capture time, so one can be a moment older
+            # than the last poll. Only a larger step back is a restart.
+            t = self._last_poll
+        self._last_poll = t
         view = self._background.poll()
         if view.status in (OFF, FAILED):
             self._reset()
             return SpatialView(view.status, error=view.error)
         for result in view.results:
-            for name, sensor in result.range_sensors.items():
+            for name, feed in result.feeds.items():
                 if name not in self._failures:
-                    self._range_sensors[name] = sensor
+                    self._feeds[name] = feed
             self._failures.update(result.failures)
-            if result.reading is not None:
-                self._take(result.reading)
+            if result.scan is not None:
+                self._take(result.scan, t)
                 if result.main_depth is not None:
-                    self._main_depth = (result.main_depth, result.reading.t)
-        for name, sensor in list(self._range_sensors.items()):
+                    self._main_depth = (result.main_depth, result.scan.t)
+        for name, feed in list(self._feeds.items()):
             try:
-                for reading in sensor.poll(t):
-                    self._take(reading)
+                for scan in feed.take(t):
+                    self._take(scan, t)
             except Exception as exc:
                 logger.error("sensor %s failed", name, exc_info=exc)
                 self._failures[name] = str(exc)
-                del self._range_sensors[name]
+                del self._feeds[name]
         for name in self._failures:
             self._map.remove(name)
         return SpatialView(
             view.status, self._map.evaluate(t), self._health(t), "", view.process_ms
         )
 
-    def _take(self, reading: RangeReading) -> None:
-        self._map.add(reading)
-        self._valid_until[reading.sensor] = reading.t + reading.valid_for
+    def _take(self, scan: Scan, t: float) -> None:
+        if scan.t > t:
+            # Read just after this camera frame was taken: as new as it gets.
+            scan = replace(scan, t=t)
+        self._map.add(scan)
+        self._valid_until[scan.sensor] = scan.t + scan.valid_for
 
     def _health(self, t: float) -> tuple[SensorHealth, ...]:
         entries = [(c.name, CAMERA) for c in self._rig.cameras]
@@ -378,7 +489,8 @@ class SpatialRuntime:
             return SensorHealth(name, kind, FAILED, self._failures[name])
         if kind == CAMERA and name not in self._scales:
             return SensorHealth(
-                name, kind, UNCALIBRATED, f"run holocontrol --distance-calibrate {name}"
+                name, kind, UNCALIBRATED,
+                self._uncalibrated.get(name, f"run holocontrol --distance-calibrate {name}"),
             )
         until = self._valid_until.get(name)
         if until is None:

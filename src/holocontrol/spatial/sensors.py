@@ -10,9 +10,9 @@ register it; nothing else changes:
 
     register_sensor_type("my_lidar", MyLidar)
 
-``poll`` runs in the frame loop, so it must return at once: a driver reads its
-device on its own thread and hands over what has arrived. It stamps readings
-with the caller's ``t`` or earlier.
+Each sensor is opened, polled and closed on threads of its own, away from the
+frame loop. A ``poll`` that waits for its device only makes that one sensor go
+stale. It stamps readings with the caller's ``t`` or earlier.
 """
 
 from __future__ import annotations
@@ -36,7 +36,7 @@ from holocontrol.spatial.rig import Rig, RigError, SensorConfig
 
 class RangeSensor(Protocol):
     def poll(self, t: float) -> list[RangeReading]:
-        """Readings that arrived since the last call. Never waits."""
+        """Readings that arrived since the last call."""
         ...
 
     def close(self) -> None: ...

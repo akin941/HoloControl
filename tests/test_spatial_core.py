@@ -11,7 +11,7 @@ import pytest
 
 from holocontrol import config
 from holocontrol.spatial.frames import CameraView, HeightBand, Mount
-from holocontrol.spatial.obstacles import SECTOR_NAMES, ObstacleMap
+from holocontrol.spatial.obstacles import SECTOR_NAMES, Footprint, ObstacleMap
 from holocontrol.spatial.readings import (
     from_depth_map,
     from_distance,
@@ -169,12 +169,107 @@ def test_a_distance_sensor_covers_only_its_beam():
 def test_a_narrow_beam_cannot_declare_a_whole_direction_clear():
     def ahead(*yaws):
         readings = [
-            from_distance(f"s{yaw}", 0.0, None, Mount(yaw_deg=yaw), beam_deg=15) for yaw in yaws
+            from_distance(f"s{yaw}", 0.0, None, Mount(yaw_deg=yaw), beam_deg=25) for yaw in yaws
         ]
         return _state(_evaluate(*readings), "ahead").state
 
     assert ahead(0) == "unknown"
-    assert ahead(-10, 10) == "clear"  # two sensors cover it together
+    assert ahead(-11, 11) == "clear"  # two sensors cover it together
+
+
+# -- "clear" has to be earned ---------------------------------------------------
+
+
+@pytest.mark.parametrize("value", [-math.inf, 0.0, -1.0, math.nan])
+def test_a_distance_sensor_that_could_not_measure_is_not_clear(value):
+    reading = from_distance("sonar", 0.0, value, Mount(), beam_deg=60)
+    assert _state(_evaluate(reading), "ahead").state == "unknown"
+
+
+def test_a_single_near_return_is_not_an_obstacle_but_not_clear_either():
+    ranges = [math.inf] * 360
+    ranges[0] = 0.4
+    assert _state(_evaluate(_lidar(ranges)), "ahead").state == "unknown"
+    assert _state(_evaluate(_lidar(ranges)), "left").state == "clear"
+
+
+def test_a_few_near_cloud_points_or_a_thin_pole_are_not_clear():
+    far = np.stack([np.full(400, 9.9), np.linspace(-6, 6, 400), np.zeros(400)], axis=1)
+    near = np.array([[0.4, 0.0, 1.0]] * 4)
+    cloud = from_point_cloud("cloud", 0.0, np.concatenate([far, near]), Mount(), BAND)
+    assert _state(_evaluate(cloud), "ahead").state == "unknown"
+    depth = np.full((63, 84), 50.0)
+    depth[:, 42][:45] = 0.5
+    camera = from_depth_map("cam", 0.0, depth, VIEW, CAM, BAND)
+    assert _state(_evaluate(camera), "ahead").state == "unknown"
+
+
+def test_failed_rays_in_the_middle_are_not_clear():
+    ranges = [math.inf] * 360
+    for d in range(-10, 10):
+        ranges[d] = 0.0
+    assert _state(_evaluate(_lidar(ranges)), "ahead").state == "unknown"
+    mostly_bad = [math.inf if d % 9 == 0 else math.nan for d in range(360)]
+    assert {s.state for s in _evaluate(_lidar(mostly_bad)).sectors} == {"unknown"}
+
+
+def test_one_failed_ray_does_not_hide_a_whole_direction():
+    ranges = [math.inf] * 360
+    ranges[3] = math.nan
+    assert _state(_evaluate(_lidar(ranges)), "ahead").state == "clear"
+
+
+def test_a_half_seen_direction_is_not_clear():
+    depth = np.full((63, 84), 50.0)
+    snapshot = _evaluate(from_depth_map("cam", 0.0, depth, CameraView(90.0), CAM, BAND))
+    assert _state(snapshot, "ahead").state == "clear"
+    assert _state(snapshot, "ahead-left").state == "unknown"
+
+
+def test_seeing_only_the_floor_at_ones_feet_is_not_clear():
+    # Looking steeply down, everything visible is floor less than 1 m away.
+    depth = np.full((63, 84), 1.0)
+    mount = Mount(z=1.0, pitch_deg=-80)
+    assert {
+        s.state for s in _evaluate(from_depth_map("cam", 0.0, depth, VIEW, mount, BAND)).sectors
+    } == {"unknown"}
+
+
+def test_a_silent_sensors_obstacle_is_not_cleared_by_one_that_cannot_see_it():
+    world, events = ObstacleMap(), []
+    for i in range(60):
+        t = i * 0.1
+        if i < 10 or i >= 45:  # the camera sees a table top the lidar passes under
+            world.add(from_depth_map("cam", t, np.full((63, 84), 0.8 if i < 10 else 50.0), VIEW, CAM, BAND))
+        world.add(_lidar([math.inf] * 360, t=t))
+        snapshot = world.evaluate(t)
+        events += [e.kind for e in snapshot.events if e.sector == "ahead"]
+        if i == 40:
+            assert _state(snapshot, "ahead").state == "unknown"
+    assert events == ["near", "lost"]
+    assert _state(snapshot, "ahead").state == "clear"  # the camera came back and looked
+
+
+def test_a_removed_sensors_obstacle_stays_unknown():
+    world = ObstacleMap()
+    world.add(from_distance("sonar", 0.0, 0.5, Mount()))
+    world.evaluate(0.0)
+    world.remove("sonar")
+    world.add(_lidar([math.inf] * 360, t=0.1))
+    assert _state(world.evaluate(0.1), "ahead").state == "unknown"
+
+
+def test_an_obstacle_that_gets_too_close_to_measure_is_lost_not_cleared():
+    assert _events([1.0, 0.5] + [0.0] * 30) == [("near", "ahead"), ("lost", "ahead")]
+
+
+def test_distances_are_measured_from_the_vehicles_edge():
+    world = ObstacleMap(footprint=Footprint(length=4.0, width=2.0))
+    world.add(from_distance("bumper", 0.0, 0.3, Mount(x=2.0)))
+    ahead = _state(world.evaluate(0.0), "ahead")
+    assert ahead.state == "near" and ahead.distance == pytest.approx(0.3, abs=0.05)
+    world.add(from_distance("side", 0.0, 0.3, Mount(y=1.0, yaw_deg=90)))
+    assert _state(world.evaluate(0.0), "left").distance == pytest.approx(0.3, abs=0.05)
 
 
 # -- fusion --------------------------------------------------------------------

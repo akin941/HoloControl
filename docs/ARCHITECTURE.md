@@ -148,9 +148,9 @@ result, unless real mouse output is on. Nothing flows into `Session` or `RealOut
 ## 7. Spatial perception (distance and obstacles)
 
 ```
-main camera frame ──▶ worker thread ─ depth model ─ x calibration ─┐
-extra cameras ───────▶ (one per run, in turn)                       ├▶ RangeReading ─▶ ObstacleMap ─▶ 8 sectors, events
-lidar, distance sensors ──▶ polled by the loop on every frame ──────┘
+main camera frame ──▶ worker thread ⇄ depth process ─ x calibration ─┐
+extra cameras ───────▶ (one per run, in turn)                         ├▶ RangeReading ─▶ ObstacleMap ─▶ 8 sectors, events
+lidar, distance sensors ──▶ one thread each ──────────────────────────┘
 ```
 
 - `spatial/` is pure and never asks what a reading came from. `frames.py`: the
@@ -159,6 +159,8 @@ lidar, distance sensors ──▶ polled by the loop on every frame ────
   `rig.py`: the sensor list. `sensors.py`: the adapter interface and registry.
 - **To add a sensor:** a class with `poll(t)` and `close()`, one
   `register_sensor_type` call, one block in the rig file.
+- `vision/depth_process.py` runs the depth model in a child process, because
+  building it would freeze every thread of this one for about 0.28 s.
 - `app/background.py` is the worker shared with environment perception: the
   frame loop never waits for a model, a download or a device.
 - Later consumers (the vehicle layer, an occupancy grid) read `RangeReading` or

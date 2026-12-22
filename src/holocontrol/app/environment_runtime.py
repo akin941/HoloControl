@@ -130,7 +130,7 @@ class EnvironmentRuntime:
         factory = detector_factory
         self._background = BackgroundRuntime(
             "environment perception",
-            lambda: _TrackedDetector(factory()),
+            lambda cancelled: _TrackedDetector(factory()),
             interval=config.ENVIRONMENT_DETECT_INTERVAL_SECONDS,
             prepare=prepare,
             synchronous=synchronous,

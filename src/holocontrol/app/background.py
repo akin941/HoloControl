@@ -7,7 +7,9 @@ and no method the loop calls waits for them or raises.
 
 One stall remains: while a model is being built, native code can hold Python's
 global lock. For the MediaPipe object detector, measured on 4 cloud CPU cores,
-that pauses the loop once per switch-on for 47-72 ms, about two frames.
+that pauses the loop once per switch-on for 47-72 ms, about two frames. The
+depth model would hold it for 0.3 s, so it runs in its own process
+(``vision/depth_process.py``).
 
 Nothing queues: a frame offered while the worker is busy is skipped.
 
@@ -64,7 +66,7 @@ class BackgroundRuntime[ResultT]:
     def __init__(
         self,
         label: str,
-        factory: Callable[[], Processor[ResultT]],
+        factory: Callable[[Callable[[], bool]], Processor[ResultT]],
         *,
         interval: float,
         prepare: Callable[[], None] | None = None,
@@ -72,7 +74,9 @@ class BackgroundRuntime[ResultT]:
     ) -> None:
         """``label`` starts every error message. ``prepare`` does the slow part
         of loading (the download), so that a switch turned off meanwhile never
-        goes on to build the model. ``interval`` is seconds between runs."""
+        goes on to build the model. ``factory`` is given a function that says
+        whether it has been switched off meanwhile; it may then raise anything.
+        ``interval`` is seconds between runs."""
         self._label = label
         self._factory = factory
         self._interval = interval
@@ -80,6 +84,7 @@ class BackgroundRuntime[ResultT]:
         self._synchronous = synchronous
         self._worker: _Worker[ResultT] | None = None
         self._start_error = ""
+        self._previous: threading.Thread | None = None
 
     def set_enabled(self, enabled: bool) -> None:
         """Start or stop. Safe to call on every frame with the wanted state."""
@@ -90,7 +95,9 @@ class BackgroundRuntime[ResultT]:
                 self._worker = _Worker(
                     self._label, self._prepare, self._factory,
                     interval=self._interval, synchronous=self._synchronous,
+                    previous=self._previous,
                 )
+                self._previous = self._worker.thread
             except Exception as exc:  # e.g. the system is out of threads
                 self._start_error = f"{self._label} could not start: {exc}"
                 logger.error(self._start_error, exc_info=exc)
@@ -124,11 +131,13 @@ class _Worker[ResultT]:
         self,
         label: str,
         prepare: Callable[[], None],
-        factory: Callable[[], Processor[ResultT]],
+        factory: Callable[[Callable[[], bool]], Processor[ResultT]],
         *,
         interval: float,
         synchronous: bool,
+        previous: threading.Thread | None,
     ) -> None:
+        self._previous = previous
         self._label = label
         self._prepare = prepare
         self._factory = factory
@@ -146,14 +155,14 @@ class _Worker[ResultT]:
         self._last_t: float | None = None
         # Used only by whichever thread does the processing.
         self._processor: Processor[ResultT] | None = None
-        self._thread: threading.Thread | None = None
+        self.thread: threading.Thread | None = None
         if synchronous:
             self._load()
         else:
-            self._thread = threading.Thread(
+            self.thread = threading.Thread(
                 target=self._run, name=f"holocontrol-{label.replace(' ', '-')}", daemon=True
             )
-            self._thread.start()
+            self.thread.start()
 
     # -- called by the frame loop ------------------------------------------
 
@@ -194,8 +203,8 @@ class _Worker[ResultT]:
             self._close_processor()
 
     def join(self, timeout: float) -> None:
-        if self._thread is not None:
-            self._thread.join(timeout)
+        if self.thread is not None:
+            self.thread.join(timeout)
 
     # -- the processing side -----------------------------------------------
 
@@ -216,17 +225,27 @@ class _Worker[ResultT]:
 
     def _load(self) -> bool:
         try:
+            if self._previous is not None:
+                # Switched off and on again: the earlier worker may still hold
+                # a camera or sensor that this one is about to open.
+                self._previous.join(timeout=30.0)
+                self._previous = None
             self._prepare()
-            with self._cond:
-                if self._stopped:
-                    return False
-            self._processor = self._factory()
+            if self._is_stopped():
+                return False
+            self._processor = self._factory(self._is_stopped)
         except Exception as exc:
+            if self._is_stopped():
+                return False
             self._fail("could not start", exc)
             return False
         with self._cond:
             self._status = RUNNING
         return True
+
+    def _is_stopped(self) -> bool:
+        with self._cond:
+            return self._stopped
 
     def _process_pending(self) -> bool:
         """Process one frame; False when that failed."""

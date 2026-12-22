@@ -239,7 +239,7 @@ def test_switched_off_during_the_download_the_model_is_never_built():
     rt = EnvironmentRuntime(lambda: built.append(1), prepare=prepare)
     rt.set_enabled(True)
     assert downloading.wait(5)
-    thread = rt._background._worker._thread
+    thread = rt._background._worker.thread
     rt.set_enabled(False)
     finish.set()
     thread.join(5)

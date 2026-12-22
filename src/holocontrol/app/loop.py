@@ -15,6 +15,7 @@ import sys
 import threading
 import time
 from collections import deque
+from typing import NoReturn
 
 import numpy as np
 
@@ -47,7 +48,12 @@ from holocontrol.platform import (
     RealCursorDriver,
     ScreenMapper,
 )
-from holocontrol.spatial.calibration import CalibrationError, load_scales
+from holocontrol.spatial.calibration import (
+    CalibrationError,
+    CameraCalibration,
+    load_calibrations,
+    usable_scales,
+)
 from holocontrol.spatial.obstacles import ObstacleEvent
 from holocontrol.spatial.rig import Rig, default_rig
 from holocontrol.stats import LatencyMeter, RateTracker
@@ -186,20 +192,28 @@ def run_loop(
     # environment perception: beside the loop, never into Session.
     from holocontrol.app.spatial_runtime import (
         SpatialRuntime,
+        SpatialView,
         describe_obstacle_event,
         describe_sector,
         spatial_telemetry,
     )
 
     active_rig = rig or default_rig()
-    spatial_scales: dict[str, float] = {}
+    saved_calibrations: dict[str, CameraCalibration] = {}
     try:
-        spatial_scales = load_scales(distance_calibration_path())
+        saved_calibrations = load_calibrations(distance_calibration_path())
     except CalibrationError as exc:
         print(f"warning: {exc}", file=sys.stderr)
+    spatial_scales, uncalibrated = usable_scales(active_rig.cameras, saved_calibrations)
+
+    def _no_live_camera(device: int) -> NoReturn:
+        raise RuntimeError("a live camera cannot join a recorded --source")
+
     spatial_runtime = SpatialRuntime(
         active_rig,
         spatial_scales,
+        uncalibrated=uncalibrated,
+        open_camera=None if source_kind == "camera" else _no_live_camera,
         synchronous=run_inline(
             source_kind, real_output=real_cursor and not real_cursor_dry_run
         ),
@@ -219,6 +233,7 @@ def run_loop(
     metrics = SessionMetrics()
     last_sequence = -1
     prev_frame_t: float | None = None
+    last_silent_update = 0.0
     last_preview_encode_t = 0.0
 
     # -- T21: graceful shutdown on SIGINT/SIGTERM ---------------------------
@@ -552,6 +567,37 @@ def run_loop(
             log_event("server", f"control server failed to start: {exc}", level=logging.ERROR)
             control_httpd = None
 
+    def update_spatial(now: float) -> SpatialView:
+        """Read every sensor and report what changed. Also called while the main
+        camera is silent, so that old distances expire and lidar is still read."""
+        nonlocal spatial_error
+        spatial_view = spatial_runtime.poll(now)
+        if spatial_view.status == FAILED:
+            spatial_error = spatial_view.error
+            print(spatial_error, file=sys.stderr)
+            log_event("spatial", spatial_error, level=logging.ERROR)
+            capabilities.request({Capability.SPATIAL: False})
+        if spatial_view.active:
+            spatial_error = ""
+        else:
+            spatial_recent.clear()
+            spatial_health.clear()
+        for health in spatial_view.sensors:
+            # Once per change, so a dead sensor does not fill the log.
+            if spatial_health.get(health.name) != health.status:
+                spatial_health[health.name] = health.status
+                if health.status != "waiting":
+                    log_event(
+                        "spatial",
+                        f"sensor {health.name}: {health.status}"
+                        + (f" ({health.detail})" if health.detail else ""),
+                        level=logging.INFO if health.status == "ok" else logging.WARNING,
+                    )
+        for obstacle_event in spatial_view.snapshot.events:
+            spatial_recent.append(obstacle_event)
+            log_event("spatial", describe_obstacle_event(obstacle_event))
+        return spatial_view
+
     logger.info("vision + gesture debug loop started")
     exit_code = 0
     # Gesture bench: elapsed time is measured from the first processed frame.
@@ -584,6 +630,22 @@ def run_loop(
                     pass
                 else:
                     time.sleep(0.002)
+                now = time.monotonic()
+                if (
+                    source_kind == "camera"
+                    and prev_frame_t is not None
+                    and now - max(prev_frame_t, last_silent_update) > 0.5
+                    and capabilities.is_enabled(Capability.SPATIAL)
+                ):
+                    last_silent_update = now
+                    silent_view = update_spatial(now)
+                    if control_bridge is not None:
+                        control_bridge.publish_telemetry({
+                            **control_bridge.telemetry(),
+                            "spatial": spatial_telemetry(
+                                silent_view, spatial_recent, now, error=spatial_error
+                            ),
+                        })
                 key = renderer.poll_key()
                 if key in (ord("q"), 27):
                     break
@@ -702,31 +764,7 @@ def run_loop(
 
             spatial_runtime.set_enabled(capabilities.is_enabled(Capability.SPATIAL))
             spatial_runtime.submit(frame, t)
-            spatial_view = spatial_runtime.poll(t)
-            if spatial_view.status == FAILED:
-                spatial_error = spatial_view.error
-                print(spatial_error, file=sys.stderr)
-                log_event("spatial", spatial_error, level=logging.ERROR)
-                capabilities.request({Capability.SPATIAL: False})
-            if spatial_view.active:
-                spatial_error = ""
-            else:
-                spatial_recent.clear()
-                spatial_health.clear()
-            for health in spatial_view.sensors:
-                # Once per change, so a dead sensor does not fill the log.
-                if spatial_health.get(health.name) != health.status:
-                    spatial_health[health.name] = health.status
-                    if health.status != "waiting":
-                        log_event(
-                            "spatial",
-                            f"sensor {health.name}: {health.status}"
-                            + (f" ({health.detail})" if health.detail else ""),
-                            level=logging.INFO if health.status == "ok" else logging.WARNING,
-                        )
-            for obstacle_event in spatial_view.snapshot.events:
-                spatial_recent.append(obstacle_event)
-                log_event("spatial", describe_obstacle_event(obstacle_event))
+            spatial_view = update_spatial(t)
             object_distances = {
                 obj.id: metres
                 for obj in env_view.snapshot.objects

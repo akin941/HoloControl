@@ -28,3 +28,6 @@ traces/
 
 # Local settings
 .claude/settings.local.json
+
+# Recorded example sensor data (numbers only) belongs in the repository.
+!examples/*.jsonl

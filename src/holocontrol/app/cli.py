@@ -524,6 +524,8 @@ def main(argv: list[str] | None = None) -> int:
 
     try:
         rig = load_rig(Path(args.rig)) if args.rig else default_rig()
+        if args.source == "camera":
+            rig = rig.with_main_device(args.device)
     except RigError as exc:
         print(f"error: {exc}", file=sys.stderr)
         sys.exit(2)

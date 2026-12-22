@@ -9,19 +9,21 @@ from __future__ import annotations
 
 import math
 import tomllib
-from dataclasses import dataclass, field, fields
+from dataclasses import dataclass, field, fields, replace
 from pathlib import Path
 from typing import Any
 
 from holocontrol import config
 from holocontrol.spatial.frames import CameraView, HeightBand, Mount
+from holocontrol.spatial.obstacles import Footprint
 
 CAMERA = "camera"
 
 _MOUNT_KEYS = tuple(f.name for f in fields(Mount))
-_VEHICLE_KEYS = ("near_metres", "min_height", "max_height")
+_VEHICLE_KEYS = ("near_metres", "min_height", "max_height", "length", "width")
 
 
+_POINT = Footprint()
 _DEFAULT_BAND = HeightBand(config.SPATIAL_MIN_HEIGHT_METRES, config.SPATIAL_MAX_HEIGHT_METRES)
 
 
@@ -56,8 +58,30 @@ class Rig:
     sensors: tuple[SensorConfig, ...] = ()
     band: HeightBand = _DEFAULT_BAND
     near_metres: float = config.SPATIAL_NEAR_METRES
+    footprint: Footprint = _POINT
     folder: Path = Path()
     """Relative paths in the file start here."""
+
+    def with_main_device(self, device: int) -> Rig:
+        """Fill in the first camera's device; refuses one camera used twice."""
+        cameras = tuple(
+            replace(c, device=device) if c.device is None else c for c in self.cameras
+        )
+        _reject_shared_devices(cameras, "the rig")
+        return replace(self, cameras=cameras)
+
+
+def _reject_shared_devices(cameras: tuple[CameraConfig, ...], where: str) -> None:
+    seen: dict[int, str] = {}
+    for camera in cameras:
+        if camera.device is None:
+            continue
+        if camera.device in seen:
+            raise RigError(
+                f"{where}: cameras {seen[camera.device]!r} and {camera.name!r} "
+                f"use the same device ({camera.device})"
+            )
+        seen[camera.device] = camera.name
 
 
 def default_rig() -> Rig:
@@ -90,6 +114,10 @@ def load_rig(path: Path) -> Rig:
     near = _number(vehicle, "near_metres", config.SPATIAL_NEAR_METRES, f"{path}: [vehicle]")
     if low >= high:
         raise RigError(f"{path}: [vehicle]: min_height must be below max_height")
+    length = _number(vehicle, "length", 0.0, f"{path}: [vehicle]")
+    width = _number(vehicle, "width", 0.0, f"{path}: [vehicle]")
+    if length < 0 or width < 0:
+        raise RigError(f"{path}: [vehicle]: length and width cannot be negative")
     if near <= 0:
         raise RigError(f"{path}: [vehicle]: near_metres must be above 0")
 
@@ -129,10 +157,14 @@ def load_rig(path: Path) -> Rig:
         else:
             known = ", ".join(sorted([CAMERA, *SENSOR_TYPES]))
             raise RigError(f"{where}: unknown type {kind!r} (known: {known})")
-    devices = [c.device for c in cameras if c.device is not None]
-    if len(set(devices)) != len(devices):
-        raise RigError(f"{path}: two cameras use the same device")
-    return Rig(tuple(cameras), tuple(sensors), HeightBand(low, high), near, path.parent)
+        if "z" not in block:
+            # Left at zero, a camera would take what it sees nearby for floor.
+            raise RigError(f"{where} needs z, its height above the ground in metres")
+    _reject_shared_devices(tuple(cameras), str(path))
+    return Rig(
+        tuple(cameras), tuple(sensors), HeightBand(low, high), near,
+        Footprint(length, width), path.parent,
+    )
 
 
 def _table(value: Any, where: str) -> dict[str, Any]:
