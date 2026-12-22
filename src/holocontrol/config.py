@@ -794,3 +794,49 @@ ENVIRONMENT_EXIT_SECONDS: float = 1.5
 
 # Events kept for the overlay and the control page (memory only).
 ENVIRONMENT_RECENT_EVENTS: int = 8
+
+# ------------------------------------------------------------------ #
+# Spatial perception: distance and obstacles (off by default)
+# docs/superpowers/specs/2026-12-22-spatial-perception-design.md
+# ------------------------------------------------------------------ #
+
+# An obstacle nearer than this is "near". The distance compared is the measured
+# one minus the sensor's expected error (below). A desk-scale default; a rig
+# file sets its own.
+SPATIAL_NEAR_METRES: float = 1.5
+
+# "near" ends only beyond NEAR * this, held for CLEAR_SECONDS: warn at once,
+# clear slowly.
+SPATIAL_CLEAR_FACTOR: float = 1.2
+SPATIAL_CLEAR_SECONDS: float = 1.0
+
+# Expected relative error per kind of sensor. CAMERA is measured: on NYUv2
+# indoor photos with one scale number per camera, warning at 1.25 x the wanted
+# distance (1 / 1.25 = 1 - 0.2) caught 69 of 72 obstacles nearer than 1.5 m;
+# warning at 1.0 x caught 46. The other two are PLACEHOLDERS until a real
+# sensor and its datasheet exist.
+SPATIAL_CAMERA_ERROR: float = 0.2
+SPATIAL_LIDAR_ERROR: float = 0.03
+SPATIAL_DISTANCE_SENSOR_ERROR: float = 0.05
+
+# A reading older than this no longer counts, so a dead sensor turns into
+# "unknown". Cameras are slower (one depth frame per interval, taken in turn),
+# so theirs is extended with the number of cameras.
+SPATIAL_CAMERA_VALID_SECONDS: float = 2.0
+SPATIAL_RANGE_VALID_SECONDS: float = 0.5
+
+# Beyond this the reading counts as open space. 10 m is the NYUv2 sensor's
+# limit, so nothing further was measured.
+SPATIAL_MAX_RANGE_METRES: float = 10.0
+
+# Points outside this height band (metres above the ground) are floor or
+# ceiling, not obstacles. Applies to cameras and point clouds only.
+SPATIAL_MIN_HEIGHT_METRES: float = 0.3
+SPATIAL_MAX_HEIGHT_METRES: float = 1.8
+
+# Share of a camera's depth pixels that must agree before a distance counts, so
+# a few stray pixels are not an obstacle.
+SPATIAL_CAMERA_SUPPORT: float = 0.01
+
+# Share of a direction that must be seen before it may be called clear.
+SPATIAL_CLEAR_COVERAGE: float = 0.5

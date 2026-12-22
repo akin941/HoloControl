@@ -1,0 +1,274 @@
+"""Sensor-neutral distance and obstacles: conversions and fusion."""
+
+from __future__ import annotations
+
+import math
+import pathlib
+import re
+
+import numpy as np
+import pytest
+
+from holocontrol import config
+from holocontrol.spatial.frames import CameraView, HeightBand, Mount
+from holocontrol.spatial.obstacles import SECTOR_NAMES, ObstacleMap
+from holocontrol.spatial.readings import (
+    from_depth_map,
+    from_distance,
+    from_lidar_scan,
+    from_point_cloud,
+)
+
+VIEW = CameraView(hfov_deg=70.0)
+BAND = HeightBand(0.3, 1.8)
+CAM = Mount(z=1.0)
+NEAR = config.SPATIAL_NEAR_METRES
+
+
+def _state(snapshot, name):
+    return next(s for s in snapshot.sectors if s.name == name)
+
+
+def _evaluate(*readings, t=0.0):
+    world = ObstacleMap()
+    for reading in readings:
+        world.add(reading)
+    return world.evaluate(t)
+
+
+def _lidar(ranges, t=0.0, **kwargs):
+    n = len(ranges)
+    return from_lidar_scan(
+        "lidar", t, np.arange(n) * 2 * math.pi / n, np.array(ranges, dtype=float),
+        Mount(z=0.2, **kwargs),
+    )
+
+
+# -- frames ----------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("mount", "expected"),
+    [
+        (Mount(), (1, 0, 0)),
+        (Mount(x=0.5, y=-0.2, z=1.0), (1.5, -0.2, 1.0)),
+        (Mount(yaw_deg=90), (0, 1, 0)),  # turned left
+        (Mount(yaw_deg=180), (-1, 0, 0)),
+        (Mount(pitch_deg=90), (0, 0, 1)),  # looking up
+    ],
+)
+def test_a_mount_places_a_point_one_metre_ahead(mount, expected):
+    assert mount.to_vehicle(np.array([[1.0, 0.0, 0.0]]))[0] == pytest.approx(expected, abs=1e-9)
+
+
+def test_roll_leans_right():
+    # Rolled 90 degrees clockwise as seen from behind: the left side points up.
+    assert Mount(roll_deg=90).to_vehicle(np.array([[0.0, 1.0, 0.0]]))[0] == pytest.approx(
+        (0, 0, 1), abs=1e-9
+    )
+
+
+def test_image_left_is_vehicle_left_and_image_top_is_up():
+    points = VIEW.to_points(np.full((3, 5), 2.0))
+    top_left = points.reshape(3, 5, 3)[0, 0]
+    assert top_left[0] == pytest.approx(2.0)
+    assert top_left[1] > 0 and top_left[2] > 0
+
+
+# -- one sensor --------------------------------------------------------------
+
+
+def test_a_wall_two_metres_ahead_of_the_camera():
+    reading = from_depth_map("cam", 0.0, np.full((63, 84), 2.0), VIEW, CAM, BAND)
+    snapshot = _evaluate(reading)
+    ahead = _state(snapshot, "ahead")
+    assert ahead.distance == pytest.approx(2.0, abs=0.1)
+    assert ahead.sensor == "cam"
+    # The camera sees 35 degrees to each side, so nothing beside or behind.
+    assert {s.name for s in snapshot.sectors if s.state != "unknown"} == {
+        "ahead", "ahead-left", "ahead-right"
+    }
+
+
+def test_an_obstacle_on_the_left_of_the_image_is_reported_on_the_left():
+    depth = np.full((63, 84), 6.0)
+    depth[:, :12] = 1.0
+    snapshot = _evaluate(from_depth_map("cam", 0.0, depth, VIEW, CAM, BAND))
+    assert _state(snapshot, "ahead-left").distance < 1.5
+    assert _state(snapshot, "ahead-right").distance > 5.0
+
+
+def test_a_rear_camera_reports_behind():
+    mount = Mount(z=1.0, yaw_deg=180)
+    snapshot = _evaluate(from_depth_map("rear", 0.0, np.full((63, 84), 2.0), VIEW, mount, BAND))
+    assert _state(snapshot, "behind").distance == pytest.approx(2.0, abs=0.1)
+    assert _state(snapshot, "ahead").state == "unknown"
+
+
+def test_the_floor_is_not_an_obstacle():
+    # A camera 1 m up over an empty floor: depth = height / tan(angle below horizon).
+    h, w = 63, 84
+    v = (np.arange(h) + 0.5) / h
+    below = (v - 0.5) * 2 * math.tan(math.radians(35)) * h / w
+    column = np.where(below > 0, 1.0 / np.maximum(below, 1e-6), 50.0)
+    depth = np.repeat(np.minimum(column, 50.0)[:, None], w, axis=1)
+    assert _state(_evaluate(from_depth_map("cam", 0.0, depth, VIEW, CAM, BAND)), "ahead").state == "clear"
+
+
+def test_a_few_stray_pixels_are_not_an_obstacle():
+    depth = np.full((63, 84), 5.0)
+    depth[30, 40:45] = 0.5
+    snapshot = _evaluate(from_depth_map("cam", 0.0, depth, VIEW, CAM, BAND))
+    assert _state(snapshot, "ahead").distance == pytest.approx(5.0, abs=0.3)
+
+
+def test_unusable_depth_pixels_are_not_clear_space():
+    depth = np.full((63, 84), np.nan)
+    snapshot = _evaluate(from_depth_map("cam", 0.0, depth, VIEW, CAM, BAND))
+    assert {s.state for s in snapshot.sectors} == {"unknown"}
+
+
+def test_a_lidar_scan_sees_all_round():
+    ranges = [5.0] * 360
+    ranges[88:93] = [0.8] * 5  # 90 degrees: left
+    snapshot = _evaluate(_lidar(ranges))
+    assert _state(snapshot, "left").state == "near"
+    assert _state(snapshot, "left").distance == pytest.approx(0.8, abs=0.01)
+    assert _state(snapshot, "behind").distance == pytest.approx(5.0, abs=0.05)
+
+
+def test_no_return_is_clear_but_a_bad_ray_is_not():
+    assert _state(_evaluate(_lidar([math.inf] * 360)), "ahead").state == "clear"
+    for bad in (0.0, math.nan, -1.0):
+        assert _state(_evaluate(_lidar([bad] * 360)), "ahead").state == "unknown"
+
+
+def test_a_turned_lidar_still_reports_in_vehicle_directions():
+    ranges = [5.0] * 360
+    ranges[0:3] = [0.8] * 3
+    assert _state(_evaluate(_lidar(ranges, yaw_deg=180)), "behind").state == "near"
+
+
+def test_a_low_lidar_is_not_dropped_by_the_height_band():
+    assert _state(_evaluate(_lidar([1.0] * 360)), "ahead").state == "near"
+
+
+def test_a_point_cloud_ignores_the_ground():
+    ground = np.stack([np.linspace(0.5, 5, 200), np.zeros(200), np.zeros(200)], axis=1)
+    post = np.stack([np.full(50, 3.0), np.zeros(50), np.linspace(0.4, 1.5, 50)], axis=1)
+    reading = from_point_cloud("cloud", 0.0, np.concatenate([ground, post]), Mount(), BAND)
+    assert _state(_evaluate(reading), "ahead").distance == pytest.approx(3.0)
+
+
+def test_a_distance_sensor_covers_only_its_beam():
+    snapshot = _evaluate(from_distance("sonar", 0.0, 0.6, Mount(yaw_deg=-90), beam_deg=20))
+    assert _state(snapshot, "right").state == "near"
+    assert sum(s.state != "unknown" for s in snapshot.sectors) == 1
+
+
+def test_a_narrow_beam_cannot_declare_a_whole_direction_clear():
+    def ahead(*yaws):
+        readings = [
+            from_distance(f"s{yaw}", 0.0, None, Mount(yaw_deg=yaw), beam_deg=15) for yaw in yaws
+        ]
+        return _state(_evaluate(*readings), "ahead").state
+
+    assert ahead(0) == "unknown"
+    assert ahead(-10, 10) == "clear"  # two sensors cover it together
+
+
+# -- fusion --------------------------------------------------------------------
+
+
+def test_with_no_sensor_everything_is_unknown():
+    snapshot = _evaluate()
+    assert [s.name for s in snapshot.sectors] == list(SECTOR_NAMES)
+    assert {s.state for s in snapshot.sectors} == {"unknown"}
+
+
+def test_a_nearer_camera_reading_is_not_cancelled_by_a_precise_lidar():
+    camera = from_depth_map("cam", 0.0, np.full((63, 84), 1.2), VIEW, CAM, BAND)
+    ahead = _state(_evaluate(camera, _lidar([6.0] * 360)), "ahead")
+    assert (ahead.state, ahead.sensor) == ("near", "cam")
+
+
+def test_the_warning_allows_for_the_sensors_error():
+    just_beyond = NEAR * 1.1
+    camera = from_depth_map("cam", 0.0, np.full((63, 84), just_beyond), VIEW, CAM, BAND)
+    assert _state(_evaluate(camera), "ahead").state == "near"
+    assert _state(_evaluate(_lidar([just_beyond] * 360)), "ahead").state == "obstacle"
+
+
+def test_a_silent_sensor_becomes_unknown_never_clear():
+    world = ObstacleMap()
+    world.add(_lidar([math.inf] * 360, t=0.0))
+    assert _state(world.evaluate(0.1), "ahead").state == "clear"
+    assert _state(world.evaluate(10.0), "ahead").state == "unknown"
+
+
+def test_losing_one_sensor_keeps_the_other():
+    world = ObstacleMap()
+    world.add(_lidar([4.0] * 360, t=0.0))
+    world.add(from_distance("sonar", 9.9, 3.0, Mount()))
+    ahead = _state(world.evaluate(10.0), "ahead")
+    assert (ahead.sensor, ahead.distance) == ("sonar", pytest.approx(3.0))
+
+
+def test_a_newer_reading_replaces_the_same_sensors_older_one():
+    world = ObstacleMap()
+    world.add(_lidar([1.0] * 360, t=0.0))
+    world.add(_lidar([5.0] * 360, t=0.1))
+    assert _state(world.evaluate(0.1), "ahead").distance == pytest.approx(5.0)
+    world.remove("lidar")
+    assert _state(world.evaluate(0.1), "ahead").state == "unknown"
+
+
+def _events(distances, dt=0.1):
+    world = ObstacleMap()
+    out = []
+    for i, d in enumerate(distances):
+        t = i * dt
+        if d is not None:
+            world.add(from_distance("sonar", t, d, Mount()))
+        out += [(e.kind, e.sector) for e in world.evaluate(t).events]
+    return out
+
+
+def test_near_is_reported_at_once_and_once():
+    assert _events([4.0, 1.0, 1.0, 1.0]) == [("near", "ahead")]
+
+
+def test_clearing_needs_real_distance_for_a_while():
+    hold = int(config.SPATIAL_CLEAR_SECONDS / 0.1) + 3
+    assert _events([1.0] + [NEAR * 1.12] * hold) == [("near", "ahead")]
+    assert _events([1.0, 5.0, 1.0, 5.0, 1.0]) == [("near", "ahead")]
+    assert _events([1.0] + [5.0] * hold) == [("near", "ahead"), ("cleared", "ahead")]
+
+
+def test_losing_sight_of_a_near_obstacle_is_not_reported_as_cleared():
+    assert _events([1.0] + [None] * 60) == [("near", "ahead"), ("lost", "ahead")]
+
+
+def test_time_going_backwards_forgets_old_readings():
+    world = ObstacleMap()
+    world.add(_lidar([1.0] * 360, t=100.0))
+    world.evaluate(100.0)
+    assert _state(world.evaluate(0.0), "ahead").state == "unknown"
+
+
+# -- structure -------------------------------------------------------------------
+
+
+def test_the_core_holds_no_clock_and_knows_no_app_code():
+    for path in pathlib.Path("src/holocontrol/spatial").glob("*.py"):
+        text = path.read_text()
+        assert not re.search(r"^\s*(import time|from time)", text, re.M), path
+        assert not re.search(r"^\s*(from|import) holocontrol\.(app|vision|platform|gestures|cursor)", text, re.M), path
+
+
+def test_nothing_that_drives_input_can_import_spatial_code():
+    root = pathlib.Path("src/holocontrol")
+    paths = [p for pkg in ("gestures", "cursor", "platform") for p in (root / pkg).rglob("*.py")]
+    paths += [root / "app" / "session.py", root / "app" / "outputs.py"]
+    for path in paths:
+        assert not re.search(r"^\s*(from|import)\s.*(spatial|depth_estimator)", path.read_text(), re.M), path
