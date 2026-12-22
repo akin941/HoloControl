@@ -16,6 +16,7 @@ from holocontrol.spatial.readings import (
     from_distance,
     from_lidar_scan,
 )
+from holocontrol.vehicle.anchor import PositionFix
 from holocontrol.vehicle.commands import STOP, DriveCommand, Odometry, VehicleProfile
 
 
@@ -215,6 +216,45 @@ class SimSensor:
 # -- vehicles ----------------------------------------------------------------
 
 
+@dataclass(frozen=True)
+class Drift:
+    """How wrongly the vehicle measures its own motion. Errors add up."""
+
+    distance: float = 0.0
+    """0.05: it believes it went 5 % further than it did."""
+    turn: float = 0.0
+    """0.05: it believes it turned 5 % further than it did."""
+    pull: float = 0.0
+    """Radians per metre it turns without noticing."""
+
+
+class SimGps:
+    """A satellite receiver: noise, a slowly wandering error, and gaps."""
+
+    def __init__(
+        self, noise: float = 0.5, wander: float = 1.0, hz: float = 5.0,
+        gaps: tuple[tuple[float, float], ...] = (), seed: int = 0,
+    ) -> None:
+        self.noise, self.wander, self.hz, self.gaps = noise, wander, hz, gaps
+        self._random = np.random.default_rng(seed)
+        self._error = self._random.normal(0.0, wander, 2)
+        self._due = 0.0
+
+    def poll(self, true: Odometry) -> list[PositionFix]:
+        if true.t + 1e-9 < self._due:
+            return []
+        self._due = true.t + 1.0 / self.hz
+        # Hangs together for about a minute.
+        keep = math.exp(-1.0 / (self.hz * 60.0))
+        self._error = keep * self._error + self._random.normal(
+            0.0, self.wander * math.sqrt(1.0 - keep * keep), 2
+        )
+        if any(start <= true.t <= end for start, end in self.gaps):
+            return []
+        x, y = np.array([true.x, true.y]) + self._error + self._random.normal(0.0, self.noise, 2)
+        return [PositionFix(true.t, float(x), float(y), math.hypot(self.noise, self.wander))]
+
+
 class SimVehicle:
     """Carries out commands with inertia, and stops when they cease."""
 
@@ -227,6 +267,7 @@ class SimVehicle:
         *,
         strength: float = 1.0,
         delay: float = 0.15,
+        drift: Drift | None = None,
     ) -> None:
         """``strength`` below 1 accelerates and brakes worse than the profile
         promises. ``delay`` is how long a command takes to have an effect. The
@@ -236,14 +277,24 @@ class SimVehicle:
         self._profile = profile
         self.t = 0.0
         self.x, self.y, self.yaw = x, y, yaw
+        self._drift = drift or Drift()
+        self._believed = (x, y, yaw)
         self._velocity = STOP
         self._strength = strength
         self._command, self._command_at = STOP, -math.inf
 
+    def truth(self) -> Odometry:
+        """Where it really is. For the world and the report only."""
+        return Odometry(self.t, self.x, self.y, self.yaw, self._velocity)
+
     def odometry(self) -> Odometry:
-        return Odometry(
-            self.t, self.x, self.y, self.yaw, self._velocity
-        )
+        """Where it believes to be."""
+        return Odometry(self.t, *self._believed, self._measured(self._velocity))
+
+    def _measured(self, v: DriveCommand) -> DriveCommand:
+        d = self._drift
+        turn = v.turn * (1.0 + d.turn) - d.pull * v.forward
+        return DriveCommand(v.forward * (1.0 + d.distance), turn, v.left * (1.0 + d.distance))
 
     def send(self, command: DriveCommand) -> None:
         self._sent.append((self.t, command))
@@ -255,8 +306,17 @@ class SimVehicle:
         fresh = self.t - self._command_at <= config.VEHICLE_COMMAND_VALID_SECONDS + self._delay
         wanted = p.limited(self._command) if fresh else STOP
         self._velocity = v = p.next_velocity(self._velocity, wanted, dt * self._strength)
-        yaw = self.yaw + v.turn * dt / 2.0
-        self.x += (math.cos(yaw) * v.forward - math.sin(yaw) * v.left) * dt
-        self.y += (math.sin(yaw) * v.forward + math.cos(yaw) * v.left) * dt
-        self.yaw = math.remainder(self.yaw + v.turn * dt, 2.0 * math.pi)
+        self.x, self.y, self.yaw = _moved(self.x, self.y, self.yaw, v, dt)
+        self._believed = _moved(*self._believed, self._measured(v), dt)
         self.t += dt
+
+
+def _moved(
+    x: float, y: float, yaw: float, v: DriveCommand, dt: float
+) -> tuple[float, float, float]:
+    middle = yaw + v.turn * dt / 2.0
+    return (
+        x + (math.cos(middle) * v.forward - math.sin(middle) * v.left) * dt,
+        y + (math.sin(middle) * v.forward + math.cos(middle) * v.left) * dt,
+        math.remainder(yaw + v.turn * dt, 2.0 * math.pi),
+    )

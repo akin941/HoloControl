@@ -13,7 +13,7 @@ from holocontrol.vehicle.governor import CREEPING, GO, OBSTACLE, STOPPED, UNSEEN
 from holocontrol.vehicle.grid import CELL
 
 SIZE = 900
-_PANEL = 96
+_PANEL = 124
 
 # BGR.
 _UNSEEN_SPACE = (45, 45, 45)
@@ -51,8 +51,17 @@ def draw(sim: Simulation, decision: Decision) -> np.ndarray:
         flat[:, 1] = SIZE - flat[:, 1]
         return np.round(flat).astype(np.int32)
 
+    # The picture is what the vehicle believes; the world is laid over it so that
+    # both agree at the vehicle.
+    true = sim.vehicle.truth()
+    swing = here.yaw - true.yaw
+    turned = np.array([[math.cos(swing), math.sin(swing)], [-math.sin(swing), math.cos(swing)]])
+
+    def seen_from_here(points: np.ndarray) -> np.ndarray:
+        return np.asarray((points - [true.x, true.y]) @ turned + [here.x, here.y])
+
     for obstacle in sim.world.obstacles:
-        cv2.polylines(picture, [pixels(obstacle.outline(t))], True, _REAL, 2, cv2.LINE_AA)
+        cv2.polylines(picture, [pixels(seen_from_here(obstacle.outline(t)))], True, _REAL, 2, cv2.LINE_AA)
     if sim.planner is not None:
         if len(sim.planner.path) > 1:
             cv2.polylines(
@@ -74,12 +83,31 @@ def draw(sim: Simulation, decision: Decision) -> np.ndarray:
         + (f": {decision.reason}" if decision.reason else ""),
         f"asked    {_speeds(decision.wanted)}",
         f"allowed  {_speeds(decision.command)}",
+        _position(sim),
     )
     for i, line in enumerate(lines):
         color = _LIMIT_COLORS[decision.limit] if i == 0 else (220, 220, 220)
         cv2.putText(canvas, line, (14, SIZE + 28 + 28 * i), cv2.FONT_HERSHEY_SIMPLEX, 0.6,
                     color, 1, cv2.LINE_AA)
     return canvas
+
+
+def _position(sim: Simulation) -> str:
+    here, true = sim.vehicle.odometry(), sim.vehicle.truth()
+    navigator = sim.navigator
+    localizer = navigator.localizer if navigator else None
+    text = f"position by its own count off by {math.dist((here.x, here.y), (true.x, true.y)):.2f} m"
+    if navigator is not None and navigator.anchor is not None:
+        anchor = navigator.anchor
+        found_at = anchor.to_earth(navigator.on_map(here))
+        gone = sim.vehicle.t - anchor.fixed_at
+        text += f"   with satellites {math.dist(found_at, (true.x, true.y)):.2f} m"
+        return text if gone < 2.0 else f"{text}   (none for {gone:.0f} s)"
+    if localizer is None:
+        return text
+    found = localizer.to_map(here)
+    text += f"   corrected {math.dist((found.x, found.y), (true.x, true.y)):.2f} m"
+    return text if localizer.last.believed else f"{text}   ({localizer.last.reason})"
 
 
 def _speeds(command: DriveCommand) -> str:

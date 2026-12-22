@@ -40,10 +40,18 @@ goal ─▶ Planner ─▶ DriveCommand ─▶ Governor ─▶ allowed DriveComm
    picture, below or above. A point cloud vouches for free space only if its
    adapter states how far up and down it looks. Free space expires, and ends when its sensor falls silent.
 3. **Unknown is not free.** A cell is free only if all of it was seen, with rays no
-   further apart than a cell; a failed ray vouches for nothing. The one exception:
+   further apart than a cell. A failed ray may have met something dark. In a flat
+   scan it leaves a doubt from the distance on at which a thing 2.5 cm wide would
+   fit between the measured rays beside it (4 cm for creeping); nearer, such a
+   thing would have swallowed more rays. In a picture the doubt begins at the
+   camera, because there a dark thing fails in the same direction in which the wall
+   above it is measured. (At first every failed ray made everything along it unseen,
+   and three thin dark posts kept a rover from setting off.) The planner goes round
+   doubtful directions. The one exception:
    cells right beside the body may be entered at creeping speed, if the way behind
    them is seen free, or, when turning on the spot, if they were seen free in the
-   last 10 seconds.
+   last 10 seconds. Never into a place in doubt because of failed rays; that holds
+   within the margin too, where the corners pass when it turns.
 4. **Silence means stop:** no fresh sensor data, no fresh position, no fresh
    command, or an error.
 5. **An emergency stop stays** until it is explicitly released.
@@ -112,8 +120,10 @@ each now fixed and covered by a test:
   back out of. It then stands still and reports `blocked`.
 - Creeping can touch something that stands unseen right beside the body. Set
   `creep_speed` to 0 where that matters.
-- The vehicle's own position is trusted completely. Drift or jumps need a rule
-  before a real vehicle is connected.
+- The vehicle's own count of its motion is trusted over the few seconds in which
+  free space is remembered. Slow drift did no harm (5 % in 320 runs); sudden jumps
+  need a rule before a real vehicle is connected. Finding the goal in spite of
+  drift: `2026-12-22-localization-design.md`.
 - The simulated vehicle moves by the same rules the governor predicts with, apart
   from the delay and the weaker brakes; the world is flat; positions are exact.
 - The vehicle profiles are invented. A real one needs its braking measured.

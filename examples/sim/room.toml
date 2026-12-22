@@ -9,6 +9,9 @@ type = "rover"        # rover, car, boat or drone
 x = 0.0
 y = 0.0
 yaw_deg = 0
+# It counts its own way 5 % wrong, and turns 1.5 degrees per metre without
+# noticing. Also as --drift 0.05; --no-localize shows what it leads to.
+# drift = { distance = 0.05, turn = 0.05, pull_deg = 1.5 }
 
 [goal]                # or a list of [[command]] blocks: see commands.toml
 x = 8.0

@@ -180,6 +180,10 @@ goal ─▶ Planner ─▶ command ─▶ Governor ─▶ allowed command ─▶
   the vehicle moves. `governor.py` is the only way to the vehicle and can only
   slow or stop. `movers.py` follows what moves and predicts it. `planner.py`
   finds a way and is not trusted with safety. `controller.py` runs one step and places late readings where they were made.
+- `localizer.py` corrects the position by matching lidar scans, `anchor.py` ties
+  the result to satellite positions; `navigator.py` applies both to the goal only. Governor and grid stay on the vehicle's own count,
+  so a wrong match can miss the goal but not cause a collision. Design:
+  `docs/superpowers/specs/2026-12-22-localization-design.md`.
 - `sim/` stands in for sensors and vehicle; everything between is the real code.
 - **A real vehicle** needs a `VehicleAdapter` (position in, command out, stops by
   itself when commands cease) and a measured `VehicleProfile`.

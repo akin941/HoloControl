@@ -285,5 +285,34 @@ def test_the_picture_shows_vehicle_and_memory():
     steps = iter(sim)
     decision = [next(steps) for _ in range(40)][-1]
     picture = draw(sim, decision)
-    assert picture.shape == (996, 900, 3)
+    assert picture.shape == (1024, 900, 3)
     assert (picture == (60, 60, 230)).all(axis=2).any()  # remembered obstacles
+
+
+@pytest.mark.parametrize("radius", [0.02, 0.03])
+@pytest.mark.parametrize("aside", [-0.15, 0.0, 0.12])
+def test_it_does_not_creep_into_a_dark_post_it_started_beside(radius, aside):
+    rover = PROFILES["rover"]
+    post = Obstacle(0.3 + rover.margin + 0.15, aside, radius=radius, surface="dark")
+    for turn in (0.0, 0.15):
+        scenario = Scenario(
+            rover, (0.0, 0.0, 0.0), (_lidar(),), (post,), None,
+            (TimedCommand(0.0, DriveCommand(0.5, turn)),), 8.0,
+        )
+        assert Simulation(scenario).run().outcome == FINISHED
+
+
+@pytest.mark.parametrize(("post", "turn", "mount", "step"), [
+    (Obstacle(-0.224, -0.286, radius=0.0244, surface="dark"), 0.571,
+     Mount(x=0.020, y=-0.189, z=0.4, yaw_deg=271.26), 0.25),
+    (Obstacle(-0.301, 0.177, radius=0.0215, surface="dark"), 1.390,
+     Mount(x=-0.174, y=-0.198, z=0.4, yaw_deg=299.02), 1.0),
+])
+def test_turning_it_does_not_touch_a_dark_post_within_its_margin(post, turn, mount, step):
+    """Its corners reach further out than its sides, and the scanner sits aside."""
+    scenario = Scenario(
+        PROFILES["drone"], (0.0, 0.0, 0.0),
+        (SimSensor("l", "lidar", mount, 360.0, 10.0, 10.0, 0.0, step_deg=step),), (post,), None,
+        (TimedCommand(0.0, DriveCommand(turn=turn)),), 3.0,
+    )
+    assert Simulation(scenario).run().outcome == FINISHED

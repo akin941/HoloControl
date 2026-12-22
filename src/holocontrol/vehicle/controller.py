@@ -25,6 +25,7 @@ class VehicleController:
 
     def __init__(self, vehicle: VehicleAdapter, profile: VehicleProfile) -> None:
         self._vehicle = vehicle
+        self.profile = profile
         self.governor = Governor(profile)
         self._history: deque[Odometry] = deque()
         self._wanted, self._wanted_at = STOP, -math.inf
@@ -49,7 +50,7 @@ class VehicleController:
             while t - self._history[0].t > _HISTORY_SECONDS and len(self._history) > 1:
                 self._history.popleft()
             for reading in readings:
-                at = self._where_at(reading.t)
+                at = self.where_at(reading.t)
                 if at is not None:
                     self.governor.see(reading, at)
             decision = self.governor.decide(self._wanted, self._wanted_at, now, t)
@@ -59,7 +60,12 @@ class VehicleController:
         self._vehicle.send(decision.command)
         return decision
 
-    def _where_at(self, t: float) -> Odometry | None:
+    def halt(self) -> None:
+        """Stop now. For errors outside ``step``; the next step may go on."""
+        self._wanted, self._wanted_at = STOP, -math.inf
+        self._vehicle.send(STOP)
+
+    def where_at(self, t: float) -> Odometry | None:
         """The position when a reading was made; ``None`` if that is not known.
 
         A camera's depth arrives a few tenths of a second late. Placed at the

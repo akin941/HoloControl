@@ -631,3 +631,122 @@ def test_the_layer_is_pure_and_apart_from_the_mouse():
     for package in ("gestures", "cursor", "platform", "app", "server", "vision", "spatial"):
         for path in (root / package).rglob("*.py"):
             assert not re.search(r"^\s*(from|import) holocontrol\.(vehicle|sim)", path.read_text(), re.M), path
+
+
+# -- failed rays: how near could the thing be? ---------------------------------
+
+
+def _with_failed(degrees, others=math.inf, times=3):
+    """A governor after several scans in which the rays at these bearings failed."""
+    failed = {round(d) for d in degrees}
+    scans = [
+        _scan(lambda a: math.nan if round(math.degrees(a)) in failed else others, t=i * 0.1)
+        for i in range(times)
+    ]
+    governor = _governor(*scans)
+    governor.grid.refresh(scans[-1].t)
+    return governor
+
+
+def _free(governor, metres, t=0.2, creeping=False):
+    """Whether the cells at these distances straight ahead count as seen free."""
+    x = np.array(metres)
+    _, age = governor.grid.look(x, np.full(len(x), 0.01), t, creeping)
+    return (age <= 1.0).tolist()
+
+
+def test_a_narrow_failure_leaves_no_doubt_where_nothing_would_fit():
+    # Two degrees between the rays beside it: 2.5 cm fit from 0.6 m on, 4 cm from 1 m.
+    governor = _with_failed([0])
+    assert _free(governor, [0.35, 0.8, 1.35, 3.0]) == [True, False, False, False]
+    assert _free(governor, [0.35, 0.8, 1.35, 3.0], creeping=True) == [True, True, False, False]
+
+
+@pytest.mark.parametrize("wide", [3, 10, 40])
+def test_the_wider_the_failure_the_nearer_the_doubt(wide):
+    governor = _with_failed(range(-wide, wide + 1))
+    fits_from = config.VEHICLE_SMALLEST_THING_METRES / math.radians(2 * wide + 2)
+    assert _free(governor, [fits_from + 0.1, fits_from + 0.5]) == [False, False]
+
+
+@pytest.mark.parametrize("radius", [0.013, 0.05, 0.2])
+@pytest.mark.parametrize("distance", [0.45, 0.8, 1.5, 3.0])
+def test_a_dark_thing_is_never_inside_space_called_free(radius, distance):
+    """For every place of the thing between the rays."""
+    for part in np.linspace(0.0, 1.0, 9):
+        bearing = math.radians(part)
+        half = math.asin(radius / distance)
+        hidden = [
+            d for d in range(-90, 90) if abs(math.radians(d) - bearing) <= half
+        ]
+        if not hidden:
+            continue  # between the rays: covered by the gap rule
+        governor = _with_failed(hidden)
+        edge = np.linspace(-math.pi, math.pi, 24)
+        x = distance * math.cos(bearing) + radius * 0.99 * np.cos(edge)
+        y = distance * math.sin(bearing) + radius * 0.99 * np.sin(edge)
+        _, age = governor.grid.look(x, y, 0.2)
+        assert (age > config.VEHICLE_FREE_VALID_SECONDS).all(), (part, distance, radius)
+
+
+def test_when_everything_fails_nothing_is_free():
+    governor = _with_failed(range(-180, 180))
+    for creeping in (False, True):
+        assert _free(governor, [0.4, 1.0], creeping=creeping) == [False, False]
+
+
+@pytest.mark.parametrize("step", [1.0, 1 / 3, 0.225, 0.1125])
+def test_fine_scanners_do_not_round_a_dark_post_away(step):
+    pick, angles = np.random.default_rng(3), np.radians(np.arange(0.0, 360.0, step))
+    for _ in range(25):
+        distance, bearing = pick.uniform(0.6, 4.5), pick.uniform(-3.0, 3.0)
+        x, y, radius = distance * math.cos(bearing), distance * math.sin(bearing), 0.013
+        beside = np.abs(x * np.sin(angles) - y * np.cos(angles))
+        towards = x * np.cos(angles) + y * np.sin(angles) > 0
+        ranges = np.where((beside <= radius) & towards, math.nan, math.inf)
+        if not np.isnan(ranges).any():
+            continue
+        governor = _governor(from_lidar_scan("l", 0.0, angles, ranges, Mount(z=0.3), max_range=10.0))
+        governor.grid.refresh(0.0)
+        edge = np.linspace(-math.pi, math.pi, 24)
+        _, age = governor.grid.look(
+            x + radius * 0.98 * np.cos(edge), y + radius * 0.98 * np.sin(edge), 0.0
+        )
+        assert np.isinf(age).all(), (step, distance, bearing)
+
+
+def test_a_dark_box_below_a_visible_wall_stays_unseen_to_a_camera():
+    """Its pixels fail, and in the same columns the wall above it is measured."""
+    rows, columns, view = 120, 160, CameraView(90.0)
+    down = np.asarray(view.across((np.arange(rows) + 0.5) / rows)) * rows / columns
+    right = np.asarray(view.across((np.arange(columns) + 0.5) / columns))
+    floor = np.where(down > 0, 0.4 / np.maximum(down, 1e-9), 6.0).clip(max=6.0)
+    depth = np.repeat(floor[:, None], columns, axis=1)
+    box = (np.abs(right) * 1.5 < 0.3)[None, :] & ((0.4 - down * 1.5 < 0.6) & (0.4 - down * 1.5 > 0.0))[:, None]
+    depth[box] = math.nan
+    governor = Governor(ROVER)
+    for i in range(3):
+        governor.see(
+            from_depth_map("cam", i * 0.1, depth, view, Mount(z=0.4), HeightBand(0.1, 0.5)),
+            dataclasses.replace(HERE, t=i * 0.1),
+        )
+    governor.grid.refresh(0.2)
+    for creeping in (False, True):
+        assert not any(_free(governor, [0.8, 1.5, 1.8], creeping=creeping))
+
+
+def test_it_goes_round_directions_that_keep_failing():
+    governor = _with_failed([0, 1, -1])
+    planner = Planner(ROVER, (7.0, 0.0))
+    planner.command(governor.grid, dataclasses.replace(HERE, t=0.2), 0.2)
+    aside = [abs(y) for x, y in planner.path if 2.0 < x < 5.0]
+    assert min(aside) > 0.25
+
+
+def test_it_turns_the_shorter_way_when_the_way_changes_sides():
+    governor = _governor(_scan())
+    governor.grid.refresh(0.0)
+    planner = Planner(ROVER, (0.0, 5.0))
+    assert planner.command(governor.grid, HERE, 0.0).turn > 0
+    planner.goal = (0.0, -5.0)
+    assert planner.command(governor.grid, dataclasses.replace(HERE, t=1.0), 1.0).turn < 0

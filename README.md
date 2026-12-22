@@ -356,6 +356,9 @@ uv run holocontrol-sim examples/sim/room.toml                    # a rover, a ro
 uv run holocontrol-sim examples/sim/room.toml --vehicle drone
 uv run holocontrol-sim examples/sim/harbour.toml                 # a boat, which brakes slowly
 uv run holocontrol-sim examples/sim/commands.toml                # told to drive into a wall
+uv run holocontrol-sim examples/sim/room.toml --drift 0.05       # wheels that slip: it finds its position
+uv run holocontrol-sim examples/sim/room.toml --drift 0.05 --no-localize   # and what happens without
+uv run holocontrol-sim examples/sim/open_water.toml              # nothing to recognize: satellites, with a gap
 ```
 
 Green is space seen to be free, red is a remembered obstacle, grey is unknown,

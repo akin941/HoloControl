@@ -67,7 +67,8 @@ src/holocontrol/
   fire.py            pure: when signs of fire or smoke, look after look, deserve a warning
   spatial/           pure, sensor-neutral distance and obstacles: frames, readings, obstacle map, rig file,
                      sensor adapters, camera calibration
-  vehicle/           pure: commands, remembered grid, governor (may only slow or stop), planner, controller
+  vehicle/           pure: commands, remembered grid, governor (may only slow or stop), planner,
+                     controller, movers, localizer + anchor (GPS) + navigator (goal only: the governor must never import them)
   sim/               top-down world, sensors and vehicles for the vehicle layer; holocontrol-sim
   toml_checks.py     shared checks for rig and scenario files
   trace.py           numeric session trace recorder (JSONL, numbers only)

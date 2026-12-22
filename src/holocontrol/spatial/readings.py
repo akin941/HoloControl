@@ -60,6 +60,10 @@ class RangeReading:
     failed_bearings: np.ndarray = field(default_factory=lambda: np.empty(0))
     """Radians, seen from ``origin``: every ray that could not measure, single
     ones too. ``unsure_bearings`` are those that matter by themselves."""
+    single_rays: bool = False
+    """Every bearing is one ray of a flat scan, so that a failed one lies between the
+    measured ones beside it. Not so in a picture: there a dark thing fails in the
+    same direction in which the wall above it is measured."""
 
 
 def from_depth_map(
@@ -136,6 +140,7 @@ def from_lidar_scan(
         _ray_bearings(angles[_wide_failures(angles, hit | open_ray)], mount), config.SPATIAL_LIDAR_ERROR, 2,
         config.SPATIAL_RANGE_VALID_SECONDS, max_range,
         failed_bearings=_ray_bearings(angles[~hit & ~open_ray], mount),
+        single_rays=True,
     )
 
 

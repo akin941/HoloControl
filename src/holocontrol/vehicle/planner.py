@@ -13,6 +13,7 @@ import math
 
 import numpy as np
 
+from holocontrol import config
 from holocontrol.vehicle.commands import STOP, DriveCommand, Odometry, VehicleProfile
 from holocontrol.vehicle.grid import CELL, LocalGrid
 
@@ -23,6 +24,7 @@ _COARSE = 2  # planning cells are this many grid cells wide
 _STEP = CELL * _COARSE
 _UNSEEN_COST = 1.0
 _NEAR_COST = 3.0
+_DOUBT_COST = 8.0  # in directions where a sensor keeps failing: it will be held up
 _MEET_COST = 10.0  # where something will be when the vehicle gets there
 
 
@@ -60,6 +62,10 @@ class Planner:
         size = n * _COARSE
         occupied = grid.occupied[:size, :size].reshape(blocks).any(axis=(1, 3))
         unseen = (t - grid.free_at[:size, :size] > 30.0).reshape(blocks).any(axis=(1, 3))
+        # Doubtful is worth avoiding only where nobody saw it free.
+        doubt = (grid.doubtful & (t - grid.free_at > config.VEHICLE_FREE_VALID_SECONDS))[
+            :size, :size
+        ].reshape(blocks).any(axis=(1, 3))
         half = self._profile.footprint.width / 2.0 + self._profile.margin + CELL
         walls = _grown(occupied, half)
         close = _grown(occupied, half + 0.4 + self._profile.footprint.length / 10.0)
@@ -78,6 +84,7 @@ class Planner:
                 return []
             goal = tuple(open_cells[np.abs(open_cells - np.array(goal)).sum(axis=1).argmin()])
         cost = 1.0 + _UNSEEN_COST * unseen + _NEAR_COST * close
+        cost += _DOUBT_COST * _grown(doubt, half)
         cost += _MEET_COST * self._meets(grid, now, t, n, half)
         cells = _cheapest(walls, cost, start, goal)
         return [
@@ -121,9 +128,10 @@ class Planner:
 
         most_off = math.radians(10.0 if held_up else 50.0)
         if p.min_turn_radius == 0.0 and abs(off) > most_off:
-            # Keep turning the way it started, or it would dither when the
-            # target is straight behind.
-            self._turning = self._turning or (1 if off > 0 else -1)
+            # Keep turning the way it started while the target is about straight
+            # behind, or it would dither there.
+            if self._turning == 0 or abs(off) < math.radians(130.0):
+                self._turning = 1 if off > 0 else -1
             return DriveCommand(0.0, self._turning * p.max_turn * 0.6)
         self._turning = 0
         curve = 2.0 * math.sin(off) / reach

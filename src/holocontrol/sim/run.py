@@ -14,7 +14,7 @@ from holocontrol.sim.world import SimVehicle, World
 from holocontrol.vehicle.commands import STOP, DriveCommand
 from holocontrol.vehicle.controller import VehicleController
 from holocontrol.vehicle.governor import Decision
-from holocontrol.vehicle.planner import Planner
+from holocontrol.vehicle.navigator import Navigator
 
 CONTROL_SECONDS = 0.05
 _PHYSICS_STEPS = 5
@@ -26,9 +26,13 @@ COLLISION = "collision"
 # vehicle still had is reported instead.
 MET_MOVING = "touched something moving while driving"
 WAS_HIT = "touched by something moving while standing"
+MISSED = "stopped away from the goal, believing to be there"
 BLOCKED = "blocked"
 TIME_UP = "time up"
 FINISHED = "finished"
+
+# This close to the goal it has been found; times its length for a long vehicle.
+_FOUND_METRES = 0.6
 
 # Standing still this long with somewhere to go means there is no way.
 _BLOCKED_SECONDS = 15.0
@@ -44,6 +48,8 @@ class Report:
     """Smallest gap to an obstacle while the vehicle was moving at all."""
     contact_speed: float = 0.0
     """The vehicle's own speed when it touched something."""
+    goal_error: float | None = None
+    """Metres from where it really is to the goal."""
     limits: Counter[str] = field(default_factory=Counter)
     """Control steps by what limited them."""
 
@@ -55,6 +61,7 @@ class Report:
             f"outcome      {self.outcome} after {self.seconds:.1f} s and {self.metres:.1f} m",
             f"top speed    {self.top_speed:.2f} m/s",
             f"nearest gap  {gap}",
+            *([f"off goal by  {self.goal_error:.2f} m"] if self.goal_error is not None else []),
             f"limited by   {shares}",
             *([f"contact at   {self.contact_speed:.2f} m/s"] if self._touched else []),
         ]
@@ -71,20 +78,26 @@ class Simulation:
         self.scenario = scenario
         # Sensors have a state of their own; a scenario may be run again.
         self._sensors = copy.deepcopy(scenario.sensors)
+        self._gps = copy.deepcopy(scenario.gps)
         self.world = World(list(scenario.obstacles))
-        self.vehicle = SimVehicle(scenario.profile, *scenario.start)
+        self.vehicle = SimVehicle(scenario.profile, *scenario.start, drift=scenario.drift)
         self.controller = VehicleController(self.vehicle, scenario.profile)
-        self.planner = Planner(scenario.profile, scenario.goal) if scenario.goal else None
+        self.navigator = (
+            Navigator(self.controller, scenario.goal, _scanner(scenario)) if scenario.goal else None
+        )
+        self.planner = self.navigator.planner if self.navigator else None
         self.report = Report()
 
     def __iter__(self) -> Iterator[Decision]:
         moved_at = 0.0
         while not self.report.outcome:
             t = self.vehicle.t
-            here = self.vehicle.odometry()
+            here = self.vehicle.truth()
             readings = [r for s in self._sensors for r in s.poll(self.world, here, t)]
             self.controller.want(self._wish(t), t)
             decision = self.controller.step(readings, t)
+            if self.navigator is not None:
+                self.navigator.see(readings, t, self._gps.poll(here) if self._gps else ())
             self.report.limits[decision.limit] += 1
             yield decision
             for _ in range(_PHYSICS_STEPS):
@@ -99,15 +112,14 @@ class Simulation:
         return self.report
 
     def _wish(self, t: float) -> DriveCommand:
-        if self.planner is not None:
-            here = self.controller.position or self.vehicle.odometry()
-            return self.planner.command(self.controller.governor.grid, here, t)
+        if self.navigator is not None:
+            return self.navigator.wish(t)
         due = [c.command for c in self.scenario.commands if c.t <= t]
         return due[-1] if due else STOP
 
     def _measure(self, x: float, y: float) -> bool:
         """Update the report; whether the vehicle moved."""
-        now, r = self.vehicle.odometry(), self.report
+        now, r = self.vehicle.truth(), self.report
         r.seconds = now.t
         r.metres += math.hypot(now.x - x, now.y - y)
         speed = math.hypot(now.velocity.forward, now.velocity.left)
@@ -126,13 +138,24 @@ class Simulation:
         return pace > config.VEHICLE_MIN_SPEED
 
     def _judge(self, moved_at: float) -> None:
-        r, now = self.report, self.vehicle.odometry()
+        r, now = self.report, self.vehicle.truth()
         if r.outcome:
             return
+        if self.scenario.goal is not None:
+            off = r.goal_error = math.dist(self.scenario.goal, (now.x, now.y))
         still = math.hypot(now.velocity.forward, now.velocity.left) < 0.02
-        if self.planner is not None and self.planner.arrived(now) and still:
-            r.outcome = ARRIVED
+        if self.planner is not None and self.planner.arrived(self.vehicle.odometry()) and still:
+            r.outcome = ARRIVED if off <= _FOUND_METRES * max(
+                1.0, self.scenario.profile.footprint.length
+            ) else MISSED
         elif self.planner is not None and now.t - moved_at > _BLOCKED_SECONDS:
             r.outcome = BLOCKED
         elif now.t >= self.scenario.seconds:
             r.outcome = TIME_UP if self.planner is not None else FINISHED
+
+
+def _scanner(scenario: Scenario) -> str | None:
+    """The sensor to find the position with."""
+    if not scenario.localize:
+        return None
+    return next((s.name for s in scenario.sensors if s.kind == "lidar" and s.fov_deg >= 180), None)

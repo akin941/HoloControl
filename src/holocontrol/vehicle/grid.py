@@ -35,6 +35,8 @@ class _Layer:
     """One sensor's view."""
 
     free_at: np.ndarray
+    likely_at: np.ndarray
+    """As ``free_at``, but only things too large to creep into are ruled out."""
     occupied: np.ndarray
     newest: float = -math.inf
     """Time of the newest reading taken."""
@@ -42,6 +44,10 @@ class _Layer:
     """Time of the newest one that measured anything at all."""
     valid_for: float = 0.0
     movers: MoverTracker = field(default_factory=MoverTracker)
+    doubtful: np.ndarray = field(default_factory=lambda: np.zeros((0, 0), dtype=bool))
+    """Cells where the newest reading leaves a doubt about larger things."""
+    uncertain: np.ndarray = field(default_factory=lambda: np.zeros((0, 0), dtype=bool))
+    """... about small ones too."""
     failing: np.ndarray = field(default_factory=lambda: np.zeros(_BINS, dtype=int))
     """For each direction in the world: readings in a row whose rays failed."""
 
@@ -59,7 +65,13 @@ class LocalGrid:
         self.free_at = np.full((self.cells, self.cells), -np.inf)
         """When each cell was last seen free, by sensors alive at the last
         ``refresh``; index [ix, iy]."""
+        self.likely_at = self.free_at.copy()
+        """The same for creeping only."""
         self.occupied = np.zeros((self.cells, self.cells), dtype=bool)
+        self.doubtful = np.zeros((self.cells, self.cells), dtype=bool)
+        """Where a living sensor keeps failing."""
+        self.uncertain = self.doubtful.copy()
+        """The same, for things too small to matter when creeping."""
 
     # -- taking in ---------------------------------------------------------
 
@@ -73,15 +85,24 @@ class LocalGrid:
         self.corner = wanted
         for layer in self._layers.values():
             layer.free_at = _shifted(layer.free_at, step, -np.inf)
+            layer.likely_at = _shifted(layer.likely_at, step, -np.inf)
             layer.occupied = _shifted(layer.occupied, step, False)
+            layer.doubtful = _shifted(layer.doubtful, step, False)
+            layer.uncertain = _shifted(layer.uncertain, step, False)
         self.free_at = _shifted(self.free_at, step, -np.inf)
+        self.likely_at = _shifted(self.likely_at, step, -np.inf)
         self.occupied = _shifted(self.occupied, step, False)
+        self.doubtful = _shifted(self.doubtful, step, False)
+        self.uncertain = _shifted(self.uncertain, step, False)
 
     def layer(self, sensor: str) -> _Layer:
         if sensor not in self._layers:
             self._layers[sensor] = _Layer(
                 np.full((self.cells, self.cells), -np.inf),
+                np.full((self.cells, self.cells), -np.inf),
                 np.zeros((self.cells, self.cells), dtype=bool),
+                doubtful=np.zeros((self.cells, self.cells), dtype=bool),
+                uncertain=np.zeros((self.cells, self.cells), dtype=bool),
             )
         return self._layers[sensor]
 
@@ -109,13 +130,11 @@ class LocalGrid:
         # far corner. A close cell covers many rays, and a post may be in any.
         half = CELL * 0.71
         covers = np.ceil(np.arcsin(np.minimum(1.0, half / np.maximum(distance, half))) / _BIN)
-        clear, through = _views(reading)
+        clear, through, small_from, large_from = _views(reading)
         along = distance
         if reading.axis is not None and reading.blind_within > 0.0:
             along = distance * np.cos(towards * _BIN - reading.axis)
         in_view = along >= reading.blind_within
-        shortest = _shortest_within(clear, towards, covers.astype(int))
-        free = (distance + half < shortest) & in_view
         # To take back its own mark it is enough that a ray of this sensor now
         # passes through the cell: if the thing is still there, the reading
         # marks it again below.
@@ -124,10 +143,19 @@ class LocalGrid:
         blinded = np.zeros(_BINS, dtype=bool)
         blinded[_bins(reading.unsure_bearings)] = True
         lost = _spread(blinded, 4) | self._failing_again(layer, reading, at, clear > 0.0)
-        lost_cells = -_shortest_within(-lost.astype(float), towards, covers.astype(int)) > 0
-        layer.free_at[lost_cells] = -np.inf
-        free &= ~lost_cells
-        layer.free_at[free] = reading.t
+        for seen_at, doubt_from, marks in (
+            (layer.free_at, small_from, layer.uncertain),
+            (layer.likely_at, large_from, layer.doubtful),
+        ):
+            shortest = _shortest_within(np.minimum(clear, doubt_from), towards, covers.astype(int))
+            # Not right from the sensor on: see _views.
+            lost_from = np.where(lost, np.where(np.isfinite(doubt_from), doubt_from, 0.0), np.inf)
+            lost_cells = _shortest_within(lost_from, towards, covers.astype(int)) <= distance + half
+            seen_at[lost_cells] = -np.inf
+            seen_at[(distance + half < shortest) & in_view & ~lost_cells] = reading.t
+            if not same_scan:
+                marks[:] = False
+            marks |= lost_cells
         if not same_scan:
             layer.occupied[gone] = False
 
@@ -147,6 +175,11 @@ class LocalGrid:
             mover for layer in self._layers.values() if self._is_alive(layer, t)
             for mover in layer.movers.moving(t)
         ]
+
+    def restless(self, sensor: str, t: float) -> list[Mover]:
+        """What one sensor sees that is no landmark."""
+        layer = self._layers.get(sensor)
+        return layer.movers.restless(t) if layer else []
 
     @staticmethod
     def _is_alive(layer: _Layer, t: float) -> bool:
@@ -175,13 +208,19 @@ class LocalGrid:
     def refresh(self, t: float) -> bool:
         """Combine the layers as of time ``t``; whether any sensor is alive."""
         self.free_at = np.full((self.cells, self.cells), -np.inf)
+        self.likely_at = self.free_at.copy()
         self.occupied = np.zeros((self.cells, self.cells), dtype=bool)
+        self.doubtful = np.zeros((self.cells, self.cells), dtype=bool)
+        self.uncertain = np.zeros((self.cells, self.cells), dtype=bool)
         alive = False
         for layer in self._layers.values():
             self.occupied |= layer.occupied
             if self._is_alive(layer, t):
                 alive = True
+                self.doubtful |= layer.doubtful
+                self.uncertain |= layer.uncertain
                 np.maximum(self.free_at, layer.free_at, out=self.free_at)
+                np.maximum(self.likely_at, layer.likely_at, out=self.likely_at)
         return alive
 
     # -- looking up --------------------------------------------------------
@@ -192,16 +231,34 @@ class LocalGrid:
         iy = np.floor(np.asarray(y) / CELL).astype(int) - self.corner[1]
         return ix, iy, (ix >= 0) & (iy >= 0) & (ix < self.cells) & (iy < self.cells)
 
-    def look(self, x: np.ndarray, y: np.ndarray, t: float) -> tuple[np.ndarray, np.ndarray]:
+    def look(
+        self, x: np.ndarray, y: np.ndarray, t: float, creeping: bool = False
+    ) -> tuple[np.ndarray, np.ndarray]:
         """For world points, as of the last ``refresh``: whether something is
-        there, and seconds since it was seen free (infinity: not known)."""
+        there, and seconds since it was seen free (infinity: not known). Only for
+        ``creeping`` may small dark things have been overlooked."""
         ix, iy, inside = self.index(x, y)
         occupied = np.zeros(ix.shape, dtype=bool)
         age = np.full(ix.shape, np.inf)
         occupied[inside] = self.occupied[ix[inside], iy[inside]]
-        age[inside] = t - self.free_at[ix[inside], iy[inside]]
+        age[inside] = t - (self.likely_at if creeping else self.free_at)[ix[inside], iy[inside]]
         age[age < -1e-6] = np.inf  # the clock was set back
         return occupied, age
+
+    def doubted(
+        self, x: np.ndarray, y: np.ndarray, t: float, creeping: bool = False
+    ) -> np.ndarray:
+        """Whether, at these world points, a sensor keeps failing and no other one
+        has seen the place free."""
+        marks, seen_at = (
+            (self.doubtful, self.likely_at) if creeping else (self.uncertain, self.free_at)
+        )
+        ix, iy, inside = self.index(x, y)
+        out = np.zeros(ix.shape, dtype=bool)
+        ix, iy = ix[inside], iy[inside]
+        seen = t - seen_at[ix, iy] <= config.VEHICLE_FREE_VALID_SECONDS
+        out[inside] = marks[ix, iy] & ~seen
+        return out
 
 
 def _shifted(cells: np.ndarray, step: np.ndarray, empty: float | bool) -> np.ndarray:
@@ -217,13 +274,19 @@ def _shifted(cells: np.ndarray, step: np.ndarray, empty: float | bool) -> np.nda
     return out
 
 
-def _views(reading: RangeReading) -> tuple[np.ndarray, np.ndarray]:
-    """Two (_BINS,) arrays of metres from the sensor in each direction: how far
-    everything was seen to be free, and how far single rays reached.
+def _views(reading: RangeReading) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
+    """Four (_BINS,) arrays of metres from the sensor in each direction: how far
+    everything was seen to be free, how far single rays reached, and from where on
+    a failed ray leaves a doubt about small and about larger things (infinity: no
+    ray failed there).
 
     Between two rays, only as far as the gap between them is narrower than a
-    cell: beyond that a post could stand there unseen. A failed ray vouches for
-    nothing, however alone it is; the cells keep what earlier readings showed.
+    cell: beyond that a post could stand there unseen. A failed ray may have met
+    something dark. In a flat scan that thing lies between the measured rays on
+    both sides, so the narrower the gap, the further away it must be: nearer than
+    its width divided by the gap it would not fit. (One
+    direction more for rounding; half its width, because its near side is nearer
+    than its middle.) In anything else the doubt begins at the sensor.
     """
     ox, oy = reading.origin
     sure = 1.0 - reading.relative_error
@@ -241,7 +304,7 @@ def _views(reading: RangeReading) -> tuple[np.ndarray, np.ndarray]:
 
     looked = np.flatnonzero(np.isfinite(solid) | (reach > 0))
     if len(looked) < 2:
-        return np.zeros(_BINS), np.zeros(_BINS)
+        return np.zeros(_BINS), np.zeros(_BINS), np.zeros(_BINS), np.zeros(_BINS)
     value = np.where(np.isfinite(solid), solid, reach)
     everywhere = np.arange(_BINS)
     after = np.searchsorted(looked, everywhere) % len(looked)
@@ -253,8 +316,22 @@ def _views(reading: RangeReading) -> tuple[np.ndarray, np.ndarray]:
     clear = np.where(np.isfinite(solid) | (reach > 0), clear, between)
     failed = np.zeros(_BINS, dtype=bool)
     failed[_bins(reading.failed_bearings)] = True
-    clear[_spread(failed, 2)] = 0.0
-    return clear, value
+    failed[_bins(reading.unsure_bearings)] = True
+
+    def doubt_from(width: float) -> np.ndarray:
+        fits = np.zeros(_BINS)
+        if reading.single_rays:
+            fits = np.minimum(
+                np.minimum(value[left], value[right]),
+                np.maximum(0.0, width / (gap + _BIN) - width / 2.0),
+            )
+        begins = np.where(failed, fits, np.inf)
+        return np.asarray(np.min([np.roll(begins, k) for k in range(-4, 5)], axis=0))
+
+    return (
+        clear, value, doubt_from(config.VEHICLE_SMALLEST_THING_METRES),
+        doubt_from(config.VEHICLE_SMALLEST_CREEPING_METRES),
+    )
 
 
 def _shortest_within(clear: np.ndarray, towards: np.ndarray, covers: np.ndarray) -> np.ndarray:

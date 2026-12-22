@@ -8,7 +8,7 @@ from dataclasses import dataclass, field, fields
 from pathlib import Path
 from typing import Any
 
-from holocontrol.sim.world import Obstacle, SimSensor
+from holocontrol.sim.world import Drift, Obstacle, SimGps, SimSensor
 from holocontrol.spatial.frames import Mount
 from holocontrol.toml_checks import TomlError, number, reject_unknown, table
 from holocontrol.vehicle.commands import PROFILES, DriveCommand, VehicleProfile
@@ -39,6 +39,10 @@ class Scenario:
     commands: tuple[TimedCommand, ...] = field(default=())
     """Used when there is no goal: each one holds until the next."""
     seconds: float = 60.0
+    drift: Drift = field(default_factory=Drift)
+    gps: SimGps | None = None
+    localize: bool = True
+    """Correct the position by what the lidar recognizes."""
 
 
 def load_scenario(path: Path, *, vehicle: str | None = None, seed: int = 0) -> Scenario:
@@ -49,11 +53,11 @@ def load_scenario(path: Path, *, vehicle: str | None = None, seed: int = 0) -> S
         raise TomlError(f"cannot read scenario {path}: {exc.strerror}") from exc
     except (tomllib.TOMLDecodeError, UnicodeDecodeError) as exc:
         raise TomlError(f"{path} is not valid TOML: {exc}") from exc
-    reject_unknown(data, ("vehicle", "goal", "run", "sensor", "obstacle", "command"), str(path))
+    reject_unknown(data, ("vehicle", "goal", "run", "gps", "sensor", "obstacle", "command"), str(path))
 
     where = f"{path}: [vehicle]"
     about = table(data.get("vehicle", {}), where)
-    reject_unknown(about, ("type", "x", "y", "yaw_deg"), where)
+    reject_unknown(about, ("type", "x", "y", "yaw_deg", "drift"), where)
     name = vehicle or about.get("type")
     if name not in PROFILES:
         raise TomlError(f"{where}: type must be one of {', '.join(PROFILES)}, not {name!r}")
@@ -61,6 +65,7 @@ def load_scenario(path: Path, *, vehicle: str | None = None, seed: int = 0) -> S
         number(about, "x", 0.0, where), number(about, "y", 0.0, where),
         math.radians(number(about, "yaw_deg", 0.0, where)),
     )
+    drift = _drift(table(about.get("drift", {}), f"{where} drift"), f"{where} drift")
     run = table(data.get("run", {}), f"{path}: [run]")
     reject_unknown(run, ("seconds",), f"{path}: [run]")
     seconds = number(run, "seconds", 60.0, f"{path}: [run]")
@@ -84,7 +89,8 @@ def load_scenario(path: Path, *, vehicle: str | None = None, seed: int = 0) -> S
     return Scenario(
         PROFILES[name], start, tuple(sensors),
         tuple(_obstacle(raw, w) for raw, w in _blocks(data, "obstacle", path)),
-        goal, tuple(sorted(commands, key=lambda c: c.t)), seconds,
+        goal, tuple(sorted(commands, key=lambda c: c.t)), seconds, drift,
+        _gps(table(data["gps"], f"{path}: [gps]"), f"{path}: [gps]", seed) if "gps" in data else None,
     )
 
 
@@ -93,6 +99,30 @@ def _blocks(data: dict[str, Any], key: str, path: Path) -> list[tuple[dict[str, 
     if not isinstance(raw, list):
         raise TomlError(f"{path}: write [[{key}]], with two brackets")
     return [(table(b, f"{path}: {key} {i}"), f"{path}: {key} {i}") for i, b in enumerate(raw, 1)]
+
+
+def _gps(raw: dict[str, Any], where: str, seed: int) -> SimGps:
+    reject_unknown(raw, ("noise", "wander", "hz", "gaps"), where)
+    noise, wander = number(raw, "noise", 0.5, where), number(raw, "wander", 1.0, where)
+    hz = number(raw, "hz", 5.0, where)
+    if noise <= 0 or wander < 0 or not 0.1 <= hz <= 50:
+        raise TomlError(f"{where}: noise must be above 0, wander not below, hz within 0.1 to 50")
+    try:
+        gaps = tuple((float(start), float(end)) for start, end in raw.get("gaps", []))
+    except (TypeError, ValueError):
+        raise TomlError(f"{where}: gaps must be a list of [from, to] seconds") from None
+    return SimGps(noise, wander, hz, gaps, seed)
+
+
+def _drift(raw: dict[str, Any], where: str) -> Drift:
+    reject_unknown(raw, ("distance", "turn", "pull_deg"), where)
+    drift = Drift(
+        number(raw, "distance", 0.0, where), number(raw, "turn", 0.0, where),
+        math.radians(number(raw, "pull_deg", 0.0, where)),
+    )
+    if max(abs(drift.distance), abs(drift.turn)) > 0.5 or abs(drift.pull) > 0.5:
+        raise TomlError(f"{where}: distance and turn must be within 0.5, pull_deg within 28")
+    return drift
 
 
 def _command(raw: dict[str, Any], where: str) -> TimedCommand:

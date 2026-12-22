@@ -896,6 +896,15 @@ VEHICLE_GRID_CELL_METRES: float = 0.1
 # distance was too old by the time it got there.
 VEHICLE_FREE_VALID_SECONDS: float = 5.0
 
+# The smallest thing, metres across, that a sensor's failed rays are expected to
+# hide: the leg of a chair. It decides how near such a thing could be. With 0.04 a
+# simulated rover ran into posts of 2 cm.
+VEHICLE_SMALLEST_THING_METRES: float = 0.025
+# At creeping speed only things from this size on have to be ruled out. Otherwise a
+# vehicle that has not moved yet could never tell a thin post beside it from a
+# thicker one further away; a little motion tells them apart.
+VEHICLE_SMALLEST_CREEPING_METRES: float = 0.04
+
 # A place loses its "free" when rays towards it failed in this many readings in
 # a row, in directions at most FAILED_DRIFT_DEG apart. A thin post that swallows
 # light falls between the rays from afar and only fails them closer up. Three,
@@ -965,3 +974,48 @@ FIRE_STALE_SECONDS: float = 6.0
 # A warning ends after looking for this long without any sign. Time in which
 # nothing was looked at does not count.
 FIRE_CLEAR_SECONDS: float = 10.0
+
+# Finding the position again
+# (docs/superpowers/specs/2026-12-22-localization-design.md). CHOICES, tried in
+# simulation only.
+
+# A scan is kept for the map after this much travel or turning since the last one.
+LOCALIZE_KEEP_METRES: float = 0.5
+LOCALIZE_KEEP_DEG: float = 20.0
+# Kept scans; the oldest go first. 400 are at least 200 m of new ground.
+LOCALIZE_MAX_SCANS: int = 400
+# Points further than this from their partner on the map do not count, metres. The
+# first is for finding the match, the second for the last refinement.
+LOCALIZE_REACH_METRES: float = 0.6
+LOCALIZE_FINE_METRES: float = 0.15
+# Share of the points that must find a partner within the fine distance.
+LOCALIZE_MIN_SHARE: float = 0.5
+LOCALIZE_MIN_POINTS: int = 25
+# A single step may not correct more than this: larger ones are more likely wrong
+# matches than drift since the last scan.
+LOCALIZE_MAX_STEP_METRES: float = 0.4
+LOCALIZE_MAX_STEP_DEG: float = 8.0
+# The worst the vehicle's own count is expected to be, as a share of its way and
+# turning. Larger corrections than this explains are not believed.
+LOCALIZE_WORST_DRIFT: float = 0.2
+# How well the surroundings must fix a direction, 0 to 1: the share of points
+# whose surface faces it. Below this the vehicle's own count is used there.
+LOCALIZE_MIN_HOLD: float = 0.04
+
+# Satellite positions (docs/superpowers/specs/2026-12-22-localization-design.md).
+# CHOICES, tried in simulation only.
+
+# How well place and heading are known at the start: a compass indoors or near a
+# motor is easily 10 degrees off.
+ANCHOR_START_METRES: float = 0.5
+ANCHOR_START_RAD: float = 0.2
+# Error of the vehicle's own count per metre, alone and when the lidar recognized
+# the surroundings.
+ANCHOR_DRIFT: float = 0.08
+ANCHOR_DRIFT_RECOGNIZED: float = 0.01
+# Fixes are weighted as if they were this much worse than reported.
+ANCHOR_FIX_CAUTION: float = 3.0
+# Fixes further off than this many sigmas are not believed, unless this many in a
+# row say so.
+ANCHOR_GATE_SIGMAS: float = 4.0
+ANCHOR_REJECT_IN_A_ROW: int = 15

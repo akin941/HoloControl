@@ -105,6 +105,15 @@ class MoverTracker:
         velocity = _common(slopes[:2], slopes[2:])
         return Mover(points, centre, t, velocity, past, 0.5 * before.fresh + 0.5 * fresh)
 
+    def restless(self, t: float) -> list[Mover]:
+        """Groups that stand, at least partly, where it was free a moment ago: sure
+        to move or not, they are no landmarks."""
+        return [
+            g for g in self._groups
+            if g.fresh >= config.VEHICLE_MOVER_FRESH_SHARE / 2.0
+            and 0.0 <= t - g.seen_at <= config.VEHICLE_MOVER_FORGET_SECONDS
+        ]
+
     def moving(self, t: float) -> list[Mover]:
         """Groups that move and were seen recently enough to say where they are."""
         return [

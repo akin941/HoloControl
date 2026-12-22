@@ -143,7 +143,11 @@ class Governor:
             path = self._sweep(*route, now, t)
             if self._will_meet(route, now, t):
                 return _Path(True, path.oldest, path.oldest_beyond)
-            if path.occupied or path.oldest <= lag + _FORESEE_SECONDS:
+            if path.occupied:
+                return path
+            if self._enters_doubt(*route, now, t):
+                return _Path(False, math.inf, math.inf)
+            if path.oldest <= lag + _FORESEE_SECONDS:
                 return path
             if path.oldest > config.VEHICLE_FREE_VALID_SECONDS:
                 return path
@@ -211,8 +215,9 @@ class Governor:
         """Whether only cells beside the body are in doubt."""
         pace = self._pace(command)
         seconds = np.arange(0.0, (_CREEP_VIEW + CELL) / pace, CELL * 0.5 / pace)
-        path = self._sweep(*_drive(command, seconds), now, t)
-        if path.occupied:
+        way = _drive(command, seconds)
+        path = self._sweep(*way, now, t, creeping=True)
+        if path.occupied or self._enters_doubt(*way, now, t, creeping=True):
             return False
         if path.oldest_beyond > -math.inf:
             return path.oldest_beyond <= config.VEHICLE_FREE_VALID_SECONDS
@@ -222,7 +227,8 @@ class Governor:
         return path.oldest <= config.VEHICLE_CREEP_MEMORY_SECONDS
 
     def _sweep(
-        self, x: np.ndarray, y: np.ndarray, yaw: np.ndarray, now: Odometry, t: float
+        self, x: np.ndarray, y: np.ndarray, yaw: np.ndarray, now: Odometry, t: float,
+        creeping: bool = False,
     ) -> _Path:
         """Move the outline through these places (in the vehicle's frame)."""
         foot = self.profile.footprint
@@ -234,13 +240,33 @@ class Governor:
         for margin, outline in self._outlines if self._tight else self._outlines[-1:]:
             px, py = _placed(outline, x, y, yaw)
             away = _outside(px, py, foot, margin)
-            blocked, age = self._look(px, py, now, t)
+            blocked, age = self._look(px, py, now, t, creeping)
             entered = away > _ENTERED
             occupied |= bool((blocked & entered).any())
             if margin == self.profile.margin:
                 oldest = float(age[entered].max(initial=-math.inf))
                 beyond = float(age[away > _CREEP_RING].max(initial=-math.inf))
         return _Path(occupied, oldest, beyond)
+
+    def _enters_doubt(
+        self, x: np.ndarray, y: np.ndarray, yaw: np.ndarray, now: Odometry, t: float,
+        creeping: bool = False,
+    ) -> bool:
+        """Whether an outline gets to where a sensor keeps failing. That is worse
+        than unseen: something may be there that swallows its light. The inner
+        outlines count too, for things that stand within the margin already."""
+        if not self.grid.uncertain.any():
+            return False
+        c, s = math.cos(now.yaw), math.sin(now.yaw)
+        for margin, outline in self._outlines:
+            px, py = _placed(outline, x, y, yaw)
+            entered = _outside(px, py, self.profile.footprint, margin) > _ENTERED
+            px, py = px[entered], py[entered]
+            if self.grid.doubted(
+                now.x + c * px - s * py, now.y + s * px + c * py, t, creeping
+            ).any():
+                return True
+        return False
 
     def _something_beside(self, now: Odometry) -> bool:
         """Whether anything is within the margin already (or a cell beyond it).
@@ -254,10 +280,10 @@ class Governor:
         return bool((foot.distance(ahead, left) <= reach).any())
 
     def _look(
-        self, px: np.ndarray, py: np.ndarray, now: Odometry, t: float
+        self, px: np.ndarray, py: np.ndarray, now: Odometry, t: float, creeping: bool
     ) -> tuple[np.ndarray, np.ndarray]:
         c, s = math.cos(now.yaw), math.sin(now.yaw)
-        return self.grid.look(now.x + c * px - s * py, now.y + s * px + c * py, t)
+        return self.grid.look(now.x + c * px - s * py, now.y + s * px + c * py, t, creeping)
 
 
 # Cells up to this far beside the body may be entered unseen, creeping, if the

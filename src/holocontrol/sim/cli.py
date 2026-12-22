@@ -5,10 +5,12 @@ from __future__ import annotations
 import argparse
 import sys
 import time
+from dataclasses import replace
 from pathlib import Path
 
 from holocontrol.sim.run import COLLISION, CONTROL_SECONDS, MET_MOVING, Simulation
 from holocontrol.sim.scenario import load_scenario
+from holocontrol.sim.world import Drift
 from holocontrol.toml_checks import TomlError
 from holocontrol.vehicle.commands import PROFILES
 
@@ -26,11 +28,25 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--headless", action="store_true", help="no window, only the report")
     parser.add_argument("--speed", type=float, default=1.0, help="2 is twice as fast (window only)")
     parser.add_argument("--seed", type=int, default=0, help="other sensor noise")
+    parser.add_argument(
+        "--drift", type=float, metavar="SHARE",
+        help="how wrongly the vehicle counts its own motion: 0.05 is 5 %% in distance "
+        "and turning, and 1.5 degrees of unnoticed turning per metre",
+    )
+    parser.add_argument(
+        "--no-localize", action="store_true",
+        help="do not correct the position by what the lidar recognizes",
+    )
     args = parser.parse_args(argv)
     if not 0.1 <= args.speed <= 20:
         parser.error("--speed must be between 0.1 and 20")
+    if args.drift is not None and not -0.5 <= args.drift <= 0.5:
+        parser.error("--drift must be between -0.5 and 0.5")
     try:
-        sim = Simulation(load_scenario(args.scenario, vehicle=args.vehicle, seed=args.seed))
+        scenario = load_scenario(args.scenario, vehicle=args.vehicle, seed=args.seed)
+        if args.drift is not None:
+            scenario = replace(scenario, drift=Drift(args.drift, args.drift, args.drift / 2.0))
+        sim = Simulation(replace(scenario, localize=not args.no_localize))
     except TomlError as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 2

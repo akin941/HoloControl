@@ -31,7 +31,8 @@ width = 1.0
 x = 12.0
 y = 2.0
 radius = 0.6
-[[obstacle]]          # another boat crossing
+[[obstacle]]          # another boat crossing. It looks out for nobody: with --seed 1
+                      # it runs into the vehicle, which waits a little too near
 x = 15.0
 y = -4.0
 length = 3.0

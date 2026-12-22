@@ -1,0 +1,39 @@
+# A boat on open water. There is nothing for its lidar to recognize, it counts its
+# own way 5 % wrong, and between 20 and 35 seconds the satellites are gone.
+#
+#   uv run holocontrol-sim examples/sim/open_water.toml
+#
+# Delete the [gps] block to see where it ends up without satellites.
+
+[vehicle]
+type = "boat"
+drift = { distance = 0.05, turn = 0.05, pull_deg = 0.5 }
+
+[goal]
+x = 45.0
+y = 18.0
+
+[run]
+seconds = 120
+
+[gps]
+noise = 0.4           # metres that change with every position
+wander = 0.8          # metres that wander slowly, over about a minute
+hz = 5
+gaps = [[20, 35]]     # seconds without a position: [[from, to], ...]
+
+[[sensor]]
+name = "mast"
+type = "lidar"
+z = 1.0
+
+[[obstacle]]          # a buoy
+x = 20.0
+y = 7.0
+radius = 0.5
+[[obstacle]]          # an anchored boat
+x = 34.0
+y = 12.0
+length = 4.0
+width = 1.6
+yaw_deg = 60
