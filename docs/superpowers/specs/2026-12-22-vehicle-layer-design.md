@@ -92,8 +92,11 @@ each now fixed and covered by a test:
 
 - **Cameras alone are not enough** with the present depth model. In calm random
   worlds a rover with three or four of them reached its goal in 2 of 8 runs and a
-  drone in 4 of 8, slowly; the rest stood still or ran out of time. With a lidar
-  all 6 did. One forward camera allows at most a creep, straight ahead.
+  drone in 5 of 8, slowly; the rest stood still or ran out of time. With a lidar
+  all 8 did. One forward camera allows at most a creep, straight ahead.
+- **The upper edge of the height band must be the vehicle's own height.** A camera
+  has to see everything up to it. Left at 1.8 m, a camera 0.4 m up never sees the
+  first 2 m well enough, and the vehicle does not move at all.
 - **What no sensor can see is not avoided:** glass for a lidar, anything lower
   than a flat scanner. Combine different kinds, low enough on the vehicle.
 - **Things that swallow a lidar's light are hard.** Standing still it cannot tell

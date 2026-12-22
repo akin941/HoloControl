@@ -25,6 +25,9 @@ z = 0.4               # where it sits on the vehicle: x, y, z, yaw_deg, ...
 # hz = 10.0           # readings per second
 # delay = 0.05        # seconds until a reading arrives
 # silent_from = 5.0   # fails at this time, to see what happens
+# high = 0.6          # for a camera: it need not see what is higher than this,
+                      # because the vehicle passes under it. Set it, or a low
+                      # camera will not let the vehicle move
 
 [[obstacle]]          # walls
 x = 4.0
