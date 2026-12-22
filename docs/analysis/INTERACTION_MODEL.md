@@ -254,7 +254,7 @@ Replaying the full real session gives:
 | A drag keeps its release confirmation; a 2-frame glitch does not drop it | `test_a_two_frame_glitch_mid_drag_does_not_drop_it`, `test_a_drag_releases_after_the_unchanged_drag_confirmation` |
 | A fist during a drag releases the button before the clutch takes over | `test_a_fist_during_a_drag_releases_before_the_clutch_takes_over`, `test_drag_reliability` |
 | 150 ms dropout bridge; sustained loss releases after the grace, on the clock | `test_a_brief_dropout_keeps_the_drag`, `test_sustained_hand_loss_releases_the_button_after_the_grace` (15/30/60 fps) |
-| A camera that stops delivering frames releases a held button once, after 0.25 s; shorter gaps keep the drag | `test_camera_silence` |
+| A camera that stops delivering frames counts as hand loss after 0.25 s: a held button is released once, the cursor does not jump and a half-closed pinch does not press when the picture returns; shorter gaps change nothing | `test_camera_silence` |
 | A returning hand never jumps the cursor, even after a long loss | `test_a_hand_coming_back_elsewhere_does_not_jump_the_cursor` |
 | A second hand cannot steal a drag | `test_a_second_hand_cannot_steal_a_drag_from_the_preferred_hand`, `test_drag_reliability` |
 | A frame that emergency-releases can never also press (no UP-then-DOWN left held) | `test_an_ownership_switch_on_the_frame_a_pinch_starts_never_leaves_the_os_button_down`, `test_a_disabled_driver_never_turns_a_pinch_into_a_press` |

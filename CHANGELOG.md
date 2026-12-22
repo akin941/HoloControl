@@ -22,11 +22,17 @@ this project uses semantic versioning from 0.2.0 onward.
   delivering frames (unplugged, driver stall). The hand-loss rule only ran on
   new frames, so the button used to stay down until frames came back or the
   program quit. After 0.25 s without a frame
-  (`CAMERA_SILENCE_RELEASE_SECONDS`) the ordinary hand-loss release now runs
+  (`CAMERA_SILENCE_SECONDS`) the ordinary hand-loss release now runs
   once: the pending double-click is dropped, the cursor does not move when the
   picture returns, and a pinch that is still closed has to open before it can
   press again. Shorter gaps keep the drag. The session log says
   `button force-released: camera silent`.
+- The cursor no longer jumps when the camera goes silent with no button held
+  and the hand has moved by the time the picture returns (about 150 points for
+  a tenth of the picture). A pinch that was only half closed when the picture
+  stopped no longer clicks by itself when it returns, a scroll in progress
+  ends, and a fist keeps the cursor frozen throughout. Gaps under 0.25 s still
+  count as ordinary movement.
 - A pinch made with the other fingers curled no longer counts as a fist:
   with the thumb tip on the index tip and the index reaching out, the
   pinch is not released, does not clutch, and can start. In the owner's

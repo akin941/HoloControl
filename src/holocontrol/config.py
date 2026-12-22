@@ -276,8 +276,10 @@ HAND_DROPOUT_GRACE_SECONDS: float = 0.15
 
 # Camera silence: the hand-loss rule above runs once per NEW frame, so a
 # camera that stops delivering (unplugged, driver stall) never reaches it.
-# When the newest frame is older than this while a button is held, the loop
-# releases it (Session.release_if_camera_silent). Reasoned, not measured: no
+# When the newest frame is older than this, the loop treats the hand as lost
+# (Session.on_camera_silence): a held button is released, a half-closed pinch
+# is forgotten and the cursor takes a fresh baseline instead of jumping to
+# wherever the hand is when the picture returns. Reasoned, not measured: no
 # recorded session has frame-gap statistics yet, only a 29.9 fps average.
 #   Lower bound: it must exceed HAND_DROPOUT_GRACE_SECONDS, or Session would
 #   bridge the missing hand instead of releasing; and a drag must survive
@@ -290,7 +292,7 @@ HAND_DROPOUT_GRACE_SECONDS: float = 0.15
 # A hand lost just before the camera goes silent has already used up to
 # HAND_DROPOUT_GRACE_SECONDS, so the worst case for a held button is the sum,
 # 0.40 s. A trace shows real gaps as differences between frame "t" values.
-CAMERA_SILENCE_RELEASE_SECONDS: float = 0.25
+CAMERA_SILENCE_SECONDS: float = 0.25
 
 
 # ------------------------------------------------------------------ #

@@ -153,7 +153,10 @@ def replay(
         dt = float(record.get("dt", 1.0 / 30.0))
 
         hands = hands_from_record(record)
-        sf = session.step(hands, t, dt, seq, cursor_position=cursor.position())
+        sf = session.step(
+            hands, t, dt, seq, cursor_position=cursor.position(),
+            camera_silent=bool(record.get("camera_silent", False)),
+        )
         metrics.observe(sf)
         readings = sf.readings
 

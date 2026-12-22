@@ -108,10 +108,13 @@ bridge, scrolling from a bridged hand, dt-summed grace, mismatched label-flip
 distances, and engine state surviving `hand_tracking` being switched off.
 
 - **No frames counts as no hand.** The rules here run once per new frame. If
-  the camera itself goes silent while a button is held,
-  `Session.release_if_camera_silent` runs the same hand-loss release once the
-  newest frame is older than `CAMERA_SILENCE_RELEASE_SECONDS` (0.25 s). A hand
-  already being bridged at that moment is released within 0.40 s.
+  the camera itself goes silent, `Session.on_camera_silence` runs the same
+  hand-loss step once the newest frame is older than `CAMERA_SILENCE_SECONDS`
+  (0.25 s), whether or not a button is held: a held button is released, a
+  half-closed pinch is forgotten, a scroll ends, and the cursor re-baselines.
+  Fingers still touching when the picture returns have to open before they
+  click or scroll again. A fist clutch is kept, because nobody saw the fist
+  open. A hand already being bridged at that moment is released within 0.40 s.
 - **While frames arrive, the button outlives its hand by at most 0.15 s.** A bridged hand
   stops being bridged when the grace period expires. The hand is then
   reported lost, and the unchanged emergency path releases the button.

@@ -128,10 +128,11 @@ first thing to learn when something feels wrong.
    held exactly still, `DROPOUT_HOLD`, and re-baselines when the hand returns),
    so the bound on how long a button can outlive its hand is that grace period.
    All of this runs once per new frame. A live camera that delivers none for
-   `config.CAMERA_SILENCE_RELEASE_SECONDS` (0.25 s) while a button is held is
-   treated as hand loss by `Session.release_if_camera_silent`, called from the
-   loop's waiting branch; if the hand was already being bridged when the camera
-   went silent, the two limits add up (0.40 s).
+   `config.CAMERA_SILENCE_SECONDS` (0.25 s) is treated as hand loss by
+   `Session.on_camera_silence`, called from the loop's waiting branch: a held
+   button is released and the cursor re-baselines. A fist clutch survives it
+   (nobody saw the fist open). If the hand was already
+   being bridged when the camera went silent, the two limits add up (0.40 s).
    See `docs/analysis/DRAG_RELIABILITY.md`.
 6. **The interaction model is the owner's decision**
    (`docs/analysis/INTERACTION_MODEL.md`): a visible non-fist hand moves the

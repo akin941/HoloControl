@@ -1,4 +1,5 @@
-"""A live camera that stops delivering frames must not leave a button held.
+"""A live camera that stops delivering frames counts as a lost hand: no button
+stays held, and the cursor does not jump when the picture returns.
 
 Every release decision is made in ``Session.step``, which runs once per NEW
 frame, so an unplugged camera or a stalled driver used to bypass all of them
@@ -10,10 +11,13 @@ camera, no MediaPipe, no OS event.
 from __future__ import annotations
 
 import numpy as np
+import pytest
 
 from holocontrol import config
+from holocontrol import replay as replay_module
 from holocontrol.app import loop, outputs
 from holocontrol.app.session import Session
+from holocontrol.capabilities import Capability, CapabilitySet
 from holocontrol.gestures.types import CalibrationProfile
 from holocontrol.platform.base import ScreenGeometry
 from holocontrol.replay import load_trace, replay
@@ -22,7 +26,7 @@ from holocontrol.vision.landmarks import Hand
 
 DT = 1.0 / 30.0
 POS = (500.0, 500.0)
-LIMIT = config.CAMERA_SILENCE_RELEASE_SECONDS
+LIMIT = config.CAMERA_SILENCE_SECONDS
 
 LEFT_PROFILE = CalibrationProfile(
     contact_enter_2d=0.2974, contact_exit_2d=0.3699, local_gap_enter=1.0,
@@ -267,14 +271,155 @@ def test_the_trace_of_a_silent_release_replays_identically(monkeypatch, tmp_path
     assert all(not f["output"]["emit"] for f in back)
 
 
+def moving_open_hand() -> Script:
+    """An open hand moving steadily: the real cursor driver is armed."""
+    script = Script()
+    for i in range(20):
+        script.frames([index_hand("open_pinch", dx=0.004 * i)], 1)
+    return script
+
+
+def test_the_cursor_does_not_jump_after_a_silence_with_no_button_held(monkeypatch, tmp_path):
+    path = tmp_path / "jump.jsonl"
+    script = moving_open_hand()
+    before = len(script.items)
+    script.silence(2.0).frames([index_hand("open_pinch", dx=-0.12)], 15)
+    drive(monkeypatch, script, trace_path=path)
+    header, frames = load_trace(path)
+    assert any(f["output"]["emit"] for f in frames[:before]), "the driver must be armed"
+    after = frames[before:]
+    assert [f["output"]["emit"] for f in after] == [False] * len(after)
+    assert sum(abs(f["cursor"]["cursor_dx"]) for f in after) == 0.0
+    # One record for the whole silence, and it is not an emergency release.
+    assert len(frames) == len(script.items) + 1
+    result, _metrics = replay(header, frames, verify=True)
+    assert result.mismatches == []
+    assert "emergency_up" not in result.counters
+
+
+def test_the_cursor_follows_the_hand_again_after_the_silence(monkeypatch, tmp_path):
+    path = tmp_path / "resume.jsonl"
+    script = moving_open_hand().silence(2.0)
+    for i in range(15):
+        script.frames([index_hand("open_pinch", dx=-0.12 + 0.004 * i)], 1)
+    drive(monkeypatch, script, trace_path=path)
+    _header, frames = load_trace(path)
+    assert any(f["output"]["emit"] for f in frames[-10:])
+
+
+def test_a_gap_shorter_than_the_limit_does_not_interrupt_movement(monkeypatch, tmp_path):
+    path = tmp_path / "short.jsonl"
+    script = moving_open_hand().silence(LIMIT * 0.95)
+    script.frames([index_hand("open_pinch", dx=0.09)], 3)
+    drive(monkeypatch, script, trace_path=path)
+    _header, frames = load_trace(path)
+    assert len(frames) == len(script.items)
+    assert all(f["cursor"]["movement_state"] != "HAND_LOST" for f in frames)
+
+
+def test_a_pinch_half_closed_before_the_silence_does_not_press_after_it(monkeypatch):
+    script = Script().frames([index_hand("open_pinch")], 9).frames([index_hand("pinch")], 1)
+    script.silence(2.0).frames([index_hand("pinch")], 10)
+    assert drive(monkeypatch, script).left_names == []
+
+
+def clutched_then_silent() -> Script:
+    """Moving open hand, then a fist (the cursor is frozen), then no picture."""
+    return moving_open_hand().frames([index_hand("fist", dx=0.08)], 10).silence(0.3)
+
+
+def _total_movement(frames: list[dict]) -> float:
+    return sum(abs(f["cursor"]["cursor_dx"]) + abs(f["cursor"]["cursor_dy"]) for f in frames)
+
+
+def test_a_fist_that_outlasts_the_silence_still_freezes_the_cursor(monkeypatch, tmp_path):
+    path = tmp_path / "clutch.jsonl"
+    script = clutched_then_silent()
+    before = len(script.items)
+    for i in range(15):
+        script.frames([index_hand("fist", dx=0.08 - 0.02 * i)], 1)
+    drive(monkeypatch, script, trace_path=path)
+    _header, frames = load_trace(path)
+    assert frames[before - 1]["cursor"]["movement_state"] == "FIST_CLUTCH"
+    assert _total_movement(frames[before:]) == 0.0
+
+
+def test_opening_the_fist_after_the_silence_resumes_without_a_jump(monkeypatch, tmp_path):
+    path = tmp_path / "open.jsonl"
+    script = clutched_then_silent().frames([index_hand("fist", dx=-0.1)], 6)
+    opened = len(script.items) + 1  # +1: the record of the silence itself
+    script.frames([index_hand("open_pinch", dx=-0.1)], 8)
+    still = len(script.items) + 1
+    for i in range(12):
+        script.frames([index_hand("open_pinch", dx=-0.1 + 0.004 * i)], 1)
+    drive(monkeypatch, script, trace_path=path)
+    _header, frames = load_trace(path)
+    assert _total_movement(frames[opened:still]) == 0.0
+    assert any(f["output"]["emit"] for f in frames[still:])
+
+
+def test_a_hand_that_opened_during_the_silence_is_not_held_frozen_for_long():
+    d = Drive()
+    d.run([index_hand("open_pinch")], 9)
+    d.run([index_hand("fist")], 10)
+    assert d.silent(LIMIT + 0.001) is not None
+    bound = config.GESTURE_CONFIRM_FRAMES + config.CURSOR_FIST_RELEASE_CONFIRM_FRAMES
+    d.run([index_hand("open_pinch")], bound)
+    assert not d.session.controller.clutch_active
+
+
+def test_a_clutch_kept_through_a_silence_ends_if_the_hand_is_gone():
+    d = Drive()
+    d.run([index_hand("open_pinch")], 9)
+    d.run([index_hand("fist")], 10)
+    assert d.session.controller.clutch_active
+    assert d.silent(LIMIT + 0.001) is not None
+    d.run([], 1)
+    assert not d.session.controller.clutch_active
+
+
+def test_a_pinch_returning_after_a_clutched_silence_does_not_press(monkeypatch):
+    script = clutched_then_silent().frames([index_hand("pinch", dx=-0.1)], 12)
+    assert drive(monkeypatch, script).left_names == []
+
+
+def test_replay_moves_the_cursor_exactly_as_the_live_session_did(monkeypatch, tmp_path):
+    """A replayed silence must keep the clutch too, which only the record's
+    own marker can tell it."""
+    path = tmp_path / "replay.jsonl"
+    script = clutched_then_silent()
+    for i in range(15):
+        script.frames([index_hand("fist", dx=0.08 - 0.02 * i)], 1)
+    drive(monkeypatch, script, trace_path=path)
+    header, frames = load_trace(path)
+    moved: list[float] = []
+
+    class Recorder(replay_module.FakeCursor):
+        def move_by(self, dx: float, dy: float) -> None:
+            moved.append(dx)
+
+    monkeypatch.setattr(replay_module, "FakeCursor", Recorder)
+    result, _metrics = replay(header, frames, verify=True)
+    assert result.mismatches == []
+    live = [
+        f["cursor"]["cursor_dx"] * config.CURSOR_REAL_POINTS_PER_UNIT
+        for f in frames
+        if f["cursor"]["movement_state"] == "MOVING"
+    ]
+    assert len(moved) == len(live)
+    assert sum(moved) == pytest.approx(sum(live), abs=0.5)
+
+
 # ------------------------------------------------------------------ #
 # The Session decision
 # ------------------------------------------------------------------ #
 
 
 class Drive:
-    def __init__(self) -> None:
-        self.session = Session(profile=LEFT_PROFILE, button_enabled=True, mirror=False)
+    def __init__(self, capabilities: CapabilitySet | None = None) -> None:
+        self.session = Session(
+            profile=LEFT_PROFILE, button_enabled=True, mirror=False, capabilities=capabilities
+        )
         self.t = 0.0
         self.seq = 0
 
@@ -287,7 +432,7 @@ class Drive:
         return out
 
     def silent(self, seconds: float):
-        return self.session.release_if_camera_silent(self.t + seconds, self.t, self.seq)
+        return self.session.on_camera_silence(self.t + seconds, self.t, self.seq)
 
 
 def pressed() -> Drive:
@@ -339,6 +484,32 @@ def test_the_cursor_does_not_move_when_the_hand_returns_elsewhere():
     back = d.run([index_hand("open_pinch", dx=-0.25)], 1)[0]
     assert back.cursor.position == before
     assert (back.cursor.cursor_dx, back.cursor.cursor_dy) == (0.0, 0.0)
+
+
+def test_one_silence_is_handled_once():
+    d = Drive()
+    d.run([index_hand("open_pinch")], 9)
+    frame = d.silent(LIMIT + 0.001)
+    assert frame is not None and frame.emergency == ""
+    assert d.silent(LIMIT + 1.0) is None
+
+
+def test_a_silence_with_no_hand_in_view_is_ignored():
+    d = Drive()
+    d.run([], 5)
+    assert d.silent(LIMIT + 1.0) is None
+
+
+def test_a_silence_with_hand_tracking_off_is_not_repeated():
+    """Tracking off leaves the cursor's control hand set, so only the
+    once-per-silence guard stops a step every 2 ms."""
+    caps = CapabilitySet()
+    d = Drive(caps)
+    d.run([index_hand("open_pinch")], 9)
+    caps.request({Capability.HAND_TRACKING: False})
+    d.run([index_hand("open_pinch")], 2)
+    d.silent(LIMIT + 0.001)
+    assert d.silent(LIMIT + 0.003) is None
 
 
 def test_the_limit_is_past_the_dropout_grace():

@@ -195,6 +195,7 @@ class CursorController:
         self._fist_fast_streak = 0
         self._fist_release_streak = 0
         self._clutch_active = False
+        self._clutch_resume_frames = 0
         self._outlier_count = 0
         self._flip_guard_count = 0
         self._hand_switch_count = 0
@@ -241,6 +242,7 @@ class CursorController:
         self._pref_seen = 0
         self._frozen = False
         self._clutch_active = False
+        self._clutch_resume_frames = 0
         self._fist_streak = 0
         self._fist_fast_streak = 0
         self._fist_release_streak = 0
@@ -441,14 +443,20 @@ class CursorController:
         """
         return scroll_pose_active or ring_pinch_state in ("CLOSING", "RELEASING")
 
-    def _on_hand_lost(self) -> CursorSnapshot:
+    def _on_hand_lost(self, *, keep_clutch: bool = False) -> CursorSnapshot:
         # Hand loss = clutch: keep cursor in RELATIVE, fully reset in ABSOLUTE.
         if self._tracking_mode is TrackingMode.RELATIVE:
+            # A fist clutch outlives a silent camera, but not a frame that
+            # really shows no hand (which may only come after the silence).
+            if keep_clutch and self._clutch_active:
+                self._clutch_resume_frames = config.GESTURE_CONFIRM_FRAMES
+            else:
+                self._clutch_resume_frames = 0
+                self._clutch_active = False
+                self._frozen = False
             if self._control is not None:
                 self._control = None
                 self._pref_seen = 0
-                self._clutch_active = False
-                self._frozen = False
                 self._fist_streak = 0
                 self._fist_fast_streak = 0
                 self._fist_release_streak = 0
@@ -481,6 +489,7 @@ class CursorController:
         dt: float | None = None,
         *,
         dropout_hold: bool = False,
+        camera_silent: bool = False,
     ) -> CursorSnapshot:
         dt = _clamp_dt(dt)
         self._clock += dt
@@ -499,7 +508,7 @@ class CursorController:
             )
 
         if not hands:
-            return self._on_hand_lost()
+            return self._on_hand_lost(keep_clutch=camera_silent)
 
         if self._rebaseline_after_dropout:
             # First real frame after a bridge: start from a fresh baseline so
@@ -530,6 +539,12 @@ class CursorController:
         tip_pinch = reading is not None and reading.tip_pinch
         pose_fist = self._freeze_on_fist and pose is Pose.FIST and not tip_pinch
         fist_fast = self._freeze_on_fist and reading is not None and reading.fist_closing
+        if self._clutch_resume_frames > 0:
+            # Back from a silent camera with the clutch kept: the classifier
+            # calls every newly seen hand UNKNOWN for its first frames, which
+            # is not evidence that the fist opened.
+            self._clutch_resume_frames -= 1
+            pose_fist = True
         pinch_override = pinch_active and (pose_fist or fist_fast)
 
         pinch_state = reading.pinch_state if reading is not None else ""

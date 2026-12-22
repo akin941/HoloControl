@@ -506,11 +506,12 @@ def run_loop(
               "follow the instructions in the preview window.")
 
     def apply_camera_silence(sf: SessionFrame) -> None:
-        """Apply the release Session decided because the camera went silent.
+        """Apply the hand loss Session decided because the camera went silent.
 
-        The OS release comes first; the rest keeps the counters and the trace
-        in step with it. The trace needs the record: without it a replay would
-        keep holding a pinch the live session had dropped.
+        A button release, if any, comes first; the rest keeps the counters and
+        the trace in step with it. The trace needs the record: without it a
+        replay would keep a pinch or a cursor baseline the live session had
+        dropped.
         """
         real_frame = (
             real_driver.apply(
@@ -524,7 +525,8 @@ def run_loop(
         metrics.observe(sf)
         # Every other surface is redrawn per frame and stays frozen until the
         # camera returns; do not let the HUD keep saying the button is down.
-        print("\nCAMERA SILENT: held button released, waiting for frames")
+        released = "held button released, " if sf.emergency else ""
+        print(f"\nCAMERA SILENT: {released}waiting for frames")
         if status_hud is not None:
             with contextlib.suppress(Exception):
                 status_hud.update(
@@ -535,7 +537,7 @@ def run_loop(
                     face_active=face_tracker is not None,
                 )
         for latch in (button_latch, right_button_latch):
-            if latch is not None:
+            if latch is not None and sf.emergency:
                 latch.record("EMERGENCY_UP", 0.0, 0.0, time.monotonic())
         if trace_writer is not None:
             record = build_frame_record(
@@ -558,6 +560,7 @@ def run_loop(
                     else None
                 ),
             )
+            record["camera_silent"] = True  # replay must repeat the same step
             if bench_start is not None:
                 record["bench_stage"] = bench_script.position(sf.t - bench_start).stage
             trace_writer.write_frame(record)
@@ -582,7 +585,7 @@ def run_loop(
                 # new frame" answer: if the sleep overran, frames delivered
                 # meanwhile would otherwise be mistaken for silence.
                 if source_kind == "camera" and prev_frame_t is not None:
-                    silent = session.release_if_camera_silent(
+                    silent = session.on_camera_silence(
                         time.monotonic(), prev_frame_t, sequence
                     )
                     if silent is not None:

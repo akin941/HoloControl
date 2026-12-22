@@ -215,6 +215,9 @@ class Session:
         self._pinch_since = 0.0
         self._pinch_label: str | None = None
         self._index_dragging = False
+        # Timestamp of the last frame before the camera silence already
+        # handled by on_camera_silence, so one silence is handled once.
+        self._silence_handled_for: float | None = None
 
     def _clear_bridge(self) -> None:
         self._last_hand_by_label.clear()
@@ -306,7 +309,10 @@ class Session:
         cursor_position: tuple[float, float] | None = None,
         output_disabled: bool = False,
         face: FaceReading | None = None,
+        camera_silent: bool = False,
     ) -> SessionFrame:
+        """Process one frame. ``camera_silent`` marks the single hand-loss
+        step run for a silent camera (see ``on_camera_silence``)."""
         if self._capabilities is not None and not self._capabilities.is_enabled(
             Capability.HAND_TRACKING
         ):
@@ -365,7 +371,8 @@ class Session:
 
         control_bridged = self._controller.control_label in dropout_bridged
         cursor = self._controller.update(
-            display_hands, readings, dt, dropout_hold=control_bridged
+            display_hands, readings, dt,
+            dropout_hold=control_bridged, camera_silent=camera_silent,
         )
 
         # Control-hand selection and its actions.
@@ -407,6 +414,8 @@ class Session:
         # genuine ownership switch, a mapping guard or a disabled driver
         # release whichever button is down, left or right alike.
         emergency_info = compute_emergency(cursor, output_disabled)
+        if camera_silent and emergency_info.triggered:
+            emergency_info = replace(emergency_info, reason="camera silent")
         # A frame that forces a release can never also press: a PINCH_START
         # on an emergency frame (e.g. the new control hand's pinch starting
         # on the very frame ownership switches, or any pinch while the real
@@ -611,29 +620,37 @@ class Session:
             fist_now=reading.fist_now if reading is not None else False,
         )
 
-    def release_if_camera_silent(
+    def on_camera_silence(
         self, now: float, last_frame_t: float, seq: int = 0
     ) -> SessionFrame | None:
-        """Release a held button when the camera has stopped delivering.
+        """Treat a camera that has stopped delivering as a lost hand.
 
         ``step`` runs once per new frame, so without frames its hand-loss rule
         never fires. The live loop calls this while it waits: once the newest
-        frame is older than ``config.CAMERA_SILENCE_RELEASE_SECONDS`` and a
-        button is down, "no picture" is treated as "no hand" and goes through
-        the ordinary hand-loss step. That one path releases both buttons,
-        drops the double-click history, forgets the held pinch (a pinch still
-        closed when the picture returns has to open before it can press) and
-        takes a fresh cursor baseline (no jump).
+        frame is older than ``config.CAMERA_SILENCE_SECONDS``, "no picture" is
+        "no hand" and goes through the ordinary hand-loss step. That one path
+        releases a held button (left or right) and drops the double-click
+        history, forgets a held or half-closed pinch (fingers still touching
+        when the picture returns have to open before they can press), and
+        takes a fresh cursor baseline, so a hand that comes back somewhere
+        else does not move the cursor. The one difference from a lost hand is
+        the fist clutch: nobody saw the fist open, so it keeps the cursor
+        frozen until the returning hand is seen open.
 
         Returns the frame for the caller to apply, or None when there is
-        nothing to do. It cannot return a second release for the same press:
-        afterwards no button is down.
+        nothing to do: the silence is still short, this silence was already
+        handled, or no hand was being tracked. ``emergency`` is set only when
+        a button really was released.
         """
         held = any(b is not None and b.is_down for b in (self._button, self._right_button))
-        silence = now - last_frame_t
-        if not held or silence <= config.CAMERA_SILENCE_RELEASE_SECONDS:
+        if (
+            now - last_frame_t <= config.CAMERA_SILENCE_SECONDS
+            or last_frame_t == self._silence_handled_for
+            or not (held or self._controller.control_label is not None)
+        ):
             return None
-        return replace(self.step([], now, silence, seq), emergency="camera silent")
+        self._silence_handled_for = last_frame_t
+        return self.step([], now, now - last_frame_t, seq, camera_silent=True)
 
     def _clear_pinch_travel(self) -> None:
         self._pinch_origin = None

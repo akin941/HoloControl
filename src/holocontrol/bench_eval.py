@@ -130,7 +130,8 @@ def evaluate(header: dict[str, Any], frames: list[dict[str, Any]]) -> list[Stage
         stage = record.get("bench_stage", "")
         t = float(record.get("t", 0.0))
         sf = session.step(hands_from_record(record), t, float(record.get("dt", 1 / 30)),
-                          int(record.get("seq", 0)), cursor_position=cursor.position())
+                          int(record.get("seq", 0)), cursor_position=cursor.position(),
+                          camera_silent=bool(record.get("camera_silent", False)))
         if sf.cursor.movement_state == "MOVING":
             cursor.move_by(sf.cursor.cursor_dx * ppu, sf.cursor.cursor_dy * ppu)
         if sf.snapped and sf.snap_to is not None:
