@@ -60,7 +60,7 @@ detectors overlook someone in 30 % of the pictures and are off by 14 % in distan
 | boat | 1.00 / 0.14 m/s | 11 / 5 of 16 | 25 / 45 s |
 
 - **The price is time.** Most runs that did not arrive were still under way after 60
-  seconds. An earlier version arrived twice as often, but it did not count how old a
+  seconds. An earlier version arrived clearly more often, but did not count how old a
   sighting was and broke rule 2.
 - With one detector in front, people it did not see were still passed at up to 0.75 m/s
   (rover) and 1.70 m/s (drone). **It takes a view all round.**
