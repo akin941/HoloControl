@@ -6,6 +6,13 @@ this project uses semantic versioning from 0.2.0 onward.
 ## [Unreleased]
 
 ### Added
+- **Distance and obstacles from any mix of sensors** (`--spatial`): eight
+  directions around the vehicle, each near / obstacle / clear / unknown, plus
+  metres on detected people, animals and vehicles. Sensors are listed in a rig
+  file (`--rig`): several cameras, and lidar or distance sensors through a small
+  adapter; a recording can stand in for one. `--distance-calibrate` gives a
+  camera real metres in about a minute. Approximate; indoor only for now. Needs
+  the optional extra `spatial` (macOS 14).
 - **Environment perception** (`--environment`, or the `environment` switch on
   the control page): boxes, names and track numbers for people, animals and
   vehicles, and "entered" / "left" events. Works on the live camera and on

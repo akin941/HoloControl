@@ -145,7 +145,29 @@ held button. File sources detect inline, so a clip always gives the same
 result, unless real mouse output is on. Nothing flows into `Session` or `RealOutput`. Design:
 `docs/superpowers/specs/2026-12-22-environment-perception-design.md`.
 
-## 7. Known structural debt
+## 7. Spatial perception (distance and obstacles)
+
+```
+main camera frame ──▶ worker thread ─ depth model ─ x calibration ─┐
+extra cameras ───────▶ (one per run, in turn)                       ├▶ RangeReading ─▶ ObstacleMap ─▶ 8 sectors, events
+lidar, distance sensors ──▶ polled by the loop on every frame ──────┘
+```
+
+- `spatial/` is pure and never asks what a reading came from. `frames.py`: the
+  vehicle frame (x forward, y left, z up) and mounts. `readings.py`: the one
+  format, `RangeReading`, and the conversions. `obstacles.py`: the fusion rules.
+  `rig.py`: the sensor list. `sensors.py`: the adapter interface and registry.
+- **To add a sensor:** a class with `poll(t)` and `close()`, one
+  `register_sensor_type` call, one block in the rig file.
+- `app/background.py` is the worker shared with environment perception: the
+  frame loop never waits for a model, a download or a device.
+- Later consumers (the vehicle layer, an occupancy grid) read `RangeReading` or
+  `ObstacleSnapshot`; neither needs to know the sensors.
+
+Design and measurements:
+`docs/superpowers/specs/2026-12-22-spatial-perception-design.md`.
+
+## 8. Known structural debt
 
 T16 moved the button, click, emergency and snap decisions into `Session.step`,
 so the live loop and replay no longer duplicate them.  What remains:
@@ -157,7 +179,7 @@ so the live loop and replay no longer duplicate them.  What remains:
 - Perception is hard-wired to hands.  A second modality (face) needs the
   plugin seam described in T29.
 
-## 8. Target architecture (after M1/M4/M6)
+## 9. Target architecture (after M1/M4/M6)
 
 ```
                   ┌────────────────────────────────────────────┐
@@ -190,7 +212,7 @@ Design rules for the target:
 - Configuration is a typed `Settings` object; `config.py` holds defaults and
   their derivations.
 
-## 9. Extension points
+## 10. Extension points
 
 - **New gesture**: add features in `geometry.py`, a scored pose or a new
   action FSM in `gestures/`, a calibration stage, an `Intent`, and an

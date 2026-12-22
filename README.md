@@ -278,6 +278,50 @@ giraffe; bicycle, car, motorcycle, airplane, bus, train, truck, boat.
 3. Leave the view for 3 seconds: `person #1 left` appears.
 4. Have a second person walk in: they get their own number, and yours stays.
 
+### Distance and obstacles
+
+```bash
+uv sync --extra dev --extra spatial                 # once; needs macOS 14 or newer
+uv run holocontrol --distance-calibrate             # once per camera, about a minute
+uv run holocontrol --cursor-debug --environment --spatial
+```
+
+The overlay and the control page show the nearest obstacle in each direction a
+sensor covers (`ahead ~1.1 m  NEAR`), and metres on every detected person,
+animal and vehicle. With one camera that is only what is in front of it.
+
+- **`unknown` is not `clear`.** It means no working sensor covers that direction.
+- **A camera's metres are approximate.** On indoor photos with sensor ground
+  truth it reported 103 of 112 obstacles nearer than 1.5 m, and warned in 27 of
+  126 directions that had none. The distance was typically off by 17 %, and by
+  more than half in one case out of ten.
+- **Never let it be the only thing that stops a vehicle.**
+- Without calibration no distance is shown: raw values are about 1.6 times too
+  far. The outdoor case has not been measured.
+- Off by default, no image stored, cannot affect the mouse. The first use
+  downloads a 99 MB model.
+
+#### More cameras, lidar, distance sensors
+
+List them in a rig file with their position and direction, and pass it with
+`--rig`. `examples/rig_camera_and_lidar.toml` explains every setting and plays a
+recorded lidar, so it can be tried without owning one:
+
+```bash
+uv run holocontrol --cursor-debug --spatial --rig examples/rig_camera_and_lidar.toml
+```
+
+Calibrate each extra camera by name: `--distance-calibrate rear --rig my_rig.toml`.
+A real lidar or distance sensor needs a small adapter class; the interface is at
+the top of `src/holocontrol/spatial/sensors.py`. Nothing else changes.
+
+**Camera checklist:**
+
+1. Calibrate. The last line should say the two distances agree within 25 %.
+2. Stand 1 m, then 2 m away (tape measure): compare with the number on your box.
+3. Hold a large object close to the camera: `ahead` turns `NEAR`.
+4. Move the cursor and pinch: it feels the same as without `--spatial`.
+
 ## Permissions
 
 - **Camera** is requested on the first run ("`python would like to access the
@@ -295,7 +339,7 @@ giraffe; bicycle, car, motorcycle, airplane, bus, train, truck, boat.
   encoded into logs, or sent anywhere by HoloControl code. Face data (T29)
   is held to a stricter version of this same rule -- see above.
 - **No first-party runtime network** except the one-time, hash-pinned model
-  downloads (hand_landmarker, face_landmarker, object_detector); each entry's
+  downloads (hand_landmarker, face_landmarker, object_detector, depth_indoor); each entry's
   SHA256 and size are pinned in `vision/model_store.py` and the cached file
   is re-verified on every run.
 - **OS input is opt-in and minimal.** Phases 1–3 import no Quartz or

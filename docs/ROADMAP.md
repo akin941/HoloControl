@@ -162,7 +162,9 @@ for robots, drones and land, sea and air vehicles. Order:
 2. Fire and smoke. No ready model with a clear licence was found, so this
    needs one trained by us, and evidence over several seconds. A warning aid,
    never a replacement for a smoke detector.
-3. Distance and obstacles (monocular depth).
+3. ~~Distance and obstacles.~~ **CODE DONE**, built for any mix of cameras, lidar
+   and distance sensors (owner's request). Only camera depth is real so far;
+   drivers wait for hardware. Not yet tried on the owner's camera.
 4. Vehicle command layer (stop, forward, turn), simulator first. Stabilization
    and emergency stop always stay in the vehicle's own controller.
 

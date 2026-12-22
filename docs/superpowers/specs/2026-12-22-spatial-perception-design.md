@@ -54,8 +54,21 @@ nothing from it is in the repository.
   on the other half a median error of 12 % and 36 % at the 90th percentile.
 - Warning at 1.25 times the wanted distance caught 69 of 72 zones with an
   obstacle nearer than 1.5 m, with 50 false warnings in 153. Under 1 m it
-  caught 6 of 9.
+  caught 6 of 9. (Prototype, before the code existed.)
 - About 290 ms per frame on two cloud CPU threads; hand latency unchanged.
+
+The finished code, measured the same way (scale from 80 photos, tested on 80
+others, its own directions, height band and thresholds):
+
+| | result |
+|---|---|
+| obstacle truly nearer than 1.5 m, reported near | 103 of 112 |
+| truly nearer than 1 m, reported near | 34 of 35 |
+| nothing within 1.5 m, reported near anyway | 27 of 126 |
+| distance error per direction | median 17 %, 90th percentile 53 % |
+
+The photos come from another camera, indoors; the camera's height and tilt were
+assumed. The owner's camera has not been measured.
 
 **It must not be the only thing that stops a moving vehicle.**
 

@@ -34,6 +34,8 @@ uv run holocontrol-pose-eval ~/pose.jsonl     # pose confusion matrix on recorde
 uv run holocontrol --gesture-bench --cursor-debug --real-cursor-dry-run --real-left-button --pinch-profile pinch_profile_v3.json --trace ~/holo_bench.jsonl
 uv run holocontrol-bench-eval ~/holo_bench.jsonl [--sweep NAME=V1,V2]   # labelled scorecard
 uv run holocontrol --environment --headless --source video --source-path clip.mp4   # environment perception, no camera
+uv run holocontrol --distance-calibrate [CAMERA] [--rig FILE]   # camera; owner only
+uv run holocontrol --spatial [--rig examples/rig_camera_and_lidar.toml] ...   # distance and obstacles
 uv run ruff check src tests     # lint
 uv run mypy                     # type check
 ```
@@ -60,6 +62,8 @@ src/holocontrol/
   config.py          all tunables as constants; every threshold has a comment with its rationale
   context.py         T30: advisory attention/fatigue/expression from face blendshapes; no clock, no OS
   environment.py     pure tracker: people/animals/vehicles -> objects, entered/left events; no clock, no OS
+  spatial/           pure, sensor-neutral distance and obstacles: frames, readings, obstacle map, rig file,
+                     sensor adapters, camera calibration
   trace.py           numeric session trace recorder (JSONL, numbers only)
   replay.py          offline trace replay driving the same Session as the live loop
   pose_eval.py       replay a recorded pose calibration through the pose classifier (holocontrol-pose-eval)
@@ -70,12 +74,13 @@ src/holocontrol/
     cli.py           argparse + mode flags (virtual / real-cursor / real-left-button / --headless / ...)
     session.py       Session: holds engine, cursor, button(s), scroll, clicks; step(hands, t, dt, seq)
     loop.py          live loop: camera -> hand (+ optional face) tracker -> Session.step -> RealOutput.apply
-    environment_runtime.py  runs the object detector on its own thread; the loop never waits for it
+    background.py    worker thread shared by the two runtimes below; the loop never waits for it
+    environment_runtime.py, spatial_runtime.py  object detection; depth + every rig sensor
     outputs.py       RealOutput: dry-run / real cursor / left+right button / scroll; emergency-up guards
     headless.py      T21: pure status-line formatting + the stop-signal handler
     calibration_cli.py  pinch, pose & cursor calibration CLIs
   vision/            camera (latest-frame thread), hand/face MediaPipe wrappers, landmarks, model_store
-                     (table of pinned models), object_detector.py, perception.py (Protocol), renderer.py (headless seam),
+                     (table of pinned models), object_detector.py, depth_estimator.py, perception.py (Protocol), renderer.py (headless seam),
                      debug_view (OpenCV overlay)
   gestures/          geometry (features), detector (pose scores), state_machine (pinch FSMs + per-hand
                      tracker, N-channel mutual exclusion for index/middle/ring), calibration
@@ -102,7 +107,7 @@ first thing to learn when something feels wrong.
 1. **Privacy**: frames stay in memory; never write images to disk or logs;
    no network in first-party code except the hash-pinned model download in
    `vision/model_store.py` (now a table of models -- hand_landmarker,
-   face_landmarker (T29) and object_detector, each independently pinned). `mediapipe` stays
+   face_landmarker (T29), object_detector and depth_indoor, each independently pinned). `mediapipe` stays
    pinned at `0.10.21` (later wheels embed Clearcut telemetry, see
    `docs/reports/PHASE_2_6_REPORT.md`). Re-verify before any bump.
    Face data (T29) gets stricter rules than hands, enforced in code: off by
@@ -119,6 +124,10 @@ first thing to learn when something feels wrong.
    advisory only, not in the trace, unimportable by `Session` and the input
    packages. It reports that there is a person, never who; identifying people
    needs a separate decision by the owner.
+   Spatial perception (`spatial/`, `Capability.SPATIAL`) follows them too. Two
+   more: `onnxruntime` stays at the audited 1.27.0 (1.32.0 has Microsoft
+   telemetry on by default), and a direction no working sensor covers is
+   `unknown`, never `clear`.
 2. **OS input is opt-in and minimal**: only `platform/macos_cursor.py` may
    import Quartz; it is lazily imported and used only behind `--real-cursor` /
    `--real-left-button` / `--real-right-button` (T19) / `--real-scroll`
