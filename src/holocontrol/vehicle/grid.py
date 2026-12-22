@@ -108,8 +108,10 @@ class LocalGrid:
         half = CELL * 0.71
         covers = np.ceil(np.arcsin(np.minimum(1.0, half / np.maximum(distance, half))) / _BIN)
         clear, through = _views(reading)
-        along = distance * np.cos(towards * _BIN - reading.axis)
-        in_view = (along >= reading.blind_within) | (reading.blind_within == 0.0)
+        along = distance
+        if reading.axis is not None and reading.blind_within > 0.0:
+            along = distance * np.cos(towards * _BIN - reading.axis)
+        in_view = along >= reading.blind_within
         shortest = _shortest_within(clear, towards, covers.astype(int))
         free = (distance + half < shortest) & in_view
         # To take back its own mark it is enough that a ray of this sensor now
@@ -119,7 +121,7 @@ class LocalGrid:
         gone = (distance + half < longest) & in_view
         blinded = np.zeros(_BINS, dtype=bool)
         blinded[_bins(reading.unsure_bearings)] = True
-        lost = _spread(blinded, 4) | self._failing_again(layer, reading, at)
+        lost = _spread(blinded, 4) | self._failing_again(layer, reading, at, clear > 0.0)
         lost_cells = -_shortest_within(-lost.astype(float), towards, covers.astype(int)) > 0
         layer.free_at[lost_cells] = -np.inf
         free &= ~lost_cells
@@ -134,7 +136,9 @@ class LocalGrid:
         layer.occupied[ix[inside], iy[inside]] = True
 
     @staticmethod
-    def _failing_again(layer: _Layer, reading: RangeReading, at: Odometry) -> np.ndarray:
+    def _failing_again(
+        layer: _Layer, reading: RangeReading, at: Odometry, measured: np.ndarray
+    ) -> np.ndarray:
         """Directions from the sensor whose rays have failed several times running."""
         turn = round(at.yaw / _BIN)
         failed = np.zeros(_BINS, dtype=bool)
@@ -144,7 +148,10 @@ class LocalGrid:
         drift = round(math.radians(config.VEHICLE_FAILED_DRIFT_DEG) / _BIN)
         before = -_shortest_within(-layer.failing, np.arange(_BINS), np.full(_BINS, drift))
         now = np.roll(_spread(failed, 2), turn)
-        layer.failing = np.where(now, before + 1, 0)
+        # Only where this reading measured something is the count over: scanners
+        # that send a turn in pieces look elsewhere in between.
+        layer.failing[np.roll(measured, turn) & ~now] = 0
+        layer.failing[now] = before[now] + 1
         return np.roll(layer.failing >= config.VEHICLE_FAILED_IN_A_ROW, -turn)
 
     def refresh(self, t: float) -> bool:

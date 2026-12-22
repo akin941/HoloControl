@@ -98,8 +98,8 @@ each now fixed and covered by a test:
   than a flat scanner. Combine different kinds, low enough on the vehicle.
 - **Things that swallow a lidar's light are hard.** Standing still it cannot tell
   a thin dark post nearby from a thick one far away, so it may refuse to set off
-  towards one. Driving fast with a coarse scanner it can notice a post thinner
-  than about 4 cm too late.
+  towards one. Driving, it can notice a thin one too late: with a 1-degree
+  scanner at 10 Hz, posts under 4 cm at 2 m/s and under 7 cm at 4 m/s.
 - A camera needs a few picture rows on a thing to know its height. Set the lower
   edge of the height band 5 cm below the lowest thing that matters.
 - **Moving things are not predicted.** The vehicle stops before what it sees, but

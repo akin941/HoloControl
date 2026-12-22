@@ -384,6 +384,35 @@ def test_two_parts_of_one_scan_both_count():
     assert _decide(governor).command == STOP
 
 
+def test_a_scan_sent_in_halves_still_counts_failing_rays():
+    governor = _governor(_scan())
+    for i in range(1, 6):
+        t = i * 0.1
+        full = lambda a: math.nan if abs(a) < 0.02 else math.inf  # noqa: E731
+        for start in (-90, 90):
+            angles = np.radians(np.arange(start, start + 180))
+            ranges = np.array([full(math.remainder(a, 2 * math.pi)) for a in angles])
+            governor.see(
+                from_lidar_scan("lidar", t, angles, ranges, Mount(z=0.4), max_range=10.0), HERE
+            )
+        limit = _decide(governor, t=t).limit
+    assert limit == UNSEEN
+
+
+def test_an_all_round_cloud_vouches_all_round():
+    turns = np.radians(np.arange(360))
+    rings = np.array([[r * math.cos(a), r * math.sin(a), -0.9] for a in turns for r in (0.7, 3.0, 9.0)])
+    cloud = from_point_cloud(
+        "c", 0.0, rings, Mount(z=0.9), HeightBand(0.3, 1.8), down_deg=45.0, up_deg=60.0
+    )
+    grid = LocalGrid()
+    grid.follow(0.0, 0.0)
+    grid.add(cloud, HERE)
+    grid.refresh(0.0)
+    _, age = grid.look(np.array([2.0, 0.0, -2.0]), np.array([0.0, 2.0, 0.0]), 0.0)
+    assert (age == 0.0).all()
+
+
 def test_single_failed_rays_do_not_stop_it():
     pick = np.random.default_rng(0)
     governor = Governor(ROVER)

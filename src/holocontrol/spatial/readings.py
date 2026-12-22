@@ -49,10 +49,11 @@ class RangeReading:
     max_range: float
     """Metres the sensor can see. An open ray proves nothing beyond this."""
     blind_within: float = 0.0
-    """Metres from ``origin``, along ``axis``, within which something at a height
-    that is in the way could be outside its view."""
-    axis: float = 0.0
-    """Radians: where it looks. ``blind_within`` is measured in this direction."""
+    """Metres from ``origin`` within which something at a height that is in the
+    way could be outside its view."""
+    axis: float | None = None
+    """Radians: where a camera looks. ``blind_within`` is then measured along
+    this direction, as the edges of a picture are straight; else, all round."""
     grazed: np.ndarray = field(default_factory=lambda: np.empty((0, 3)))
     """(N, 3) metres: surfaces just below the height that is in the way. Not an
     obstacle, but no reason either to forget the one they may be part of."""
