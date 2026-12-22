@@ -28,7 +28,9 @@ from __future__ import annotations
 import hashlib
 import logging
 import ssl
+import threading
 import urllib.request
+import uuid
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -109,6 +111,8 @@ MODEL_PATH = CACHE_DIR / HAND_LANDMARKER.filename
 
 _CHUNK = 1 << 16
 
+_LOCKS: dict[str, threading.Lock] = {}
+
 
 class ModelIntegrityError(RuntimeError):
     """Raised when the cached or downloaded model fails verification."""
@@ -136,17 +140,30 @@ def ensure_model(spec: ModelSpec = HAND_LANDMARKER, cache_dir: Path = CACHE_DIR)
 
     Order of operations:
       1. If a cached copy exists, verify its hash and return it.
-      2. Otherwise download over HTTPS into ``<cache_dir>/<name>.tmp``,
+      2. Otherwise download over HTTPS into ``<cache_dir>/<name>.<random>.tmp``,
          verify the hash, then atomically rename into place.
     Any failure leaves no usable-looking file behind.
     """
+    # One download per file at a time: a second caller (face or environment
+    # switched off and on again mid-download) waits, then uses the first one's
+    # result. Per file, so one model never holds up another.
+    with _LOCKS.setdefault(spec.filename, threading.Lock()):
+        return _ensure_model_locked(spec, cache_dir)
+
+
+def _ensure_model_locked(spec: ModelSpec, cache_dir: Path) -> Path:
     dest = cache_dir / spec.filename
     if dest.exists() and dest.stat().st_size > 0:
-        _verify(dest, spec)
+        try:
+            _verify(dest, spec)
+        except ModelIntegrityError:
+            dest.unlink(missing_ok=True)
+            raise
         return dest
 
     dest.parent.mkdir(parents=True, exist_ok=True)
-    tmp = dest.with_suffix(".tmp")
+    # A name of its own, because the lock does not reach other processes.
+    tmp = dest.with_suffix(f".{uuid.uuid4().hex}.tmp")
     logger.info("downloading %s model from %s", spec.key, spec.url)
     try:
         ctx = ssl.create_default_context()
