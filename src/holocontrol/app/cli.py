@@ -20,6 +20,7 @@ from holocontrol.app.calibration_cli import (
     run_pose_calibrate,
 )
 from holocontrol.app.loop import run_loop
+from holocontrol.app.paths import intent_socket_path
 from holocontrol.app.settings import (
     Settings,
     list_profiles,
@@ -203,6 +204,16 @@ def main(argv: list[str] | None = None) -> int:
         "default; this flag IS the confirmation it needs. Each camera must be "
         "calibrated once (--distance-calibrate). Approximate, and never enough "
         "on its own to stop a vehicle. The first use downloads a 99 MB model.",
+    )
+    parser.add_argument(
+        "--intents",
+        nargs="?",
+        const="",
+        default=None,
+        metavar="SOCKET",
+        help="tell other programs on this computer what your hands do (pointer, press, "
+        "grip, throw), through a local socket only you can open. They can listen, not "
+        "steer; nothing goes over a network. See docs/PROTOCOL.md.",
     )
     parser.add_argument(
         "--two-hands",
@@ -744,6 +755,10 @@ def main(argv: list[str] | None = None) -> int:
             two_hands=args.two_hands,
             real_windows=args.real_windows,
             holo=args.holo,
+            intents=(
+                None if args.intents is None
+                else Path(args.intents).expanduser() if args.intents else intent_socket_path()
+            ),
             desk_folder=Path(args.desk).expanduser() if args.desk is not None else None,
             rig=rig,
             gesture_bench=args.gesture_bench,

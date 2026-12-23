@@ -1168,3 +1168,16 @@ HOLO_ROOM_CM: float = 60.0
 HOLO_REST_SECONDS: float = 20.0
 HOLO_HEAD_SECONDS: float = 0.08
 HOLO_FACE_EVERY_N_FRAMES: int = 2
+
+# ------------------------------------------------------------------ #
+# Steering a (simulated) vehicle with the hand (vehicle/hand_steering.py)
+# ------------------------------------------------------------------ #
+
+# Nothing heard for this long: stop. Nine pictures; the same as for a mouse button.
+STEERING_SILENT_SECONDS: float = 0.3
+# Widths of the pointer's world from the middle of the stick to where it begins to act,
+# and to full speed. CHOICES.
+STEERING_DEAD: float = 0.03
+STEERING_FULL: float = 0.25
+# Of the vehicle's fastest turn: a hand is not exact enough for all of it.
+STEERING_TURN_SHARE: float = 0.6

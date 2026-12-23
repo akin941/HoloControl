@@ -41,6 +41,7 @@ uv run holocontrol --distance-calibrate [CAMERA] [--rig FILE]   # camera; owner 
 uv run holocontrol --spatial [--rig examples/rig_camera_and_lidar.toml] ...   # distance and obstacles
 uv run holocontrol --fire-watch --headless --source video --source-path clip.mp4   # possible fire or smoke
 uv run holocontrol-sim examples/sim/room.toml --headless   # vehicle layer in the simulator
+uv run holocontrol-sim examples/sim/room.toml --hand   # steer it by hand; needs holocontrol --cursor-debug --intents
 uv run ruff check src tests     # lint
 uv run mypy                     # type check
 ```
@@ -71,10 +72,12 @@ src/holocontrol/
   spatial/           pure, sensor-neutral distance and obstacles: frames, readings, obstacle map, rig file,
                      sensor adapters, camera calibration
   vehicle/           pure: commands, remembered grid, governor (may only slow or stop), planner,
-                     controller, movers, beings (people and animals: may only add caution), search (where a scan leaves room for them), localizer + anchor (GPS) + navigator (goal only: the governor must never import them)
+                     controller, movers, beings (people and animals: may only add caution), search (where a scan leaves room for them), hand_steering (a stick that exists while one pinches), localizer + anchor (GPS) + navigator (goal only: the governor must never import them)
   sim/               top-down world, sensors and vehicles for the vehicle layer; holocontrol-sim
   toml_checks.py     shared checks for rig and scenario files
   trace.py           numeric session trace recorder (JSONL, numbers only)
+  protocol/          pure: what the hands do, as messages for other programs (docs/PROTOCOL.md);
+                     app/intent_socket.py hands them out: local, private, nothing is ever read
   replay.py          offline trace replay driving the same Session as the live loop
   pose_eval.py       replay a recorded pose calibration through the pose classifier (holocontrol-pose-eval)
   two_hands_eval.py  what a two-handed recording says about grips and throws (holocontrol-hands-eval)
@@ -122,7 +125,7 @@ first thing to learn when something feels wrong.
 ## Invariants (do not break)
 
 1. **Privacy**: frames stay in memory; never write images to disk or logs;
-   no network in first-party code except the hash-pinned model download in
+   no network in first-party code (`--intents` is a private Unix socket, not a network) except the hash-pinned model download in
    `vision/model_store.py` (now a table of models -- hand_landmarker,
    face_landmarker (T29), object_detector and depth_indoor, each independently pinned). `mediapipe` stays
    pinned at `0.10.21` (later wheels embed Clearcut telemetry, see

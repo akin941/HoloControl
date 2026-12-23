@@ -31,6 +31,7 @@ from holocontrol.app.headless import (
     print_status_line,
 )
 from holocontrol.app.holo_desk import HoloDesk
+from holocontrol.app.intent_socket import IntentSocket, IntentSocketError
 from holocontrol.app.metrics import SessionMetrics
 from holocontrol.app.outputs import (
     DryRunButtonOutput,
@@ -54,6 +55,7 @@ from holocontrol.platform import (
     ScreenMapper,
 )
 from holocontrol.platform.window_mover import WindowMover
+from holocontrol.protocol.intents import IntentStream
 from holocontrol.spatial.calibration import (
     CalibrationError,
     CameraCalibration,
@@ -104,6 +106,7 @@ def run_loop(
     real_windows: bool = False,
     holo: bool = False,
     desk_folder: Path | None = None,
+    intents: Path | None = None,
     rig: Rig | None = None,
 ) -> int:
     """Blocking main loop. Returns a process exit code.
@@ -469,6 +472,17 @@ def run_loop(
             log_event("output", f"real scroll init failed: {exc}", level=logging.ERROR)
             scroll_backend = None
 
+    # -- Other programs may listen to what the hands do ----------------------
+    intent_stream, intent_socket = IntentStream(), None
+    if intents is not None:
+        try:
+            intent_socket = IntentSocket(intents, intent_stream.hello())
+            print(f"INTENTS: other programs can listen at {intents}")
+            log_event("output", "intent socket open")
+        except IntentSocketError as exc:
+            print(f"intents unavailable: {exc}", file=sys.stderr)
+            log_event("output", "intent socket failed", level=logging.ERROR)
+
     # -- Two hands: virtual windows in the preview, or the real ones ---------
     window_mover: WindowMover | None = None
     if real_windows and real_backend is not None:
@@ -743,6 +757,12 @@ def run_loop(
                     time.sleep(0.002)
                 now = time.monotonic()
                 if (
+                    intent_socket is not None
+                    and prev_frame_t is not None
+                    and now - prev_frame_t > config.CAMERA_SILENT_SECONDS
+                ):
+                    intent_socket.publish(intent_stream.silence(now))
+                if (
                     source_kind == "camera"
                     and prev_frame_t is not None
                     and now - prev_frame_t > config.CAMERA_SILENT_SECONDS
@@ -954,6 +974,8 @@ def run_loop(
 
             # Apply the decided frame via RealOutput
             real_output.apply(sf, real_frame)
+            if intent_socket is not None:
+                intent_socket.publish(intent_stream.messages(sf))
             if window_mover is not None:
                 window_mover.update(sf.grip, real_cursor_pos)
             if desk is not None:
@@ -1373,6 +1395,8 @@ def run_loop(
         real_output.close()
         if window_mover is not None:
             window_mover.close()
+        if intent_socket is not None:
+            intent_socket.close()
         if trace_writer is not None:
             trace_writer.close()
             print(

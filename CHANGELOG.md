@@ -6,6 +6,12 @@ this project uses semantic versioning from 0.2.0 onward.
 ## [Unreleased]
 
 ### Added
+- **Steer the simulated vehicle with your hand** (`holocontrol-sim FILE.toml --hand`, with
+  `holocontrol --cursor-debug --intents` running): pinch and hold, up is forwards. Open the
+  hand and it stops; the safety code still decides.
+- **`--intents`**: other programs on your computer can listen to what your hands do
+  (pointer, press, grip, throw) through a private local socket. They can listen, not steer.
+  See `docs/PROTOCOL.md` and `examples/intents_client.py`.
 - **`holocontrol-hands-eval FILE --carries N`** lists the grips and throws in a two-handed
   recording and says which throwing speed fits you. The preview shows the speed of every
   release.

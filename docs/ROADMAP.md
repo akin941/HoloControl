@@ -149,7 +149,7 @@ Acceptance: a friend installs a `.dmg`, grants permissions from the wizard, and 
 
 ### M6 — Beyond the desktop
 
-- Action protocol (`protocol/`): serializable `Intent` events (Move, Click, Scroll, Gesture) over a local socket; adapters for macOS, Linux/X11, ROS2, smart-home. The `Session` already emits these internally after M1.
+- Action protocol: ~~events (pointer, press, scroll, grip, throw) over a local socket~~ **DONE** (`--intents`, `docs/PROTOCOL.md`); adapters for ROS2 and smart-home wait for something to connect.
 - 3D/AR: depth camera or two-camera triangulation; hand in world space; spatial UI prototypes.
 
 ### M6b — Two hands (started 2026-12-23)

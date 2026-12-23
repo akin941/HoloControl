@@ -35,6 +35,11 @@ def control_token_path() -> Path:
     return support_dir() / "control-token"
 
 
+def intent_socket_path() -> Path:
+    """Where other programs on this computer can listen (app/intent_socket.py)."""
+    return support_dir() / "intents.sock"
+
+
 def distance_calibration_path() -> Path:
     """One correction number per camera (spatial/calibration.py)."""
     return support_dir() / "distance_calibration.json"

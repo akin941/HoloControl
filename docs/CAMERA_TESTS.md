@@ -67,6 +67,22 @@ uv run holocontrol --cursor-debug --real-cursor --real-left-button --two-hands -
 - [ ] The first run explains it if the Accessibility permission is missing.
 - [ ] Over the desktop or a full-screen app nothing is taken, and the preview says why.
 
+## 1d. Driving the simulated rover with the hand
+
+In two windows of the terminal:
+
+```bash
+uv run holocontrol --cursor-debug --intents
+```
+```bash
+uv run holocontrol-sim examples/sim/room.toml --hand
+```
+
+- [ ] Pinch and hold, move the hand up: it drives. Left and right: it turns. Down: back.
+- [ ] Open the hand, or take it out of view: it stops at once.
+- [ ] Drive at a wall: it stops before it.
+- [ ] End the first program with `q` while driving: the rover stops.
+
 ## 1c. The holographic desktop
 
 ```bash

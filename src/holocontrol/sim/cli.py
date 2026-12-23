@@ -8,6 +8,8 @@ import time
 from dataclasses import replace
 from pathlib import Path
 
+from holocontrol.app.paths import intent_socket_path
+from holocontrol.sim.hand_link import HandLink
 from holocontrol.sim.run import COLLISION, CONTROL_SECONDS, MET_MOVING, Simulation
 from holocontrol.sim.scenario import load_scenario
 from holocontrol.sim.world import Drift
@@ -15,6 +17,7 @@ from holocontrol.toml_checks import TomlError
 from holocontrol.vehicle.commands import PROFILES
 
 _WINDOW = "HoloControl simulator"
+_HAND_SECONDS = 600.0
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -37,7 +40,15 @@ def main(argv: list[str] | None = None) -> int:
         "--no-localize", action="store_true",
         help="do not correct the position by what the lidar recognizes",
     )
+    parser.add_argument(
+        "--hand", nargs="?", const="", default=None, metavar="SOCKET",
+        help="steer it with your hand: needs 'holocontrol --cursor-debug --intents' running. "
+        "Pinch and hold: up is forwards, down backwards, left and right turn. Open the "
+        "hand and it stops. The safety code still decides.",
+    )
     args = parser.parse_args(argv)
+    if args.hand is not None and (args.headless or args.speed != 1.0):
+        parser.error("--hand needs the window and the usual speed")
     if not 0.1 <= args.speed <= 20:
         parser.error("--speed must be between 0.1 and 20")
     if args.drift is not None and not -0.5 <= args.drift <= 0.5:
@@ -46,9 +57,22 @@ def main(argv: list[str] | None = None) -> int:
         scenario = load_scenario(args.scenario, vehicle=args.vehicle, seed=args.seed)
         if args.drift is not None:
             scenario = replace(scenario, drift=Drift(args.drift, args.drift, args.drift / 2.0))
-        sim = Simulation(replace(scenario, localize=not args.no_localize))
+        scenario = replace(scenario, localize=not args.no_localize)
+        link = None
+        if args.hand is not None:
+            scenario = replace(scenario, seconds=max(scenario.seconds, _HAND_SECONDS))
+            link = HandLink(
+                Path(args.hand).expanduser() if args.hand else intent_socket_path(), scenario.profile
+            )
+        sim = Simulation(scenario, link.wish if link is not None else None)
     except TomlError as exc:
         print(f"error: {exc}", file=sys.stderr)
+        return 2
+    except OSError as exc:
+        print(
+            f"error: no hand to listen to ({exc}). Start this first, in another window:\n"
+            "  uv run holocontrol --cursor-debug --intents", file=sys.stderr,
+        )
         return 2
     if args.headless:
         sim.run()

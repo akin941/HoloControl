@@ -5,7 +5,7 @@ from __future__ import annotations
 import copy
 import math
 from collections import Counter
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field
 
 from holocontrol import config
@@ -74,8 +74,12 @@ class Report:
 class Simulation:
     """Iterate over it to advance one control step at a time."""
 
-    def __init__(self, scenario: Scenario) -> None:
+    def __init__(
+        self, scenario: Scenario, driver: Callable[[float], DriveCommand] | None = None
+    ) -> None:
+        """``driver``: somebody who steers, in place of the scenario's goal or commands."""
         self.scenario = scenario
+        self._driver = driver
         # Sensors have a state of their own; a scenario may be run again.
         self._sensors = copy.deepcopy(scenario.sensors)
         self._gps = copy.deepcopy(scenario.gps)
@@ -84,7 +88,8 @@ class Simulation:
         self.vehicle = SimVehicle(scenario.profile, *scenario.start, drift=scenario.drift)
         self.controller = VehicleController(self.vehicle, scenario.profile)
         self.navigator = (
-            Navigator(self.controller, scenario.goal, _scanner(scenario)) if scenario.goal else None
+            Navigator(self.controller, scenario.goal, _scanner(scenario))
+            if scenario.goal and driver is None else None
         )
         self.planner = self.navigator.planner if self.navigator else None
         self.report = Report()
@@ -115,6 +120,8 @@ class Simulation:
         return self.report
 
     def _wish(self, t: float) -> DriveCommand:
+        if self._driver is not None:
+            return self._driver(t)
         if self.navigator is not None:
             return self.navigator.wish(t)
         due = [c.command for c in self.scenario.commands if c.t <= t]

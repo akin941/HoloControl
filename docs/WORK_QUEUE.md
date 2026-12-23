@@ -16,6 +16,9 @@ more, then what they asked for, then the rest.
 | 5 | How far away a person is, from where their feet are in the picture | 14 % error of the depth model holds the vehicle up most | next |
 | 6 | A flying vehicle that knows its height may use its scan to find people | the drone gains nothing so far | dropped: a drone that speeds up tilts by 10 degrees and more, so its scan is a metre too high or low 5 m away. Knowing the height is not enough; it needs a drone that reports its tilt |
 | 7 | Holographic desktop with real depth | after the owner has something of their own on it | done |
+| 8 | Tell other programs what the hands do (`--intents`) | the first step from the desktop to the owner's own robots; in the roadmap from the start | done |
+| 9 | Steer the simulated vehicle with the hand | shows that step working, without anything real that could do harm | done |
+| 10 | Independent safety review of all changes since the last one | the rule for everything that touches the mouse, windows or privacy | running |
 
 ## Waits for the owner
 
