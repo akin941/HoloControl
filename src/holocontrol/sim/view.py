@@ -87,7 +87,8 @@ def draw(sim: Simulation, decision: Decision) -> np.ndarray:
     canvas = np.vstack([picture, np.full((_PANEL, SIZE, 3), 25, dtype=np.uint8)])
     lines = (
         f"{sim.scenario.profile.name}   t {t:5.1f} s   {decision.limit.upper()}"
-        + (f": {decision.reason}" if decision.reason else ""),
+        + (f": {decision.reason}" if decision.reason else "")
+        + ("   (finding a way out)" if sim.planner is not None and sim.planner.maneuvering else ""),
         f"asked    {_speeds(decision.wanted)}",
         f"allowed  {_speeds(decision.command)}",
         _position(sim),

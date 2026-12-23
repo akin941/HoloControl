@@ -18,6 +18,7 @@ from holocontrol import config
 from holocontrol.vehicle.beings import Being
 from holocontrol.vehicle.commands import STOP, DriveCommand, Odometry, VehicleProfile
 from holocontrol.vehicle.grid import CELL, LocalGrid
+from holocontrol.vehicle.maneuver import Maneuver, Search
 
 # Further ahead than this nobody goes on in a straight line.
 _FORESIGHT_SECONDS = 10.0
@@ -39,32 +40,95 @@ class Planner:
     def __init__(self, profile: VehicleProfile, goal: tuple[float, float]) -> None:
         self._profile = profile
         self.goal = goal
+        self._near = max(0.3, profile.footprint.length / 4.0)
         self.path: list[tuple[float, float]] = []
         """World points from the vehicle to the goal; empty when there is no way."""
         self._planned_at = -math.inf
         self._turning = 0
         self._still_since: float | None = None
+        self._search: Search | None = None
+        self._maneuver: Maneuver | None = None
+        self._again_at = -math.inf
+        self._stuck_since: float | None = None
+        """Not even turning, unlike ``_still_since``."""
 
     def arrived(self, now: Odometry) -> bool:
-        near = max(0.3, self._profile.footprint.length / 4.0)
-        return math.hypot(self.goal[0] - now.x, self.goal[1] - now.y) <= near
+        return math.hypot(self.goal[0] - now.x, self.goal[1] - now.y) <= self._near
 
     def command(
         self, grid: LocalGrid, now: Odometry, t: float, beings: Sequence[Being] = ()
     ) -> DriveCommand:
         if self.arrived(now):
+            self._search = self._maneuver = None
             return STOP
-        if not 0.0 <= t - self._planned_at < 0.5:
-            self._planned_at = t
-            self.path = self._plan(grid, now, t, beings)
         moving = math.hypot(now.velocity.forward, now.velocity.left) > 0.02
         if moving or self._still_since is None or t < self._still_since:
             self._still_since = t
+        if moving or abs(now.velocity.turn) > 0.05 or self._stuck_since is None or t < self._stuck_since:
+            self._stuck_since = t
+        way_out = self._way_out(grid, now, t, beings)
+        if way_out is not None:
+            return way_out
+        if not 0.0 <= t - self._planned_at < 0.5:
+            self._planned_at = t
+            self.path = self._plan(grid, now, t, beings)
         # Asked to go and not allowed to: face the way first, where possible.
         return self._follow(now, held_up=self._is_held_up(t)) if self.path else STOP
 
     def _is_held_up(self, t: float) -> bool:
         return self._still_since is not None and t - self._still_since > 1.5
+
+    # -- when there is no way ahead ----------------------------------------
+
+    @property
+    def maneuvering(self) -> bool:
+        return self._maneuver is not None
+
+    def _way_out(
+        self, grid: LocalGrid, now: Odometry, t: float, beings: Sequence[Being]
+    ) -> DriveCommand | None:
+        """Back, turn, forth again; ``None`` while the usual way of driving will do."""
+        stood = t - (self._stuck_since if self._stuck_since is not None else t)
+        if self._maneuver is not None:
+            wish = self._maneuver.command(now)
+            if not (self._maneuver.over or self._maneuver.lost) and stood < config.VEHICLE_MANEUVER_AGAIN_SECONDS:
+                self.path = self._maneuver.points
+                return wish
+            # Done, off the way, or not allowed to go on.
+            self._again_at = t if self._maneuver.lost else t + config.VEHICLE_MANEUVER_AGAIN_SECONDS
+            self._maneuver, self._planned_at = None, -math.inf
+            self._still_since = self._stuck_since = t
+            return STOP
+        if self._search is not None:
+            self._search.work(config.VEHICLE_MANEUVER_PLACES_A_STEP)
+            if not self._search.done:
+                return STOP
+            legs, self._search = self._search.legs, None
+            if legs:
+                self._maneuver, self._stuck_since = Maneuver(self._profile, legs), t
+            else:
+                self._again_at = t + config.VEHICLE_MANEUVER_AGAIN_SECONDS
+            return STOP
+        if 0.0 < self._again_at - t < 60.0:
+            return None
+        circling = self._inside_its_circle(now)
+        if circling and (abs(now.velocity.forward) > 0.02 or abs(now.velocity.turn) > 0.05):
+            return STOP  # first stand, then think
+        if circling or stood >= config.VEHICLE_MANEUVER_AFTER_SECONDS:
+            self._search = Search(self._profile, grid, now, t, self.goal, beings)
+            return STOP
+        return None
+
+    def _inside_its_circle(self, now: Odometry) -> bool:
+        """Whether the goal is too near and too far aside for the tightest bend: it would
+        go round it for ever."""
+        r = self._profile.min_turn_radius
+        if r == 0.0:
+            return False
+        dx, dy = self.goal[0] - now.x, self.goal[1] - now.y
+        ahead = math.cos(now.yaw) * dx + math.sin(now.yaw) * dy
+        aside = abs(math.cos(now.yaw) * dy - math.sin(now.yaw) * dx)
+        return math.hypot(ahead, aside - r) < r - self._near
 
     # -- finding a way -----------------------------------------------------
 

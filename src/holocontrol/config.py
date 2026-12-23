@@ -801,6 +801,13 @@ ENVIRONMENT_EXIT_SECONDS: float = 1.5
 # Events kept for the overlay and the control page (memory only).
 ENVIRONMENT_RECENT_EVENTS: int = 8
 
+# Watched places (zones.py). Looks at which somebody is inside before it counts, so that
+# a box that trembles across the line for one look says nothing; at 5 looks a second this
+# is 0.6 s. And how long they must be seen outside before they have gone out.
+# PROVISIONAL like all of the environment's thresholds.
+ZONE_LOOKS: int = 3
+ZONE_LEAVE_SECONDS: float = 1.0
+
 # ------------------------------------------------------------------ #
 # Spatial perception: distance and obstacles (off by default)
 # docs/superpowers/specs/2026-12-22-spatial-perception-design.md
@@ -958,6 +965,21 @@ VEHICLE_MOVER_FORGET_SECONDS: float = 1.0
 # How fast the doubt about its place grows, metres per second: it may speed up,
 # slow down or turn a little.
 VEHICLE_MOVER_DOUBT: float = 0.2
+
+# Getting out of where there is no way ahead (vehicle/maneuver.py). It begins to look for
+# a way after standing this long with somewhere to go: longer than a person needs to step
+# aside or the governor to see the ground again, shorter than anybody's patience.
+VEHICLE_MANEUVER_AFTER_SECONDS: float = 3.0
+# Metres per second at most while it does; a car backing out of a parking space does about
+# this.
+VEHICLE_MANEUVER_SPEED: float = 1.0
+# Places looked at in one control step, and before giving up. MEASURED in the simulator's
+# container: 100 take 15 to 30 ms of the 50 there are.
+VEHICLE_MANEUVER_PLACES_A_STEP: int = 100
+VEHICLE_MANEUVER_PLACES: int = 6000
+# After a search that found nothing, or a way that was refused, it waits this long: the
+# surroundings must have a chance to change.
+VEHICLE_MANEUVER_AGAIN_SECONDS: float = 2.0
 
 # ------------------------------------------------------------------ #
 # Fire watch (off by default)

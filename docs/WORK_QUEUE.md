@@ -29,10 +29,10 @@ without a camera, and otherwise takes what does not depend on how a gesture feel
 |---|---|---|---|
 | 12 | A virtual owner: hundreds of clicks, drags, grips and throws with tremor, blur and missed pictures | finds what a camera would find, as far as numbers can | done |
 | 13 | Put right what that shows | | done: throws 64 to 94 %, stretching 74 to 98 % |
-| 14 | A vehicle that can back out when there is no way ahead | it stands and waits today, with someone close in front for ever | next |
-| 15 | Places in the picture that are watched: who enters, who leaves, how long | the first use of the environment perception in a home; still never who | |
-| 16 | How far away a person is, from two cameras that both see them | the one way to a better distance that does not depend on seeing feet | |
-| 17 | `app/loop.py` in parts | 1400 lines in one function; every new part makes the next one harder | |
+| 14 | A vehicle that can back out when there is no way ahead | it stands and waits today, with someone close in front for ever | done: cars reach 31 of 31 goals in random clutter, before it 8 of 20 |
+| 15 | Places in the picture that are watched: who enters, who leaves, how long | the first use of the environment perception in a home; still never who | done: `--zones FILE` |
+| 16 | How far away a person is, from two cameras that both see them | the one way to a better distance that does not depend on seeing feet | dropped after calculating it: with cameras 0.3 m apart, as on a rover, the error is 30 to 50 % at 3 m, worse than the 14 % one camera is taken to have; it pays from 1.6 m apart on (6 to 12 %), so for a car or the corners of a room, when there is one |
+| 17 | `app/loop.py` in parts | 1400 lines in one function; every new part makes the next one harder | next |
 
 ## Waits for the owner
 

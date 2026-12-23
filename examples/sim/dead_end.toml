@@ -1,0 +1,35 @@
+# A car stands nose in, in a garage, and its goal lies behind it: back, turn, forth.
+#
+#   uv run holocontrol-sim examples/sim/dead_end.toml
+
+[vehicle]
+type = "car"
+
+[goal]
+x = -9.0
+y = 6.0
+
+[run]
+seconds = 60
+
+[[sensor]]
+name = "roof"
+type = "lidar"
+range = 12.0
+z = 1.0
+
+[[obstacle]]          # the garage: a wall ahead and one on each side
+x = 3.2
+y = 0.0
+length = 0.2
+width = 4.4
+[[obstacle]]
+x = 0.0
+y = 2.1
+length = 6.4
+width = 0.2
+[[obstacle]]
+x = 0.0
+y = -2.1
+length = 6.4
+width = 0.2

@@ -299,7 +299,8 @@ def test_the_planner_does_not_run_after_every_step_someone_takes():
     lidar = SimSensor("l", "lidar", Mount(z=0.3), 360.0, 10.0, 10.0, 0.0)
     governor, planner, sides = Governor(ROVER), Planner(ROVER, (7.0, 0.1)), []
     for i in range(12):
-        here = dataclasses.replace(HERE, t=i * 1.0)
+        # Turning a little: standing still altogether it would look for a way out.
+        here = dataclasses.replace(HERE, t=i * 1.0, velocity=DriveCommand(turn=0.2))
         for reading in lidar.poll(World(walls), here, here.t):
             governor.see(reading, here)
         governor.grid.refresh(here.t)

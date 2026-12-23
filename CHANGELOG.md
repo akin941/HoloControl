@@ -6,6 +6,10 @@ this project uses semantic versioning from 0.2.0 onward.
 ## [Unreleased]
 
 ### Added
+- **`--zones FILE`** watches places in the picture and says who (a person, an animal, a
+  vehicle; never which person) comes in, goes out or stays long.
+- **Vehicles find a way out** of dead ends: back, turn, forth, in the simulator and always
+  under the governor.
 - **Throwing and stretching** no longer start over when the camera misses a hand for a
   moment. `holocontrol-virtual-owner` performs every gesture hundreds of times in front of a
   made-up camera that errs, which is how this was found.

@@ -116,8 +116,8 @@ each now fixed and covered by a test:
 - **Moving things are predicted in a straight line only,** and the vehicle slows
   down for them or plans round them, but does not step aside once it stands
   (`2026-12-22-motion-prediction-design.md`).
-- **The planner does not reverse.** A car can end up in a place it would have to
-  back out of. It then stands still and reports `blocked`.
+- Backing out of a dead end needs ground seen free behind the vehicle
+  (`2026-12-23-maneuver-design.md`). Blind behind, it stands still and reports `blocked`.
 - Creeping can touch something that stands unseen right beside the body. Set
   `creep_speed` to 0 where that matters.
 - The vehicle's own count of its motion is trusted over the few seconds in which

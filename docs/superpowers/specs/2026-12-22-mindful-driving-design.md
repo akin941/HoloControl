@@ -78,7 +78,8 @@ detectors overlook someone in 30 % of the pictures and are off by 14 % in distan
   walks while the picture is worked on. A detector that sees 8 m lets them be too fast
   at first sight.
 - Between two people within half a metre it may find no motion it is allowed. The
-  planner never reverses, so with someone close in front it stands and waits.
+  planner backs away from someone close in front after three seconds, if it sees that
+  the ground behind it is free (`2026-12-23-maneuver-design.md`).
 - Two people who were never in one picture together can be taken for one if one of them
   is overlooked for longer than 0.7 s.
 - Someone who is not recognized is an obstacle like any other.
