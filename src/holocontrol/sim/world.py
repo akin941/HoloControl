@@ -215,7 +215,8 @@ class SimSensor:
         ranges = ranges * (1.0 + self._random.normal(0.0, 0.007, count).clip(-0.02, 0.02))
         ranges[self._random.random(count) < 0.01] = np.nan
         return from_lidar_scan(
-            self.name, t, angles, ranges, self.mount, max_range=self.max_range
+            self.name, t, angles, ranges, self.mount, max_range=self.max_range,
+            open_is_sure=True,
         )
 
     def _picture(self, world: World, x: float, y: float, yaw: float, t: float) -> RangeReading:
@@ -293,7 +294,7 @@ class SimDetector:
                 continue
             first = world.cast_each(eye_x, eye_y, np.array([way + bearing]), t)[:, 0]
             if int(first.argmin()) == i and self._random.random() >= self.miss:
-                found.append(self._sighting(one.being, bearing, distance, t, one.height >= 1.2))
+                found.append(self._sighting(one.being, bearing, distance, t, one.height >= max(1.2, self.mount.z)))
         if self._random.random() < self.invent:
             found.append(self._sighting(
                 "person", self._random.uniform(-half, half), self._random.uniform(1.0, self.max_range), t, True

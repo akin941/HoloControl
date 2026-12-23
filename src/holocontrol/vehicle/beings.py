@@ -11,7 +11,7 @@ from __future__ import annotations
 
 import math
 from collections.abc import Callable, Iterable, Mapping, Sequence
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from numbers import Real
 
 import numpy as np
@@ -37,6 +37,8 @@ _EDGE = 0.02
 # lying away from the camera they look less than 1 m tall from 2 m on.
 _UPRIGHT_METRES = 1.2
 _UPRIGHT_SHAPE = 2.0
+# A camera lower than this may look up at someone lying there.
+_UPRIGHT_FROM_METRES = 0.5
 
 
 @dataclass(frozen=True)
@@ -76,6 +78,9 @@ class Being:
     """Was in one picture together with another one: surely two."""
     eye: tuple[float, float] | None = None
     """Where the camera was, if a scan may be used to find out where they are."""
+    before: tuple[Being, ...] = field(default=(), compare=False)
+    """The sightings this one took the place of, newest first. They may have been of
+    somebody else, or this one of nobody."""
 
 
 class Beings:
@@ -135,14 +140,20 @@ class Beings:
             b for b in seen
             if b.seen_at == new.seen_at and b.detector == new.detector and b.kind == new.kind
         ]
-        kept = []
+        kept: list[Being] = []
+        replaced: list[Being] = []
         for b in seen:
             stale = new.seen_at - b.seen_at > config.BEING_BLINK_SECONDS and _same(b, new)
             if b is old or (stale and not b.apart):
+                replaced += [replace(b, before=()), *b.before]
                 continue  # an older, less exact sighting of the same one
             kept.append(replace(b, apart=True) if b in mates else b)
         apart = bool(mates) or (old is not None and old.apart)
-        self._seen = [*kept, replace(new, apart=apart)]
+        replaced = sorted(
+            (b for b in replaced if new.seen_at - b.seen_at <= config.BEING_MEMORY_SECONDS),
+            key=lambda b: -b.seen_at,
+        )
+        self._seen = [*kept, replace(new, apart=apart, before=tuple(replaced[:_MOST]))]
         if len(self._seen) > _MOST:
             self._seen.remove(max(self._seen, key=far))
 
@@ -199,7 +210,8 @@ def sightings_from_picture(
     ``aspect``: image height over width.
 
     Someone counts as upright only if all of them is in the picture, clearly taller than
-    wide and as tall as a grown person's shoulders."""
+    wide and as tall as a grown person's shoulders, and reaches up to the height of the
+    camera: whoever lies on the ground is below that, however wrong the distance is."""
     found = []
     for one in objects:
         if one.group not in KINDS:
@@ -218,8 +230,10 @@ def sightings_from_picture(
         widened = 2.0 * math.tan(math.radians(view.hfov_deg) / 2.0)
         height = (one.box.y1 - one.box.y0) * aspect * widened * ahead
         whole = one.box.y0 > _EDGE and one.box.y1 < 1.0 - _EDGE
+        top = math.degrees(math.atan((0.5 - one.box.y0) * aspect * widened)) + mount.pitch_deg
         upright = (
             doubt_share > 0.0 and whole
+            and mount.z >= _UPRIGHT_FROM_METRES and abs(mount.roll_deg) <= 2.0 and top >= 0.0
             and height >= max(_UPRIGHT_METRES, _UPRIGHT_SHAPE * (right - left) * ahead)
         )
         place = mount.to_vehicle(np.array([[ahead, -middle * ahead, 0.0]]))[0]

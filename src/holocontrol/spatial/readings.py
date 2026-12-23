@@ -61,7 +61,8 @@ class RangeReading:
     """Radians, seen from ``origin``: every ray that could not measure, single
     ones too. ``unsure_bearings`` are those that matter by themselves."""
     height: float | None = None
-    """Metres above the ground of a flat, level scan. ``None``: tilted or not known."""
+    """Metres above the ground of a flat, level scan that may tell where nobody is.
+    ``None``: it may not."""
     single_rays: bool = False
     """Every bearing is one ray of a flat scan, so that a failed one lies between the
     measured ones beside it. Not so in a picture: there a dark thing fails in the
@@ -119,7 +120,7 @@ def from_point_cloud(
 
 def from_lidar_scan(
     sensor: str, t: float, angles: np.ndarray, ranges: np.ndarray, mount: Mount,
-    *, max_range: float,
+    *, max_range: float, open_is_sure: bool = False,
 ) -> RangeReading:
     """A flat scan: angles in radians (positive left) and ranges in metres.
     ``max_range`` is how far the scanner reliably sees dark surfaces, which is
@@ -129,11 +130,14 @@ def from_lidar_scan(
     could not tell (often: too close), which is not the same thing as clear.
     Narrow gaps between measured rays are left out: real scans are full of them.
 
+    ``open_is_sure``: this scanner says NaN or 0, and never infinity, when something
+    dark gave no echo. Only then is it used to tell where nobody is.
+
     The height band is not applied: a flat scanner is mounted at the height it
     is meant to watch.
     """
     angles, ranges = np.asarray(angles, dtype=float), np.asarray(ranges, dtype=float)
-    level = max(abs(mount.pitch_deg), abs(mount.roll_deg)) <= 1.0 and mount.z > 0.0
+    fit = open_is_sure and max(abs(mount.pitch_deg), abs(mount.roll_deg)) <= 1.0 and mount.z > 0.0
     hit = np.isfinite(ranges) & (ranges > 0)
     open_ray = np.isposinf(ranges)
     return RangeReading(
@@ -143,7 +147,7 @@ def from_lidar_scan(
         _ray_bearings(angles[_wide_failures(angles, hit | open_ray)], mount), config.SPATIAL_LIDAR_ERROR, 2,
         config.SPATIAL_RANGE_VALID_SECONDS, max_range,
         failed_bearings=_ray_bearings(angles[~hit & ~open_ray], mount),
-        single_rays=True, height=mount.z if level else None,
+        single_rays=True, height=mount.z if fit else None,
     )
 
 

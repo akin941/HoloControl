@@ -137,6 +137,36 @@ def test_who_is_nowhere_to_be_found_is_soon_forgotten():
     assert governor.located(now.t) == []
 
 
+@pytest.mark.parametrize("ghost", [(2.0, -0.3), (2.4, 0.0), (0.4, 2.0)])
+@pytest.mark.parametrize("chair", [False, True])
+def test_somebody_invented_does_not_take_a_real_persons_place(ghost, chair):
+    """Seen once; then the detector makes somebody up nearby and overlooks them."""
+    person, governor = _person(1.3, 1.3), Governor(ROVER)
+    things = [person, Obstacle(*ghost, radius=0.2)] if chair else [person]
+    scan = SimSensor("l", "lidar", Mount(z=0.3), 360.0, 10.0, 10.0, 0.0, seed=2)
+    for i in range(66):
+        t = 0.05 * i
+        now = Odometry(t, 0.0, 0.0, 0.0)
+        for reading in scan.poll(World(things), now, t):
+            governor.see(reading, now)
+        if i == 15:
+            _notice(governor, [person], 0.5, 1.0)
+        if i == 31:
+            _notice(governor, [_person(*ghost)], 1.3, 1.0)
+        if i >= 15:
+            assert _nearest(governor, t) <= math.hypot(1.3, 1.3) - 0.25
+
+
+def test_a_clock_set_back_starts_the_search_again():
+    governor, t = _watch([_person(3.0, 0.0)])
+    assert governor.search._scans
+    now = Odometry(t - 0.5, 0.0, 0.0, 0.0)
+    scan = SimSensor("l0.3", "lidar", Mount(z=0.3), 360.0, 10.0, 10.0, 0.0)
+    for reading in scan.poll(World([]), now, now.t):
+        governor.see(reading, now)
+    assert not governor.search._scans and not governor.search._places
+
+
 # -- when a scan is no help: as if there were none ------------------------------------
 
 
@@ -161,7 +191,9 @@ def test_only_a_level_scan_of_known_height_counts():
         (Mount(z=0.3), 0.3), (Mount(), None), (Mount(z=0.3, pitch_deg=5.0), None),
         (Mount(z=0.3, roll_deg=-5.0), None),
     ):
-        assert from_lidar_scan("l", 0.0, angles, ranges, mount, max_range=8.0).height == height
+        assert from_lidar_scan("l", 0.0, angles, ranges, mount, max_range=8.0, open_is_sure=True).height == height
+    # It may take something dark for nothing at all.
+    assert from_lidar_scan("l", 0.0, angles, ranges, Mount(z=0.3), max_range=8.0).height is None
 
 
 @pytest.mark.parametrize("behind", [Obstacle(4.4, 0.0, length=0.2, width=4.0), Obstacle(4.3, 0.0, radius=0.3)])
@@ -260,12 +292,12 @@ def test_who_walks_away_and_turns_round_still_finds_it_standing(turns_at):
 # -- from the picture ------------------------------------------------------------------
 
 
-def _picture(x0, y0, x1, y1, metres):
+def _picture(x0, y0, x1, y1, metres, mount=Mount(x=0.2, z=1.0)):
     person = EnvironmentObject(
         1, "person", "person", 0.9, Box(x0, y0, x1, y1), 1.0
     )
     (one,) = sightings_from_picture(
-        [person], {} if metres is None else {1: metres}, 0.0, CameraView(70.0), Mount(x=0.2, z=1.0)
+        [person], {} if metres is None else {1: metres}, 0.0, CameraView(70.0), mount
     )
     return one
 
@@ -277,6 +309,33 @@ def test_upright_is_only_who_is_seen_whole_and_tall():
     assert not _picture(0.45, 0.3, 0.55, 1.0, 3.0).upright  # feet out of view: a table?
     assert not _picture(0.3, 0.7, 0.7, 0.9, 3.0).upright  # lying across
     assert not _picture(0.45, 0.6, 0.55, 0.9, 3.0).upright  # small
+    low, askew = Mount(z=0.3), Mount(z=1.0, roll_deg=10.0)
+    assert not _picture(0.45, 0.3, 0.55, 0.9, 3.0, low).upright
+    assert not _picture(0.45, 0.3, 0.55, 0.9, 3.0, askew).upright
+
+
+@pytest.mark.parametrize("height", [0.8, 1.0, 1.5, 2.0])
+@pytest.mark.parametrize("down", [0.0, 20.0])
+def test_nobody_who_lies_lengthwise_passes_for_upright(height, down):
+    """From above they look tall and narrow."""
+    pick = np.random.default_rng(1)
+    slope, standing = 2.0 * math.tan(math.radians(35.0)), 0
+    for near in np.arange(0.8, 5.0, 0.1):
+        for far, tall, wide in ((near + 1.7, 0.3, 0.35), (near + 0.3, max(1.9, height + 0.2), 0.45)):
+            ends = [
+                0.5 - math.tan(math.atan2(z - height, x) + math.radians(down)) / slope / 0.75
+                for x, z in ((near, 0.0), (near, tall), (far, 0.0), (far, tall))
+            ]
+            half = wide / 2.0 / near / slope
+            one = _picture(
+                0.5 - half, max(0.0, min(ends)), 0.5 + half, min(1.0, max(ends)),
+                near * pick.uniform(0.75, 1.3), Mount(z=height, pitch_deg=-down),
+            )
+            if tall < 0.5:
+                assert not one.upright, near
+            standing += one.upright and tall > 0.5
+    if down == 0.0:  # else the head is out of the picture, which proves nothing
+        assert standing > 0
 
 
 @pytest.mark.parametrize("eye", [(), (0.0,), (0.0, 0.0, 0.0), 3.0, (0.0, math.nan), ("a", "b")])

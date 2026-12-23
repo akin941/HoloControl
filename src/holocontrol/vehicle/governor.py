@@ -108,7 +108,7 @@ class Governor:
         self._tight = self._something_beside(now)
         self.movers = self.grid.movers(t)
         near = self.beings.around(t)
-        self._everywhere = self.search.everywhere(near, self.grid, t)
+        self._everywhere = self.search.everywhere(near, self.grid, t, now.x, now.y)
         # Whatever is decided now takes effect only after the reaction time, so
         # carrying on as it moves already has to be possible first.
         carrying_on = self._foresee(now.velocity, now, t)
@@ -140,9 +140,10 @@ class Governor:
 
     # -- people and animals ------------------------------------------------
 
-    def located(self, t: float) -> list[Being]:
-        """Everyone minded at ``t``, for the planner and the picture."""
-        return self.search.located(self.beings.around(t), self.grid, t)
+    def located(self, t: float, x: float = 0.0, y: float = 0.0) -> list[Being]:
+        """Everyone minded at ``t``, for the planner and the picture. ``x, y``:
+        the vehicle."""
+        return self.search.located(self.beings.around(t), self.grid, t, x, y)
 
     def _minds(
         self, near: list[Being], command: DriveCommand, now: Odometry, t: float

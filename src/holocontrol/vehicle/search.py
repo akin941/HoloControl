@@ -21,9 +21,9 @@ from holocontrol import config
 from holocontrol.spatial.readings import RangeReading
 from holocontrol.vehicle.beings import Being
 from holocontrol.vehicle.grid import CELL, LocalGrid, shifted
-from holocontrol.vehicle.movers import edge_of
 
 _REMEMBERED_SECONDS = 1.0  # scans, for pictures that arrive late
+_MOST_SEARCHED = 4  # people
 
 
 @dataclass(frozen=True)
@@ -44,6 +44,8 @@ class _Places:
     """Partly beyond what is remembered: only the camera counts."""
     nowhere: bool = False
     """The scans saw every place free that the camera can have meant."""
+    each: list[Being] | None = None
+    """What ``_each`` made of them."""
 
 
 class Search:
@@ -58,6 +60,13 @@ class Search:
         t = reading.t
         if reading.height is None or reading.height > config.BEING_LEG_HEIGHT_METRES:
             return
+        last = self._before.get(reading.sensor)
+        if last is not None and t < last.t:
+            # The clock was set back, or a reading overtaken: begin again.
+            self._scans.clear()
+            self._before.clear()
+            self._places.clear()
+            return
         if self._scans and t < self._scans[-1].t:
             return  # late: what came after it has been used already
         seen = _Scan(t, grid.corner.copy(), grid.nobody_seen_by(reading))
@@ -70,52 +79,71 @@ class Search:
         while t - self._scans[0].t > _REMEMBERED_SECONDS:
             self._scans.popleft()
 
-    def everywhere(self, around: list[Being], grid: LocalGrid, t: float) -> list[list[Being]]:
+    def everywhere(
+        self, around: list[Being], grid: LocalGrid, t: float, x: float = 0.0, y: float = 0.0
+    ) -> list[list[Being]]:
         """For each of ``around``: one for every place at which they may be. None at all
-        if they are nowhere, themselves if a scan is no help."""
+        if they are nowhere, themselves if a scan is no help. ``x, y``: the vehicle. Only
+        the nearest are searched for, there is no time for a crowd."""
+        near = self._nearest(around, x, y)
         out: list[list[Being]] = []
         for one in around:
-            places = self._follow(one, around, grid)
+            places = self._follow(one, grid) if one in near else None
             if places is None:
                 out.append([one])
-            elif places.nowhere:
-                out.append([one] if t - one.seen_at <= config.BEING_UNCONFIRMED_SECONDS else [])
+                continue
+            if places.nowhere:
+                found = [one] if t - one.seen_at <= config.BEING_UNCONFIRMED_SECONDS else []
             else:
-                out.append([
-                    replace(
-                        one, x=float(x), y=float(y), reach=config.BEING_BODY_METRES,
-                        seen_at=places.t,
-                    )
-                    for x, y in edge_of(_centres(places))
-                ])
+                found = list(_each(one, places))
+            for i, earlier in enumerate(one.before):
+                if t - earlier.seen_at > config.BEING_MEMORY_SECONDS:
+                    break
+                there = self._follow(earlier, grid)
+                if there is None:
+                    found.append(earlier)
+                # Was it the same one? One sighting alone may be of nobody, or of someone
+                # else, so the last one replaced always counts. Of the others those that
+                # cannot have come to where this one is.
+                elif not there.nowhere and (i == 0 or not _meet(there, places)):
+                    found += _each(earlier, there)
+            out.append(found)
         return out
 
-    def located(self, around: list[Being], grid: LocalGrid, t: float) -> list[Being]:
+    def located(
+        self, around: list[Being], grid: LocalGrid, t: float, x: float = 0.0, y: float = 0.0
+    ) -> list[Being]:
         """For planning and showing, which want one place each: the first thing the camera
         looks at."""
+        near = self._nearest(around, x, y)
         out: list[Being] = []
         for one in around:
-            places = self._follow(one, around, grid)
+            places = self._follow(one, grid) if one in near else None
             if places is None or places.nowhere or one.eye is None:
                 if places is None or t - one.seen_at <= config.BEING_UNCONFIRMED_SECONDS:
                     out.append(one)
                 continue
-            body, points = config.BEING_BODY_METRES, _centres(places)
+            body, points = config.BEING_BODY_METRES, _centres(places, places.cells)
             first = points[np.hypot(*(points - np.array(one.eye)).T).argmin()]
             there = points[np.hypot(*(points - first).T) <= 2.0 * body]
-            x, y = there.mean(axis=0)
-            reach = float(np.hypot(*(there - [x, y]).T).max()) + body
-            out.append(replace(one, x=float(x), y=float(y), reach=reach))
+            middle = there.mean(axis=0)
+            reach = float(np.hypot(*(there - middle).T).max()) + body
+            out.append(replace(one, x=float(middle[0]), y=float(middle[1]), reach=reach))
         return out
 
     # -- following one person ----------------------------------------------
 
-    def _follow(self, one: Being, around: list[Being], grid: LocalGrid) -> _Places | None:
+    def _nearest(self, around: list[Being], x: float, y: float) -> list[Being]:
+        near = sorted(around, key=lambda b: math.hypot(b.x - x, b.y - y))[:_MOST_SEARCHED]
+        everyone = {*near, *(b for one in near for b in one.before)}
+        self._places = {b: p for b, p in self._places.items() if b in everyone}
+        return near
+
+    def _follow(self, one: Being, grid: LocalGrid) -> _Places | None:
         """``None``: a scan is no help, only the camera counts."""
         if one.eye is None or not self._scans:
             return None
         if one not in self._places:
-            self._places = {b: p for b, p in self._places.items() if b in around}
             self._places[one] = _seen_at(one, one.eye, grid)
         places = self._places[one]
         for scan in self._scans:
@@ -124,8 +152,26 @@ class Search:
         return None if places.lost else places
 
 
-def _centres(places: _Places) -> np.ndarray:
-    ix, iy = np.nonzero(places.cells)
+def _each(one: Being, places: _Places) -> list[Being]:
+    """One for every place. Those with others on all four sides are left out: the vehicle
+    would meet the edge first."""
+    if places.each is None:
+        c = np.pad(places.cells, 1)
+        inside = c[:-2, 1:-1] & c[2:, 1:-1] & c[1:-1, :-2] & c[1:-1, 2:]
+        edge = _centres(places, places.cells & ~inside).tolist()
+        places.each = [
+            Being(one.kind, x, y, config.BEING_BODY_METRES, places.t) for x, y in edge
+        ]
+    return places.each
+
+
+def _meet(a: _Places, b: _Places) -> bool:
+    cells = shifted(a.cells, b.corner - a.corner, False)
+    return bool((cells & b.cells).any())
+
+
+def _centres(places: _Places, cells: np.ndarray) -> np.ndarray:
+    ix, iy = np.nonzero(cells)
     return np.column_stack(
         [(ix + places.corner[0] + 0.5) * CELL, (iy + places.corner[1] + 0.5) * CELL]
     )
@@ -163,7 +209,7 @@ def _advance(places: _Places, scan: _Scan) -> None:
     rim = cells[0].any() or cells[-1].any() or cells[:, 0].any() or cells[:, -1].any()
     places.lost = places.lost or bool(rim)
     places.cells, places.t = cells & ~scan.nobody, scan.t
-    places.nowhere = not places.cells.any()
+    places.nowhere, places.each = not places.cells.any(), None
 
 
 def _spread(cells: np.ndarray, metres: float) -> np.ndarray:

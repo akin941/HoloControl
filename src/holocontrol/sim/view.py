@@ -72,7 +72,7 @@ def draw(sim: Simulation, decision: Decision) -> np.ndarray:
         spot = pixels(np.array([sim.planner.goal]))[0]
         cv2.drawMarker(picture, tuple(int(v) for v in spot), _GOAL, cv2.MARKER_STAR, 18, 2)
 
-    for one in sim.controller.governor.located(t):
+    for one in sim.controller.governor.located(t, here.x, here.y):
         middle = tuple(int(v) for v in pixels(np.array([[one.x, one.y]]))[0])
         for reach in (one.reach, one.reach + config.BEING_KEEP_METRES):
             cv2.circle(picture, middle, max(1, round(reach * scale)), _BEING, 1, cv2.LINE_AA)
