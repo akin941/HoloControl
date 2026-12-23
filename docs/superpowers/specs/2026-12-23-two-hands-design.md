@@ -76,8 +76,9 @@ edge of the screen, and is slower or faster than the hand on purpose.
   becomes the lead until it is right again, and its pinch clicks.
 - After pinching with both, the left hand alone clicks again half a second later.
 - With drawn hands a swing of 1 m/s or more was understood every time, also with trembling
-  landmarks; with 5 % of the frames missed 35 times in 40. A quick hand is blurred, so a
-  real camera may miss more. The recording will show it.
+  landmarks. With a camera that misses a fast hand in one of eight pictures, 94 % of them
+  (`docs/analysis/DIGITAL_TESTING.md`, the virtual owner). How often a real camera misses
+  one is not known; a recording will show it.
 - Whoever carries a window quickly (30 cm in half a second) and opens the other hand
   before arriving, throws it. That is the same motion.
 - The displays are asked for at every throw. Whether macOS tells of a display that was just

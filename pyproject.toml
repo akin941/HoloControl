@@ -39,6 +39,7 @@ holocontrol-pose-eval = "holocontrol.pose_eval:main"
 holocontrol-bench-eval = "holocontrol.bench_eval:main"
 holocontrol-hands-eval = "holocontrol.two_hands_eval:main"
 holocontrol-sim = "holocontrol.sim.cli:main"
+holocontrol-virtual-owner = "holocontrol.virtual_owner:main"
 
 [build-system]
 requires = ["setuptools>=68", "wheel"]

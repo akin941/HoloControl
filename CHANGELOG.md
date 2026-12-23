@@ -6,6 +6,9 @@ this project uses semantic versioning from 0.2.0 onward.
 ## [Unreleased]
 
 ### Added
+- **Throwing and stretching** no longer start over when the camera misses a hand for a
+  moment. `holocontrol-virtual-owner` performs every gesture hundreds of times in front of a
+  made-up camera that errs, which is how this was found.
 - **`--check`** sees whether everything is there before you begin: permissions, models,
   camera, light, displays, folders, and says what helps. `--check fetch` also downloads the
   models.

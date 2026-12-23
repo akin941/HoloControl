@@ -272,14 +272,23 @@ class _Track:
         self.at: tuple[float, float] | None = None
         self.leapt = False
         self._raw: tuple[float, float] | None = None
+        self._waited = 0.0
+        """Seconds since it was last seen, before the present frame."""
 
     def reset(self) -> None:
         self._x.reset()
         self._y.reset()
         self.at = self._raw = None
+        self._waited = 0.0
+
+    def missed(self, dt: float) -> None:
+        """One of the hands is not in view. It is waited for, not started again."""
+        self._waited += dt
 
     def update(self, hand: Hand, dt: float) -> tuple[float, float]:
-        """Motion since the last frame; none on the first and after a leap."""
+        """Motion since the last frame; none on the first, after a leap, and when it has
+        just come back: what is carried does not jump after it."""
+        came_back, dt, self._waited = self._waited > 0.0, dt + self._waited, 0.0
         anchor = get_anchor(hand.points, config.CURSOR_ANCHOR_MODE)
         self.leapt = anchor is None
         if anchor is None:
@@ -291,8 +300,11 @@ class _Track:
             self.reset()
             self.leapt = True
         self._raw = raw
+        if came_back:
+            self._x.reset()  # or it would glide after the hand
+            self._y.reset()
         before, self.at = self.at, (self._x.update(raw[0], dt), self._y.update(raw[1], dt))
-        if before is None:
+        if before is None or came_back:
             return 0.0, 0.0
         dx, dy = self.at[0] - before[0], self.at[1] - before[1]
         return (0.0, 0.0) if math.hypot(dx, dy) < config.CURSOR_DEAD_ZONE else (dx, dy)
@@ -305,32 +317,38 @@ class _Swing:
     def __init__(self) -> None:
         self._trail: list[tuple[float, float, float]] = []
         self._raw: tuple[float, float] | None = None
+        self._raw_at = 0.0
         self._opening_since: float | None = None
 
     def reset(self) -> None:
         self._trail.clear()
         self._raw = self._opening_since = None
 
-    def update(self, lead: Hand, moved: bool, opening: bool, t: float, dt: float) -> None:
-        """``moved``: the cursor went along. It does not while a fist takes the hand back.
-        ``opening``: the helper's fingers have begun to let go."""
+    def update(self, lead: Hand | None, frozen: bool, opening: bool, t: float) -> None:
+        """``lead``: ``None`` while it is not in view. A fast hand is missed now and then;
+        when it is back, the way it went meanwhile counts. ``frozen``: a fist takes the
+        hand back, that is no swing. ``opening``: the helper's fingers have begun to let
+        go."""
         if not opening:
             self._opening_since = None
         elif self._opening_since is None:
             self._opening_since = t
         if self._trail and t <= self._trail[-1][0]:
             self._trail.clear()  # the clock was set back
+            self._raw = None
+        if lead is None:
+            return
         anchor, size = get_anchor(lead.points, config.CURSOR_ANCHOR_MODE), _size(lead)
         if anchor is None or size <= 0.0:
             self._trail.clear()
             return
-        raw, before = (anchor.x, anchor.y), self._raw
-        self._raw = raw
+        raw, before, dt = (anchor.x, anchor.y), self._raw, t - self._raw_at
+        self._raw, self._raw_at = raw, t
         if before is None:
             return
         far = min(config.CURSOR_OUTLIER_MAX_JUMP, config.TWO_HANDS_MAX_SPEED * max(dt, 1e-3))
-        if not moved or math.dist(raw, before) > far:
-            self._trail.clear()  # frozen, still, or found in another place
+        if frozen or math.dist(raw, before) > far or dt > config.HAND_DROPOUT_GRACE_SECONDS + 0.05:
+            self._trail.clear()  # found in another place, or too long ago
             return
         x, y = (raw[0] - before[0]) / size, (raw[1] - before[1]) / size
         if not self._trail:
@@ -341,7 +359,10 @@ class _Swing:
 
     def judge(self, t: float) -> Swing:
         opened = self._opening_since if self._opening_since is not None else t
-        recent = [p for p in self._trail if p[0] >= opened - config.TWO_HANDS_THROW_LOOK_BACK]
+        since = opened - config.TWO_HANDS_THROW_LOOK_BACK
+        # And the one before those: the way into the first of them counts too.
+        first = max((i for i, p in enumerate(self._trail) if p[0] < since), default=0)
+        recent = self._trail[first:]
         best, dx, dy = 0.0, 0.0, 0.0
         for i, (t0, x0, y0) in enumerate(recent):
             for t1, x1, y1 in recent[i + 1 :]:
@@ -421,11 +442,12 @@ class TwoHands:
         cursor_delta: tuple[float, float],
         lead_active: bool,
         button_down: bool,
+        lead_frozen: bool = False,
         bridged: tuple[str, ...] = (),
         disputed: bool = False,
     ) -> GripFrame:
         """``bridged``: hands not in view at the moment, only remembered. ``disputed``:
-        the names of the hands are in doubt."""
+        the names of the hands are in doubt. ``lead_frozen``: a fist holds the cursor."""
         by_name = {h.handedness: h for h in hands}
         lead_hand, helper_hand = by_name.get(lead), by_name.get(_OTHER[lead])
         lead_reading, helper_reading = readings.get(lead), readings.get(_OTHER[lead])
@@ -460,13 +482,14 @@ class TwoHands:
             )
             if (
                 self._state == MOVE and not helper_held and both and lead_active
-                and lead == self._lead and not bridged and not disputed
+                and lead == self._lead and _OTHER[lead] not in bridged and not disputed
                 and helper_reading is not None and helper_reading.action is Action.PINCH_RELEASE
                 and not helper_reading.fist_now
             ):
-                # Really let go, by a hand in view. Losing sight of one throws nothing.
+                # Really let go, by a hand in view. Losing sight of it throws nothing; the
+                # lead may be missed just then, as fast as it is.
                 assert lead_hand is not None
-                self._swing.update(lead_hand, cursor_delta != (0.0, 0.0), True, t, dt)
+                self._swing.update(None if lead in bridged else lead_hand, lead_frozen, True, t)
                 swing = self._swing.judge(t)
                 thrown = swing.thrown
             self.let_go()
@@ -504,30 +527,30 @@ class TwoHands:
         dx, dy, scale, turn = 0.0, 0.0, 1.0, 0.0
         assert lead_hand is not None and helper_hand is not None
         if bridged:
-            # One of them is not really in view: the window waits. A swing of the lead
-            # goes on if it is only the helper.
-            self._still(swing=lead in bridged)
+            # One of them is not really in view: the window waits, and goes on from there.
+            self._lead_track.missed(dt)
+            self._helper_track.missed(dt)
+            self._apart = self._angle = None
         elif state == MOVE:
             dx, dy = cursor_delta
         else:
             dx, dy, scale = self._both(lead_hand, helper_hand, cursor_delta, dt)
             turn = self._turn()
-        if state == MOVE and lead not in bridged:
+        if state == MOVE:
             self._swing.update(
-                lead_hand, cursor_delta != (0.0, 0.0),
-                helper_reading is not None and helper_reading.pinch_state == "RELEASING", t, dt,
+                None if lead in bridged else lead_hand, lead_frozen,
+                helper_reading is not None and helper_reading.pinch_state == "RELEASING", t,
             )
         return GripFrame(state, self._number, dx, dy, scale, turn, lead_action, note=note)
 
-    def _still(self, *, swing: bool = True) -> None:
-        """Begin from here: the next frame moves nothing. ``swing``: that too."""
+    def _still(self) -> None:
+        """Begin from here: the next frame moves nothing."""
         self._lead_track.reset()
         self._helper_track.reset()
         self._apart = self._apart_first = None
         self._stretching = False
         self._angle, self._turned, self._turning = None, 0.0, False
-        if swing:
-            self._swing.reset()
+        self._swing.reset()
 
     def _turn(self) -> float:
         a, b = self._lead_track.at, self._helper_track.at
@@ -565,9 +588,10 @@ class TwoHands:
         # In hand sizes, so that leaning towards the camera does not enlarge anything.
         apart = max(config.TWO_HANDS_MIN_APART, math.dist(a, b) / size)
         before, self._apart = self._apart, apart
-        if before is None:
+        if self._apart_first is None:
             self._apart_first = apart
-            return dx, dy, 1.0
+        if before is None:
+            return dx, dy, 1.0  # the first frame, or the first after a missed one
         if not self._stretching:
             assert self._apart_first is not None
             if abs(apart / self._apart_first - 1.0) < config.TWO_HANDS_STRETCH_START:

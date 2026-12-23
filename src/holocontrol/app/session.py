@@ -473,6 +473,7 @@ class Session:
                 ),
                 bridged=dropout_bridged,
                 disputed=self._names.disputed,
+                lead_frozen=cursor.movement_state == "FIST_CLUTCH",
             )
             if not allowed or output_disabled:
                 grip = replace(grip, allowed=False, thrown="")

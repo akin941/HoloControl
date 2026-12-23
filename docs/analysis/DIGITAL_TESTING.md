@@ -184,3 +184,31 @@ life" a question with an answer.
   delivery to another application cannot be observed from inside this process.
 
 These are three short checks, not a test plan. Everything else can be a file.
+
+## The virtual owner (December 2026)
+
+`holocontrol-virtual-owner` performs every gesture many times: movements that take their
+time and are never twice the same, in front of a made-up camera that blurs, trembles, comes
+late, misses fast hands and sometimes takes one for the other. `--wrong` lists what came out
+wrong, `--write FILE` keeps a recording for the other tools.
+
+**What is measured and what is assumed.** The hand measures like the owner's (fists 1.56
+from thumb to index finger and a reach of 0.33, pinches 0.12 to 0.30; see
+`REAL_SESSION_2026_10.md`). How much a camera errs is assumed. So compare two versions of
+the code with it, and never quote its rates as if they were real life. The first try shows
+why the measured part matters: with the synthetic fist of `make_hand_3d`, which reads much
+more like a pinch than the owner's does, more than half of the ten-second strolls ended in
+a false click. With a fist that measures like the real one none did.
+
+What it found, share that came out right, ordinary camera at 30 pictures a second:
+
+| | before | after |
+|---|---|---|
+| throw | 64 % | 94 % |
+| stretch (grown as much as the hands moved apart) | 74 % | 98 to 100 % |
+| click, double click, drag, carry, moving about | 97 to 100 % | the same |
+
+Nearly all lost throws were lost to one or two missed pictures: a hand swung fast is the
+one a camera misses, and the swing was then counted from the beginning. In 170 careful
+carries none became a throw, before or after. With 24 pictures a second 88 % of the throws
+come out right, with 15 a second 77 %.

@@ -36,6 +36,7 @@ uv run holocontrol-bench-eval ~/holo_bench.jsonl [--sweep NAME=V1,V2]   # labell
 uv run holocontrol --cursor-debug --two-hands   # camera; virtual windows only
 uv run holocontrol --holo   # camera; holographic desktop, touches nothing
 uv run holocontrol --check   # opens the camera for two seconds; what is missing for a session
+uv run holocontrol-virtual-owner --times 60 --hard 1   # every gesture by a made-up owner; compare versions with it
 uv run holocontrol-hands-eval ~/holo_throws.jsonl --carries 20   # grips and throws in a two-handed recording
 uv run holocontrol --environment --headless --source video --source-path clip.mp4   # environment perception, no camera
 uv run holocontrol --distance-calibrate [CAMERA] [--rig FILE]   # camera; owner only
@@ -82,6 +83,7 @@ src/holocontrol/
   replay.py          offline trace replay driving the same Session as the live loop
   pose_eval.py       replay a recorded pose calibration through the pose classifier (holocontrol-pose-eval)
   two_hands_eval.py  what a two-handed recording says about grips and throws (holocontrol-hands-eval)
+  virtual_owner.py   a made-up owner and a camera that errs (holocontrol-virtual-owner)
   stage_collector.py shared warm-up/counting base for the pinch, pose and cursor-motion
                      calibration collectors (the only thing they had in common)
   app/               the per-frame pipeline and OS wiring
