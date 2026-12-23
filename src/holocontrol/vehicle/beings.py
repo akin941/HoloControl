@@ -79,8 +79,10 @@ class Being:
     eye: tuple[float, float] | None = None
     """Where the camera was, if a scan may be used to find out where they are."""
     before: tuple[Being, ...] = field(default=(), compare=False)
-    """The sightings this one took the place of, newest first. They may have been of
-    somebody else, or this one of nobody."""
+    """The sightings this one took the place of, and those they had taken the place of,
+    newest first. They may have been of somebody else, or this one of nobody."""
+    direct: int = field(default=0, compare=False)
+    """How many of ``before``, from the first, it replaced itself."""
 
 
 class Beings:
@@ -141,19 +143,21 @@ class Beings:
             if b.seen_at == new.seen_at and b.detector == new.detector and b.kind == new.kind
         ]
         kept: list[Being] = []
-        replaced: list[Being] = []
+        direct: list[Being] = []
+        earlier: list[Being] = []
         for b in seen:
             stale = new.seen_at - b.seen_at > config.BEING_BLINK_SECONDS and _same(b, new)
             if b is old or (stale and not b.apart):
-                replaced += [replace(b, before=()), *b.before]
+                direct.append(replace(b, before=(), direct=0))
+                earlier += b.before
                 continue  # an older, less exact sighting of the same one
             kept.append(replace(b, apart=True) if b in mates else b)
         apart = bool(mates) or (old is not None and old.apart)
-        replaced = sorted(
-            (b for b in replaced if new.seen_at - b.seen_at <= config.BEING_MEMORY_SECONDS),
-            key=lambda b: -b.seen_at,
-        )
-        self._seen = [*kept, replace(new, apart=apart, before=tuple(replaced[:_MOST]))]
+        earlier = [b for b in earlier if new.seen_at - b.seen_at <= config.BEING_MEMORY_SECONDS]
+        earlier.sort(key=lambda b: -b.seen_at)
+        self._seen = [*kept, replace(
+            new, apart=apart, before=(*direct, *earlier)[:_MOST], direct=len(direct)
+        )]
         if len(self._seen) > _MOST:
             self._seen.remove(max(self._seen, key=far))
 

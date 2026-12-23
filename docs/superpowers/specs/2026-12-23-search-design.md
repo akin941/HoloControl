@@ -27,9 +27,10 @@ without being guessed: nothing is ever concluded about where somebody will go ne
 
 ## Rules
 
-1. **Either way of being sure will do.** For each person the governor allows what either
-   the old rule or the new one allows. Each is enough by itself, so the vehicle is never
-   slower than it was.
+1. **Either way of being sure will do.** The governor allows what the old rule allows for
+   everyone, or the new one for everyone. Each is enough by itself, so the vehicle is
+   never slower than it was. Not one for this person and the other for that one: a
+   sighting may have been credited to the wrong person.
 2. **Only for people the camera shows upright:** all of them in the picture, twice as
    tall as wide, at least 1.2 m, and reaching the height of the camera. A scan passes
    over someone who lies there, and the wall behind them would pass for them.
@@ -37,8 +38,9 @@ without being guessed: nothing is ever concluded about where somebody will go ne
    flies: how high it is, is not known.
 4. What one scan sees free does not count where another sensor knows of something, and two
    scans in a row have to agree.
-5. The sighting that a new one replaced keeps counting, and earlier ones that cannot have
-   come to the same place. The new one may be of nobody.
+5. The sightings that a new one replaced keep counting, and of the ones before those all
+   that cannot have come to the same place. The new one may be of nobody, or of somebody
+   else.
 6. Someone whom no scan finds where the camera saw them is minded for one second instead
    of three, unless seen again. Mostly the detector made them up.
 
@@ -72,12 +74,12 @@ detectors, 60 seconds at most, before and after:
 - 120 random rover runs, in half of them one person overlooked in 85 % of the pictures: at
   every moment it could have stopped at least 0.94 m from everyone recognized, even if
   they had turned round and come at it. The promise is 0.5 m.
-- The longest step took 44 ms with twelve people around, of 50 ms there are, on a shared
-  cloud computer.
+- The longest step took 43 ms with one to six people seen five times a second, of 50 ms
+  there are, on a shared cloud computer.
 
-An independent review stopped this twice. The first version drove into someone lying in
-front of a wall; the second forgot a real person when the detector made somebody up. Both
-are tests now.
+An independent review stopped this three times. The first version drove into someone lying
+in front of a wall; the second forgot a real person when the detector made somebody up; the
+third when one camera saw somebody else. All three are tests now.
 
 ## Limits
 
@@ -91,6 +93,9 @@ are tests now.
   were lost in 1 of 40 walks.
 - If the detector points at the wrong place twice in a row, and something stands there, a
   real person nearby who is not seen again can be forgotten.
-- Only the four nearest people are searched for; for the others the old rule holds.
+- Only the four nearest people are searched for, and only so much is worked out in one
+  step; for the others the old rule holds.
+- Two people who were never in one picture can still be taken for one, as before
+  (`2026-12-22-mindful-driving-design.md`).
 - A drone gains nothing until its height is known.
 - Only tried in the simulator.

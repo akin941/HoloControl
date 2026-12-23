@@ -157,6 +157,29 @@ def test_somebody_invented_does_not_take_a_real_persons_place(ghost, chair):
             assert _nearest(governor, t) <= math.hypot(1.3, 1.3) - 0.25
 
 
+def test_one_person_does_not_take_the_place_of_another():
+    """P is seen once by one camera, Q twice by another. A cupboard lets the places of
+    both meet, so they could be the same person as far as the scans can tell."""
+    p, q = _person(1.57, 1.03), _person(4.43, -0.58)
+    world = World([p, q, Obstacle(3.7, 1.57, length=1.77, width=0.3)])
+    scan, governor = SimSensor("l", "lidar", Mount(z=0.3), 360.0, 10.0, 10.0, 0.0, seed=2), Governor(ROVER)
+    pictures = {15: (p, 0.5, "left"), 29: (q, 1.2, "front"), 43: (q, 1.9, "front")}
+    for i in range(54):
+        t = 0.05 * i
+        now = Odometry(t, 0.0, 0.0, 0.0)
+        for reading in scan.poll(world, now, t):
+            governor.see(reading, now)
+        if i in pictures:
+            who, seen_at, camera = pictures[i]
+            governor.notice([Sighting(
+                seen_at, "person", who.x, who.y, 0.2 * math.hypot(who.x, who.y),
+                detector=camera, eye=(0.0, 0.0), upright=True,
+            )], Odometry(seen_at, 0.0, 0.0, 0.0))
+        if i >= 15:
+            assert _nearest(governor, t) <= math.hypot(1.57, 1.03) - 0.25
+    assert _steady(governor, t) < 0.5
+
+
 def test_a_clock_set_back_starts_the_search_again():
     governor, t = _watch([_person(3.0, 0.0)])
     assert governor.search._scans

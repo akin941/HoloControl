@@ -24,6 +24,9 @@ from holocontrol.vehicle.grid import CELL, LocalGrid, shifted
 
 _REMEMBERED_SECONDS = 1.0  # scans, for pictures that arrive late
 _MOST_SEARCHED = 4  # people
+# Sightings brought up to date by one scan, in one control step. Whoever has to wait
+# counts by the camera alone until then. About a quarter of a millisecond each.
+_MOST_WORK = 30
 
 
 @dataclass(frozen=True)
@@ -53,6 +56,7 @@ class Search:
         self._scans: deque[_Scan] = deque()
         self._before: dict[str, _Scan] = {}
         self._places: dict[Being, _Places] = {}
+        self._work_left = _MOST_WORK
 
     def scan(self, reading: RangeReading, grid: LocalGrid) -> None:
         """Take a reading that ``grid`` has just taken. Of no use here: scans that are
@@ -85,6 +89,7 @@ class Search:
         """For each of ``around``: one for every place at which they may be. None at all
         if they are nowhere, themselves if a scan is no help. ``x, y``: the vehicle. Only
         the nearest are searched for, there is no time for a crowd."""
+        self._work_left = _MOST_WORK
         near = self._nearest(around, x, y)
         out: list[list[Being]] = []
         for one in around:
@@ -98,14 +103,14 @@ class Search:
                 found = list(_each(one, places))
             for i, earlier in enumerate(one.before):
                 if t - earlier.seen_at > config.BEING_MEMORY_SECONDS:
-                    break
+                    continue
                 there = self._follow(earlier, grid)
                 if there is None:
                     found.append(earlier)
                 # Was it the same one? One sighting alone may be of nobody, or of someone
-                # else, so the last one replaced always counts. Of the others those that
+                # else, so those it replaced itself always count. Of the others those that
                 # cannot have come to where this one is.
-                elif not there.nowhere and (i == 0 or not _meet(there, places)):
+                elif not there.nowhere and (i < one.direct or not _meet(there, places)):
                     found += _each(earlier, there)
             out.append(found)
         return out
@@ -134,13 +139,13 @@ class Search:
     # -- following one person ----------------------------------------------
 
     def _nearest(self, around: list[Being], x: float, y: float) -> list[Being]:
-        near = sorted(around, key=lambda b: math.hypot(b.x - x, b.y - y))[:_MOST_SEARCHED]
-        everyone = {*near, *(b for one in near for b in one.before)}
+        # Of the others the places are kept: someone may be among the nearest again soon.
+        everyone = {*around, *(b for one in around for b in one.before)}
         self._places = {b: p for b, p in self._places.items() if b in everyone}
-        return near
+        return sorted(around, key=lambda b: math.hypot(b.x - x, b.y - y))[:_MOST_SEARCHED]
 
     def _follow(self, one: Being, grid: LocalGrid) -> _Places | None:
-        """``None``: a scan is no help, only the camera counts."""
+        """``None``: a scan is no help, or not yet: only the camera counts."""
         if one.eye is None or not self._scans:
             return None
         if one not in self._places:
@@ -148,6 +153,9 @@ class Search:
         places = self._places[one]
         for scan in self._scans:
             if scan.t > places.t and not places.lost and not places.nowhere:
+                if self._work_left <= 0:
+                    return None
+                self._work_left -= 1
                 _advance(places, scan)
         return None if places.lost else places
 

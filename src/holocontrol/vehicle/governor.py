@@ -150,11 +150,14 @@ class Governor:
     ) -> bool:
         """Whether obeying ``command`` keeps enough distance from everyone. There are two
         ways to be sure of that, and either will do: from where the camera saw them they
-        cannot have got near, or from none of the places the scans leave open."""
-        far = self._far_enough(near, command, now, t)
-        close = [places for places, fine in zip(self._everywhere, far, strict=True) if not fine]
+        cannot have got near, or from none of the places the scans leave open. Each for
+        all of them together: a sighting may have been credited to the wrong person, and
+        only their own way of counting covers that."""
+        if self._far_enough(near, command, now, t).all():
+            return True
         # Those a scan is no help with stand there as the camera saw them.
-        return bool(self._far_enough([p for places in close for p in places], command, now, t).all())
+        everywhere = [place for places in self._everywhere for place in places]
+        return bool(self._far_enough(everywhere, command, now, t).all())
 
     def _far_enough(
         self, near: list[Being], command: DriveCommand, now: Odometry, t: float
