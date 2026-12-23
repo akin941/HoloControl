@@ -1096,3 +1096,21 @@ WINDOW_MIN_WIDTH: float = 240.0
 WINDOW_MIN_HEIGHT: float = 160.0
 # So much of its top edge always stays on the screen, points.
 WINDOW_KEEP_POINTS: float = 80.0
+
+# Finding someone again in a scan (docs/superpowers/specs/2026-12-23-search-design.md).
+# CHOICES unless a source is named.
+
+# A level scan at this height or lower meets the legs of everyone who stands or walks.
+BEING_LEG_HEIGHT_METRES: float = 0.45
+# Two scans of one sensor further apart than this do not confirm each other: 10 Hz, one
+# of them missing.
+BEING_SCAN_SECONDS: float = 0.25
+# The camera's direction, radians, and its distance, as a share: the depth model was off
+# by 14 % typically, so this leaves out one wrong distance in two hundred.
+BEING_BEARING_ERROR: float = 0.06
+BEING_DISTANCE_ERROR: float = 0.4
+# How far arms and shoulders reach beyond the cells in which a scan meets the legs.
+BEING_BODY_METRES: float = 0.25
+# Someone whom no scan finds where the camera saw them is minded this long, unless seen
+# again: a detector that invents people rarely does it twice at one place.
+BEING_UNCONFIRMED_SECONDS: float = 1.0

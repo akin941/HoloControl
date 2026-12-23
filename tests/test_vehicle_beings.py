@@ -270,7 +270,9 @@ def test_scenario_file_and_picture(tmp_path):
     run = Simulation(load_scenario(file))
     steps = iter(run)
     decision = [next(steps) for _ in range(20)][-1]
-    assert (draw(run, decision) == (230, 120, 220)).all(axis=2).any()
+    # The line is smoothed, so nearly that colour.
+    off = np.abs(draw(run, decision).astype(int) - (230, 120, 220)).sum(axis=2)
+    assert (off < 60).sum() > 40
     for extra, being in (("miss = 2", "person"), ("colour = 1", "person"), ("fov_deg = 200", "person"), ("z = 1", "robot")):
         file.write_text(text.format(extra, being).replace("miss = 0\nmiss", "miss"))
         with pytest.raises(TomlError):

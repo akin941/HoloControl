@@ -293,21 +293,23 @@ class SimDetector:
                 continue
             first = world.cast_each(eye_x, eye_y, np.array([way + bearing]), t)[:, 0]
             if int(first.argmin()) == i and self._random.random() >= self.miss:
-                found.append(self._sighting(one.being, bearing, distance, t))
+                found.append(self._sighting(one.being, bearing, distance, t, one.height >= 1.2))
         if self._random.random() < self.invent:
             found.append(self._sighting(
-                "person", self._random.uniform(-half, half), self._random.uniform(1.0, self.max_range), t
+                "person", self._random.uniform(-half, half), self._random.uniform(1.0, self.max_range), t, True
             ))
         return found
 
-    def _sighting(self, being: str, bearing: float, distance: float, t: float) -> Sighting:
+    def _sighting(
+        self, being: str, bearing: float, distance: float, t: float, upright: bool
+    ) -> Sighting:
         # Off by 14 % typically, as measured for the depth model.
         told = distance * max(0.3, 1.0 + self._random.normal(0.0, 0.14))
         a = bearing + self._random.normal(0.0, 0.02)
         place = self.mount.to_vehicle(np.array([[told * math.cos(a), told * math.sin(a), 0.0]]))[0]
         return Sighting(
             t, being, float(place[0]), float(place[1]), config.SPATIAL_CAMERA_ERROR * told,
-            detector=self.name,
+            detector=self.name, eye=(self.mount.x, self.mount.y), upright=upright,
         )
 
 

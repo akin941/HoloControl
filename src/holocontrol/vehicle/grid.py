@@ -84,16 +84,16 @@ class LocalGrid:
         self._centred = True
         self.corner = wanted
         for layer in self._layers.values():
-            layer.free_at = _shifted(layer.free_at, step, -np.inf)
-            layer.likely_at = _shifted(layer.likely_at, step, -np.inf)
-            layer.occupied = _shifted(layer.occupied, step, False)
-            layer.doubtful = _shifted(layer.doubtful, step, False)
-            layer.uncertain = _shifted(layer.uncertain, step, False)
-        self.free_at = _shifted(self.free_at, step, -np.inf)
-        self.likely_at = _shifted(self.likely_at, step, -np.inf)
-        self.occupied = _shifted(self.occupied, step, False)
-        self.doubtful = _shifted(self.doubtful, step, False)
-        self.uncertain = _shifted(self.uncertain, step, False)
+            layer.free_at = shifted(layer.free_at, step, -np.inf)
+            layer.likely_at = shifted(layer.likely_at, step, -np.inf)
+            layer.occupied = shifted(layer.occupied, step, False)
+            layer.doubtful = shifted(layer.doubtful, step, False)
+            layer.uncertain = shifted(layer.uncertain, step, False)
+        self.free_at = shifted(self.free_at, step, -np.inf)
+        self.likely_at = shifted(self.likely_at, step, -np.inf)
+        self.occupied = shifted(self.occupied, step, False)
+        self.doubtful = shifted(self.doubtful, step, False)
+        self.uncertain = shifted(self.uncertain, step, False)
 
     def layer(self, sensor: str) -> _Layer:
         if sensor not in self._layers:
@@ -175,6 +175,14 @@ class LocalGrid:
             mover for layer in self._layers.values() if self._is_alive(layer, t)
             for mover in layer.movers.moving(t)
         ]
+
+    def nobody_seen_by(self, reading: RangeReading) -> np.ndarray:
+        """Cells this one reading saw free and in which no sensor knows of anything: one
+        may look over what another one sees."""
+        free = self.layer(reading.sensor).free_at == reading.t
+        for layer in self._layers.values():
+            free &= ~layer.occupied
+        return np.asarray(free)
 
     def restless(self, sensor: str, t: float) -> list[Mover]:
         """What one sensor sees that is no landmark."""
@@ -261,7 +269,7 @@ class LocalGrid:
         return out
 
 
-def _shifted(cells: np.ndarray, step: np.ndarray, empty: float | bool) -> np.ndarray:
+def shifted(cells: np.ndarray, step: np.ndarray, empty: float | bool) -> np.ndarray:
     """The same cells after the grid's corner moved by ``step``."""
     out = np.full_like(cells, empty)
     n = len(cells)

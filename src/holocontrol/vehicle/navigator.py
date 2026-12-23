@@ -76,7 +76,7 @@ class Navigator:
             return STOP
         try:
             governor = self._controller.governor
-            return self.planner.command(governor.grid, here, t, governor.beings.around(t))
+            return self.planner.command(governor.grid, here, t, governor.located(t))
         except Exception:
             self._controller.halt()
             raise

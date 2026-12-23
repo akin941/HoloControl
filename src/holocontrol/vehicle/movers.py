@@ -79,7 +79,7 @@ class MoverTracker:
         """Continue the nearest group from before, or start a new one."""
         low, high = points.min(axis=0), points.max(axis=0)
         centre, extent = (low + high) / 2.0, np.concatenate([low, high])
-        points = _edge(points)
+        points = edge_of(points)
         best, nearest = None, config.VEHICLE_MOVER_MAX_JUMP
         for i, group in enumerate(old):
             # Plain numbers: this runs for every pair, numpy would be ten times slower.
@@ -129,7 +129,7 @@ def _common(low: np.ndarray, high: np.ndarray) -> np.ndarray:
     return np.asarray(np.where(low * high > 0.0, slower, 0.0))
 
 
-def _edge(points: np.ndarray) -> np.ndarray:
+def edge_of(points: np.ndarray) -> np.ndarray:
     """Without the cells that have others on all four sides: the vehicle would
     meet the edge first."""
     if len(points) < 9:

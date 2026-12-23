@@ -21,6 +21,7 @@ from holocontrol.vehicle.commands import (
 )
 from holocontrol.vehicle.grid import CELL, LocalGrid
 from holocontrol.vehicle.movers import Mover, nearest_approach
+from holocontrol.vehicle.search import Search
 
 GO = "go"
 OBSTACLE = "obstacle"
@@ -54,6 +55,9 @@ class Governor:
         self._emergency = ""
         self._tight = True
         self.beings = Beings(profile.footprint)
+        self.search = Search()
+        self._everywhere: list[list[Being]] = []
+        """For each of those minded now: every place at which they may be."""
         self.movers: list[Mover] = []
         """What was seen moving at the last decision."""
 
@@ -63,6 +67,9 @@ class Governor:
         """Take a sensor reading, with the vehicle's position when it was made."""
         self.grid.follow(at.x, at.y)
         self.grid.add(reading, at)
+        # From the air a scan may pass over people's heads.
+        if not self.profile.flies:
+            self.search.scan(reading, self.grid)
 
     def notice(self, sightings: Iterable[Sighting], at: Odometry) -> None:
         """People and animals someone recognized when the vehicle was at ``at``.
@@ -101,6 +108,7 @@ class Governor:
         self._tight = self._something_beside(now)
         self.movers = self.grid.movers(t)
         near = self.beings.around(t)
+        self._everywhere = self.search.everywhere(near, self.grid, t)
         # Whatever is decided now takes effect only after the reaction time, so
         # carrying on as it moves already has to be possible first.
         carrying_on = self._foresee(now.velocity, now, t)
@@ -132,13 +140,30 @@ class Governor:
 
     # -- people and animals ------------------------------------------------
 
+    def located(self, t: float) -> list[Being]:
+        """Everyone minded at ``t``, for the planner and the picture."""
+        return self.search.located(self.beings.around(t), self.grid, t)
+
     def _minds(
         self, near: list[Being], command: DriveCommand, now: Odometry, t: float
     ) -> bool:
-        """Whether obeying ``command`` keeps enough distance from everyone."""
+        """Whether obeying ``command`` keeps enough distance from everyone. There are two
+        ways to be sure of that, and either will do: from where the camera saw them they
+        cannot have got near, or from none of the places the scans leave open."""
+        far = self._far_enough(near, command, now, t)
+        close = [places for places, fine in zip(self._everywhere, far, strict=True) if not fine]
+        # Those a scan is no help with stand there as the camera saw them.
+        return bool(self._far_enough([p for places in close for p in places], command, now, t).all())
+
+    def _far_enough(
+        self, near: list[Being], command: DriveCommand, now: Odometry, t: float
+    ) -> np.ndarray:
+        """The same for each of ``near`` alone."""
+        if not near:
+            return np.ones(0, dtype=bool)
         route = self._route(command, now.velocity, self.profile.reaction)
         if route is None:
-            return False
+            return np.zeros(len(near), dtype=bool)
         x, y, yaw = route
         c, s = math.cos(now.yaw), math.sin(now.yaw)
         x = np.concatenate([[0.0], x])
@@ -151,7 +176,7 @@ class Governor:
         if self._pace(command) <= config.BEING_REDUCED_SPEED:
             # Slowly it may pass, and always leave, but not come too near.
             # Only rounding is forgiven: millimetres would add up, step by step.
-            return bool(((gap >= keep) | (gap >= gap[:, :1] - 1e-6)).all())
+            return np.asarray(((gap >= keep) | (gap >= gap[:, :1] - 1e-6)).all(axis=1))
         places = gap.shape[1] - 1 - _AHEAD_POINTS  # those have no time of their own
         after = np.concatenate([
             np.arange(places + 1) / places * self._route_seconds,
@@ -159,7 +184,9 @@ class Governor:
         ])
         # They may have set off when they were last seen, not just now.
         since = np.array([t - one.seen_at for one in near])[:, None]
-        return bool((gap >= keep + config.BEING_WALKING_SPEED * (since + after)).all())
+        return np.asarray(
+            (gap >= keep + config.BEING_WALKING_SPEED * (since + after)).all(axis=1)
+        )
 
     # -- looking ahead -----------------------------------------------------
 

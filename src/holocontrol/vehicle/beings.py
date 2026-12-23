@@ -33,6 +33,10 @@ _HEIGHTS = {PERSON: 0.3, ANIMAL: 0.15}
 # A box cut off by the picture's edge says nothing about height.
 _CUT_OFF_METRES = 0.5
 _EDGE = 0.02
+# Taller than this and so many times taller than wide is nobody who sits or lies: even
+# lying away from the camera they look less than 1 m tall from 2 m on.
+_UPRIGHT_METRES = 1.2
+_UPRIGHT_SHAPE = 2.0
 
 
 @dataclass(frozen=True)
@@ -50,6 +54,11 @@ class Sighting:
     detector: str = ""
     """Whose picture it was in. Two in one picture are two; the same place in the
     pictures of two cameras is one."""
+    eye: tuple[float, float] | None = None
+    """Where that camera sits. From there the direction is known well, the distance not."""
+    upright: bool = False
+    """Surely stands or walks, and does not lie or sit: a scan at the height of legs
+    cannot overlook them."""
 
 
 @dataclass(frozen=True)
@@ -65,6 +74,8 @@ class Being:
     detector: str = ""
     apart: bool = False
     """Was in one picture together with another one: surely two."""
+    eye: tuple[float, float] | None = None
+    """Where the camera was, if a scan may be used to find out where they are."""
 
 
 class Beings:
@@ -89,6 +100,9 @@ class Beings:
                 min(max(config.BEING_RADIUS_METRES, one.radius), config.BEING_MAX_RADIUS_METRES)
                 + min(max(0.0, one.doubt), config.BEING_MAX_DOUBT_METRES),
                 one.t, one.detector,
+                eye=(
+                    at.x + c * one.eye[0] - s * one.eye[1], at.y + s * one.eye[0] + c * one.eye[1]
+                ) if one.eye and one.upright and one.kind == PERSON else None,
             ), at)
 
     def _take(self, new: Being, at: Odometry) -> None:
@@ -140,10 +154,11 @@ def usable_sighting(one: object) -> bool:
     """Whatever a detector's adapter hands over must not stop the vehicle."""
     if not isinstance(one, Sighting) or one.kind not in KINDS:
         return False
-    values = (one.t, one.x, one.y, one.doubt, one.radius)
     try:
-        return all(isinstance(v, Real) and math.isfinite(v) for v in values)
-    except OverflowError:
+        values = (one.t, one.x, one.y, one.doubt, one.radius, *(one.eye or ()))
+        fine = all(isinstance(v, Real) and math.isfinite(v) for v in values)
+        return fine and (one.eye is None or len(one.eye) == 2)
+    except (OverflowError, TypeError):
         return False
 
 
@@ -181,7 +196,10 @@ def sightings_from_picture(
 ) -> list[Sighting]:
     """``distances``: metres from the camera by object number, where known, as
     ``SpatialRuntime.distance_of`` gives them.
-    ``aspect``: image height over width."""
+    ``aspect``: image height over width.
+
+    Someone counts as upright only if all of them is in the picture, clearly taller than
+    wide and as tall as a grown person's shoulders."""
     found = []
     for one in objects:
         if one.group not in KINDS:
@@ -197,11 +215,18 @@ def sightings_from_picture(
             if one.box.y0 <= _EDGE or one.box.y1 >= 1.0 - _EDGE:
                 ahead = min(ahead, _CUT_OFF_METRES)
             doubt_share = 0.0  # taken near already
+        widened = 2.0 * math.tan(math.radians(view.hfov_deg) / 2.0)
+        height = (one.box.y1 - one.box.y0) * aspect * widened * ahead
+        whole = one.box.y0 > _EDGE and one.box.y1 < 1.0 - _EDGE
+        upright = (
+            doubt_share > 0.0 and whole
+            and height >= max(_UPRIGHT_METRES, _UPRIGHT_SHAPE * (right - left) * ahead)
+        )
         place = mount.to_vehicle(np.array([[ahead, -middle * ahead, 0.0]]))[0]
         found.append(
             Sighting(
                 t, one.group, float(place[0]), float(place[1]), doubt_share * ahead,
-                (right - left) * ahead / 2.0,
+                (right - left) * ahead / 2.0, eye=(mount.x, mount.y), upright=upright,
             )
         )
     return found

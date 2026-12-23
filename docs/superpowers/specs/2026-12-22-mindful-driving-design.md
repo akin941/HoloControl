@@ -69,7 +69,8 @@ detectors overlook someone in 30 % of the pictures and are off by 14 % in distan
 - Nobody was touched while driving with four detectors. Some people walked into the
   standing vehicle.
 - To be quicker without being less careful it would have to know which way people walk;
-  now everyone is taken to walk straight at it.
+  now everyone is taken to walk straight at it. `2026-12-23-search-design.md` does
+  something about that.
 
 ## Limits
 

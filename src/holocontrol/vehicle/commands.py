@@ -72,6 +72,8 @@ class VehicleProfile:
     min_turn_radius: float = 0.0
     """Metres; 0 can turn on the spot."""
     sideways: bool = False
+    flies: bool = False
+    """How high above the ground its sensors are is then not known."""
 
     def __post_init__(self) -> None:
         positive = (
@@ -134,7 +136,7 @@ PROFILES: dict[str, VehicleProfile] = {
         VehicleProfile("boat", Footprint(3.0, 1.2), 1.5, 0.5, 0.4, 0.4, 0.5, 0.5, 0.50, 0.15),
         VehicleProfile(
             "drone", Footprint(0.5, 0.5), 2.0, 1.5, 2.0, 2.0, 4.0, 0.3, 0.25, 0.15,
-            sideways=True,
+            sideways=True, flies=True,
         ),
     )
 }

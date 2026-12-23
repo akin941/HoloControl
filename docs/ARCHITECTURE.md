@@ -183,7 +183,9 @@ goal ─▶ Planner ─▶ command ─▶ Governor ─▶ allowed command ─▶
 - `beings.py` remembers where a camera recognized people and animals; the governor
   slows by their distance and the planner goes round them. `sightings_from_picture`
   is the seam to `environment.py` and `spatial/`. It may only add caution. Design:
-  `docs/superpowers/specs/2026-12-22-mindful-driving-design.md`.
+  `docs/superpowers/specs/2026-12-22-mindful-driving-design.md`. `search.py` narrows down
+  where they can be by now with scans at the height of legs. Design:
+  `docs/superpowers/specs/2026-12-23-search-design.md`.
 - `localizer.py` corrects the position by matching lidar scans, `anchor.py` ties
   the result to satellite positions; `navigator.py` applies both to the goal only. Governor and grid stay on the vehicle's own count,
   so a wrong match can miss the goal but not cause a collision. Design:
