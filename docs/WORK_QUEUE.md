@@ -10,8 +10,8 @@ more, then what they asked for, then the rest.
 | # | What | Why here | State |
 |---|---|---|---|
 | 1 | Release a held real mouse button when the camera stops delivering | the one known way to a stuck button | done |
-| 2 | Limits of the real cursor from the first display, not the one with the focus | wrong with several displays | next |
-| 3 | A report on a two-handed recording: grips, throws, near misses, thresholds | one recording by the owner is then enough to tune | |
+| 2 | Limits of the real cursor from the first display, not the one with the focus | wrong with several displays | done |
+| 3 | A report on a two-handed recording: grips, throws, near misses, thresholds | one recording by the owner is then enough to tune | next |
 | 4 | Holographic desktop: notes and pictures of the owner's, Turkish letters | turns a show into something to use | |
 | 5 | How far away a person is, from where their feet are in the picture | 14 % error of the depth model holds the vehicle up most | |
 | 6 | A flying vehicle that knows its height may use its scan to find people | the drone gains nothing so far | |

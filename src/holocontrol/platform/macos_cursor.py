@@ -71,9 +71,12 @@ def read_screen_geometry() -> ScreenGeometry:
         raise MacOSUnsupportedError("macOS cursor output is only available on macOS")
     AppKit = _appkit()
     try:
-        screens = AppKit.NSScreen.screens()
-        primary = AppKit.NSScreen.mainScreen().frame()
-        primary_height = primary.size.height
+        screens = list(AppKit.NSScreen.screens() or ())
+        if not screens:
+            raise RuntimeError("no screens reported")
+        # The first one is the primary display, where the coordinates begin.
+        # ``mainScreen`` is another thing: the one that has the keyboard focus.
+        primary_height = screens[0].frame().size.height
         min_x = max_x = min_y = max_y = None
         for s in screens:
             f = s.frame()

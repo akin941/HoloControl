@@ -61,6 +61,8 @@ this project uses semantic versioning from 0.2.0 onward.
   press until the hand clearly moves. To be set from bench data.
 
 ### Fixed
+- With several displays the limits of the real cursor were worked out from the display
+  with the keyboard focus instead of the first one.
 - **A held mouse button is released when the camera stops** delivering pictures for
   0.3 seconds. It stayed down until pictures came again.
 - **The mouse button could stay down** when the pinching hand vanished beside another
