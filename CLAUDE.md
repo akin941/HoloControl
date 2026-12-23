@@ -103,6 +103,7 @@ src/holocontrol/
     virtual_windows.py, holo_desk.py  pure: windows and the holographic desktop that exist only in the preview
     check.py         --check: permissions, models, camera, light, folders
     desk_files.py    the owner's notes and pictures for it: one folder, only read
+    desk_layout.py   where things were on it, from one time to the next: numbers only
     headless.py      T21: pure status-line formatting + the stop-signal handler
     calibration_cli.py  pinch, pose & cursor calibration CLIs
   vision/            camera (latest-frame thread), hand/face MediaPipe wrappers, landmarks, model_store

@@ -245,6 +245,17 @@ table.kv td:last-child { font-family: var(--mono); text-align: right; }
   var connected = null;
   var pendingConfirm = null;
 
+  // Names of places and sensors come from files: they are text, whatever is in them.
+  function esc(text) {
+    return String(text).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+  }
+
+  function tableRows(rows) {
+    return rows.map(function (r) {
+      return "<tr><td>" + esc(r[0]) + "</td><td>" + esc(r[1]) + "</td></tr>";
+    }).join("");
+  }
+
   function api(path, options) {
     options = options || {};
     var headers = options.headers || {};
@@ -396,9 +407,7 @@ table.kv td:last-child { font-family: var(--mono); text-align: right; }
       ["scroll lines (y/x)", (t.scroll_lines_y || 0) + " / " + (t.scroll_lines_x || 0)],
     ];
     var table = document.getElementById("signals");
-    table.innerHTML = rows.map(function (r) {
-      return "<tr><td>" + r[0] + "</td><td>" + r[1] + "</td></tr>";
-    }).join("");
+    table.innerHTML = tableRows(rows);
   }
 
   function renderContext(t) {
@@ -421,9 +430,7 @@ table.kv td:last-child { font-family: var(--mono); text-align: right; }
       ["expression", c.expression || "NEUTRAL"],
       ["confidence", (c.confidence != null ? c.confidence : 0)],
     ];
-    table.innerHTML = rows.map(function (r) {
-      return "<tr><td>" + r[0] + "</td><td>" + r[1] + "</td></tr>";
-    }).join("");
+    table.innerHTML = tableRows(rows);
   }
 
   function renderEnvironment(t) {
@@ -443,9 +450,7 @@ table.kv td:last-child { font-family: var(--mono); text-align: right; }
     (e.events || []).slice().reverse().forEach(function (ev) {
       rows.push([Math.round(ev.seconds_ago) + " s ago", ev.text]);
     });
-    document.getElementById("environmentTable").innerHTML = rows.map(function (r) {
-      return "<tr><td>" + r[0] + "</td><td>" + r[1] + "</td></tr>";
-    }).join("");
+    document.getElementById("environmentTable").innerHTML = tableRows(rows);
   }
 
   function renderSpatial(t) {
@@ -548,7 +553,7 @@ table.kv td:last-child { font-family: var(--mono); text-align: right; }
       var line = document.createElement("div");
       line.className = "log-line " + r.level;
       var extra = r.fields ? " " + JSON.stringify(r.fields) : "";
-      line.innerHTML = r.t.slice(11, 19) + ' <span class="src">[' + r.src + "]</span> " + r.msg + extra;
+      line.innerHTML = r.t.slice(11, 19) + ' <span class="src">[' + esc(r.src) + "]</span> " + esc(r.msg + extra);
       view.appendChild(line);
     });
     while (view.children.length > 500) view.removeChild(view.firstChild);
@@ -580,9 +585,7 @@ table.kv td:last-child { font-family: var(--mono); text-align: right; }
       rows.push(["pose_min_margin", Number(c.pose_min_margin).toFixed(3)]);
     }
     var table = document.getElementById("calibrationTable");
-    table.innerHTML = rows.map(function (r) {
-      return "<tr><td>" + r[0] + "</td><td>" + r[1] + "</td></tr>";
-    }).join("");
+    table.innerHTML = tableRows(rows);
   }
 
   function refreshCalibration() {

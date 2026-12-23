@@ -381,6 +381,10 @@ class _Swing:
             for a, b in pairwise(recent)
         ]
         steady = max((min(a, b) for a, b in pairwise(steps)), default=0.0)
+        # Whoever stopped just then has put it down there, however fast they came.
+        at_opening = [v for v, (_, b) in zip(steps, pairwise(recent), strict=True) if b[0] <= opened + 1e-6]
+        if at_opening and at_opening[-1] < config.TWO_HANDS_THROW_GOING_SHARE * best:
+            steady = 0.0
         if abs(dx) > abs(dy):
             where = LEFT if dx < 0.0 else RIGHT
         else:

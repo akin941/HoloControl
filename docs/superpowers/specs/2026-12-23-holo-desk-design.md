@@ -84,3 +84,11 @@ and puts it away if it was in front.
 ## Not yet
 
 Music, several desks, two pictures for two eyes.
+
+## What it remembers (2026-12-23)
+
+When it is closed it keeps where every panel was, which of them were put away, which note
+and picture were open and which solid was shown (`app/desk_layout.py`, `desk_layout.json` in
+HoloControl's folder): numbers and the panels' own names, no names or contents of the
+owner's files. `--tidy-desk` begins in the usual order. A file that does not describe this
+desktop is not used.

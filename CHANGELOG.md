@@ -6,6 +6,10 @@ this project uses semantic versioning from 0.2.0 onward.
 ## [Unreleased]
 
 ### Added
+- **`--holo` remembers** where you left things; `--tidy-desk` puts them back. Only places,
+  sizes and page numbers are kept, no names of files.
+- Stopping dead and letting go in the same moment no longer throws a window. Names of
+  zones and sensors are text on the control page, whatever is in them.
 - **`--gesture-bench --two-hands`** guides through taking, carrying, throwing and stretching
   windows; `holocontrol-hands-eval` scores it task by task.
 - **`--zones FILE`** watches places in the picture and says who (a person, an animal, a

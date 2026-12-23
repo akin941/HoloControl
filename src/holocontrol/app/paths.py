@@ -45,6 +45,11 @@ def distance_calibration_path() -> Path:
     return support_dir() / "distance_calibration.json"
 
 
+def desk_layout_path() -> Path:
+    """Where things were on the holographic desktop (app/desk_layout.py)."""
+    return support_dir() / "desk_layout.json"
+
+
 def default_desk_folder() -> Path:
     """Notes and pictures for the holographic desktop, unless ``--desk`` names another
     folder. Made if it is not there, so that things can be put into it."""

@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import math
 from dataclasses import dataclass
-from typing import ClassVar
+from typing import Any, ClassVar
 
 from holocontrol import config
 from holocontrol.app.virtual_windows import Rect, VirtualDesk, VirtualWindow
@@ -132,6 +132,39 @@ class HoloDesk(VirtualDesk):
         """That of the last ``step``."""
         return self._t or 0.0
 
+    # -- from one time to the next ---------------------------------------------
+
+    def arrangement(self) -> dict[str, Any]:
+        """Where everything is, or is on its way to; the front panel last."""
+        out = [w for w in self.windows if w.name not in self._leaving]
+        return {
+            "out": [_place(w, w.target) for w in out],
+            "away": [
+                *(_place(w, None) for w in self.away.values()),
+                *(_place(w, self._leaving[w.name]) for w in self.windows if w.name in self._leaving),
+            ],
+            "pages": dict(self.pages),
+            "shape": self.solid.shape,
+        }
+
+    def arrange(self, data: Any) -> bool:
+        """The same again. ``data`` comes from a file: what does not fit changes nothing."""
+        try:
+            out, away = ([_panel(p) for p in data[key]] for key in ("out", "away"))
+            pages = {name: int(data["pages"][name]) for name in self.pages}
+            shape = int(data["shape"])
+        except (KeyError, TypeError, ValueError, OverflowError):
+            return False
+        if sorted(w.name for w in (*out, *away)) != sorted(self.names):
+            return False
+        if not (0 <= shape < len(SHAPES) and all(0 <= n < 10**6 for n in pages.values())):
+            return False
+        self.windows, self.away = out, {w.name: w for w in away}
+        self.pages, self.solid.shape = pages, shape
+        return True
+
+    # -- places ----------------------------------------------------------------
+
     def shelf(self, name: str) -> Rect:
         n = len(self.names)
         left = 0.5 - (n * _SHELF_W + (n - 1) * _SHELF_GAP) / 2.0
@@ -226,3 +259,25 @@ class HoloDesk(VirtualDesk):
             return
         self.windows.remove(one)
         self.windows.append(one)
+
+
+def _place(one: VirtualWindow, rect: Rect | None) -> dict[str, Any]:
+    at = rect or (one.x, one.y, one.w, one.h)
+    return {
+        "name": one.name, "at": [round(v, 4) for v in at],
+        "before": [round(v, 4) for v in one.before] if one.before is not None else None,
+    }
+
+
+def _panel(data: dict[str, Any]) -> VirtualWindow:
+    """Raises if it is none that could be seen and taken."""
+    def rect(values: Any) -> Rect:
+        x, y, w, h = (float(v) for v in values)
+        if not (0.05 <= w <= 1.0 and 0.05 <= h <= 1.0 and 0.05 - w <= x <= 0.95 and 0.0 <= y <= 0.95):
+            raise ValueError("out of sight")
+        return x, y, w, h
+
+    before = data["before"]
+    return VirtualWindow(
+        str(data["name"]), *rect(data["at"]), before=rect(before) if before is not None else None
+    )

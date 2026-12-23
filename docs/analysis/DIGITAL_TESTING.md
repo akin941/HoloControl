@@ -210,5 +210,7 @@ What it found, share that came out right, ordinary camera at 30 pictures a secon
 
 Nearly all lost throws were lost to one or two missed pictures: a hand swung fast is the
 one a camera misses, and the swing was then counted from the beginning. In 170 careful
-carries none became a throw, before or after. With 24 pictures a second 88 % of the throws
+carries none became a throw, before or after. Carrying in haste, stopping dead and opening
+the other hand in the same moment did for a while, which a reviewer found: now it must still
+be going as the fingers open (`stop_dead`, 180 of 180 right). With 24 pictures a second 88 % of the throws
 come out right, with 15 a second 77 %.

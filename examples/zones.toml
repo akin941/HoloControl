@@ -4,6 +4,8 @@
 #
 # Corners are shares of the picture AS THE PREVIEW SHOWS IT, from its top left:
 # [0, 0] is the top left corner, [1, 1] the bottom right one.
+#
+# With --log-file, the log says when somebody came to and left each place, by these names.
 
 [[zone]]
 name = "front door"

@@ -328,6 +328,16 @@ def carry(owner: Owner) -> bool:
     return _throws(owner.frames) == [""] and _buttons(owner.frames) == []
 
 
+def stop_dead(owner: Owner) -> bool:
+    """Carried in haste, stopped dead and put down in the same moment: no throw."""
+    p = owner.pick
+    _take(owner)
+    owner.act(0.2, move_right=(p.choice((-1, 1)) * p.uniform(1.0, 1.5) * 0.2, 0.0), even=True)
+    owner.act(0.09, left=OPEN)
+    owner.wait(0.6)
+    return _throws(owner.frames) == [""] and _buttons(owner.frames) == []
+
+
 def throw(owner: Owner) -> bool:
     """A swing of about 1 to 1.6 m/s; the other hand opens in the middle of it."""
     p = owner.pick
@@ -380,6 +390,7 @@ GESTURES: dict[str, tuple[Callable[[Owner], bool], bool]] = {
     "look_around": (look_around, False),
     "click_beside": (click_beside_the_other_hand, True),
     "carry": (carry, True),
+    "stop_dead": (stop_dead, True),
     "throw": (throw, True),
     "stretch": (stretch, True),
 }

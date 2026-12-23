@@ -966,6 +966,10 @@ VEHICLE_MOVER_FORGET_SECONDS: float = 1.0
 # slow down or turn a little.
 VEHICLE_MOVER_DOUBT: float = 0.2
 
+# How far around the vehicle walls are remembered for choosing the way (vehicle/memory.py),
+# metres to each side: a flat, a garden, a small yard.
+VEHICLE_MEMORY_METRES: float = 40.0
+
 # Getting out of where there is no way ahead (vehicle/maneuver.py). It begins to look for
 # a way after standing this long with somewhere to go: longer than a person needs to step
 # aside or the governor to see the ground again, shorter than anybody's patience.
@@ -1133,6 +1137,9 @@ TWO_HANDS_THROW_SECONDS: float = 0.06
 TWO_HANDS_THROW_STEP_SHARE: float = 0.6
 # ... and no longer than this before the helper's fingers began to open.
 TWO_HANDS_THROW_LOOK_BACK: float = 0.12
+# As the fingers begin to open it must still go at this share of its fastest. In somebody
+# who stops dead only what the camera smears is left, a fifth or so.
+TWO_HANDS_THROW_GOING_SHARE: float = 0.4
 # So many times further along than across, or it is not clear where to.
 TWO_HANDS_THROW_STRAIGHT: float = 1.5
 # The picture is wider than tall (16:9), so the same motion counts for more upwards.

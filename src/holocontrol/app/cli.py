@@ -261,6 +261,11 @@ def main(argv: list[str] | None = None) -> int:
         "the folder 'desk' in ~/Library/Application Support/HoloControl.",
     )
     parser.add_argument(
+        "--tidy-desk",
+        action="store_true",
+        help="with --holo: everything in its usual place again, instead of where you left it",
+    )
+    parser.add_argument(
         "--real-windows",
         action="store_true",
         help="with --two-hands: move REAL windows of other apps. Needs --real-cursor "
@@ -797,6 +802,7 @@ def main(argv: list[str] | None = None) -> int:
                 else Path(args.intents).expanduser() if args.intents else intent_socket_path()
             ),
             desk_folder=Path(args.desk).expanduser() if args.desk is not None else None,
+            tidy_desk=args.tidy_desk,
             rig=rig,
             gesture_bench=args.gesture_bench,
         )

@@ -779,3 +779,17 @@ def test_a_hand_that_comes_back_closed_presses_nothing(two_hands, x):
                 stage.step([_hand(name, SHUT, x)])
             assert stage.events.count("LEFT_DOWN") == downs, (name, closed_before)
             assert stage.frames[-1].button_state == "UP"
+
+
+@pytest.mark.parametrize("share, thrown", [(None, 0), (0.0, 1)])
+def test_stopping_dead_and_letting_go_puts_it_down(monkeypatch, share, thrown):
+    """And without that rule it would fly off: the test sees what it is for."""
+    from holocontrol.virtual_owner import Camera, perform
+
+    if share is not None:
+        monkeypatch.setattr(config, "TWO_HANDS_THROW_GOING_SHARE", share)
+    flew = sum(
+        any(f.grip.thrown for f in perform("stop_dead", seed, Camera(hard=0.0))[1].frames)
+        for seed in range(6)
+    )
+    assert (flew > 0) == bool(thrown)

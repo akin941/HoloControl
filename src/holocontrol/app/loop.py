@@ -22,6 +22,7 @@ from holocontrol import config
 from holocontrol.app.button_panel import ButtonPanel
 from holocontrol.app.control_link import open_control_link
 from holocontrol.app.desk_files import DeskFiles
+from holocontrol.app.desk_layout import bring_back, keep
 from holocontrol.app.face_switch import FaceSwitch
 from holocontrol.app.headless import (
     format_interaction_diag,
@@ -35,7 +36,7 @@ from holocontrol.app.holo_desk import HoloDesk
 from holocontrol.app.intent_socket import IntentSocket, IntentSocketError
 from holocontrol.app.metrics import SessionMetrics
 from holocontrol.app.output_setup import OutputWishes, build_outputs, build_window_mover
-from holocontrol.app.paths import default_desk_folder
+from holocontrol.app.paths import default_desk_folder, desk_layout_path
 from holocontrol.app.session import Session
 from holocontrol.app.surroundings import Surroundings
 from holocontrol.app.virtual_windows import VirtualDesk
@@ -92,6 +93,7 @@ def run_loop(
     real_windows: bool = False,
     holo: bool = False,
     desk_folder: Path | None = None,
+    tidy_desk: bool = False,
     intents: Path | None = None,
     rig: Rig | None = None,
 ) -> int:
@@ -179,6 +181,8 @@ def run_loop(
         folder = desk_folder if desk_folder is not None else default_desk_folder()
         desk_files = DeskFiles(folder, on_thread=True)
         print(f"HOLOGRAPHIC DESKTOP: notes and pictures from {folder} (only read)")
+        if holo_desk is not None and not tidy_desk:
+            bring_back(holo_desk, desk_layout_path())
     renderer = select_renderer(
         headless=headless, profile=profile, holo_desk=holo_desk, desk_files=desk_files
     )
@@ -327,6 +331,7 @@ def run_loop(
 
     logger.info("vision + gesture debug loop started")
     exit_code = 0
+    current_click_state = 1  # needed for letting go, whenever that happens
     # Gesture bench: elapsed time is measured from the first processed frame.
     bench_start: float | None = None
     bench_done_at: float | None = None
@@ -725,6 +730,8 @@ def run_loop(
         if intent_socket is not None:
             intent_socket.publish(intent_stream.silence(time.monotonic()))
             intent_socket.close()
+        if holo_desk is not None:
+            keep(holo_desk, desk_layout_path())
         if trace_writer is not None:
             trace_writer.close()
             print(
