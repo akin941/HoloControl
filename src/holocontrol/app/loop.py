@@ -1367,6 +1367,15 @@ def run_loop(
         logger.exception("unexpected error in vision loop")
         exit_code = 1
     finally:
+        # First of all, and while Ctrl-C still only asks to stop: never leave the OS mouse
+        # button held on exit, for any reason. A second Ctrl-C during the rest, which can
+        # take seconds, would skip whatever comes after it. Requests of the control server
+        # are carried out by the loop alone, so none can act any more.
+        if session.button is not None and session.button.is_down:
+            real_output.force_release(current_click_state)
+            session.button.force_up()
+        real_output.close()
+
         if headless and sys.stdout.isatty():
             sys.stdout.write("\n")
             sys.stdout.flush()
@@ -1374,8 +1383,6 @@ def run_loop(
             signal.signal(signal.SIGINT, prev_sigint)
             signal.signal(signal.SIGTERM, prev_sigterm)
 
-        # Stop the control server first: no request should be able to arrive
-        # mid-teardown, after the safety releases below have already run.
         if control_httpd is not None:
             with contextlib.suppress(Exception):
                 control_httpd.shutdown()
@@ -1386,11 +1393,6 @@ def run_loop(
                 with contextlib.suppress(Exception):
                     logging.getLogger().removeHandler(control_ring)
 
-        # Safety: never leave the OS mouse button held on exit (any reason).
-        if session.button is not None and session.button.is_down:
-            real_output.force_release(current_click_state)
-            session.button.force_up()
-        real_output.close()
         if window_mover is not None:
             window_mover.close()
         if intent_socket is not None:

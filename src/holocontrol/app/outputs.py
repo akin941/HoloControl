@@ -340,6 +340,8 @@ class RealOutput:
             Capability.MOUSE_BUTTONS
         ):
             return
+        if self._real_button.disabled:
+            return  # and an UP it still owes stays owed
         self._down.add("left")  # before the call: it may fail after the event went out
         try:
             self._real_button.left_down(click_state=click_state)
@@ -373,6 +375,8 @@ class RealOutput:
         if self._capabilities is not None and not self._capabilities.is_enabled(
             Capability.MOUSE_BUTTONS
         ):
+            return
+        if self._real_right_button.disabled:
             return
         self._down.add("right")
         try:

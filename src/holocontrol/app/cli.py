@@ -212,7 +212,8 @@ def main(argv: list[str] | None = None) -> int:
         const="look",
         default=None,
         help="see whether everything is there: permissions, models, camera, light, "
-        "displays, folders. Says what to do about what is missing. Changes nothing; "
+        "displays, folders. Says what to do about what is missing. Makes only "
+        "HoloControl's own folder, if it is not there yet; "
         "'--check fetch' also downloads the models now, about 130 MB.",
     )
     parser.add_argument(

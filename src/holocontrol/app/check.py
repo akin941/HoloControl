@@ -1,8 +1,9 @@
 """``--check``: is everything there before a session begins?
 
 Looks at the program, the permissions, the models, the camera and the folders, and says
-what to do about whatever is missing. It changes nothing: no mouse event, no window, no
-picture kept, and nothing downloaded unless asked for with ``--check fetch``.
+what to do about whatever is missing. No mouse event, no window, no picture kept, and nothing
+downloaded unless asked for with ``--check fetch``. It only makes HoloControl's own folder
+if that is not there yet.
 """
 
 from __future__ import annotations
@@ -157,12 +158,14 @@ def _hands(frame: np.ndarray) -> list[Finding]:
     """How long finding the hands takes on this computer."""
     from holocontrol.vision import model_store
 
-    if not model_store.MODEL_PATH.exists():
+    path = model_store.MODEL_PATH
+    # Only with a whole one: the tracker would delete a damaged one and fetch another.
+    if not path.exists() or model_store.sha256_of(path) != model_store.HAND_LANDMARKER.sha256:
         return []
     try:
         from holocontrol.vision.hand_tracker import HandTracker
 
-        tracker, took = HandTracker(), []
+        tracker, took = HandTracker(model_path=path), []
         try:
             for i in range(12):
                 began = time.perf_counter()

@@ -18,8 +18,12 @@ more, then what they asked for, then the rest.
 | 7 | Holographic desktop with real depth | after the owner has something of their own on it | done |
 | 8 | Tell other programs what the hands do (`--intents`) | the first step from the desktop to the owner's own robots; in the roadmap from the start | done |
 | 9 | Steer the simulated vehicle with the hand | shows that step working, without anything real that could do harm | done |
-| 10 | Independent safety review of all changes since the last one | the rule for everything that touches the mouse, windows or privacy | running |
+| 10 | Independent safety review of all changes since the last one | the rule for everything that touches the mouse, windows or privacy | done: stopped twice, approved the third time, all findings closed |
 | 11 | `--check`: permissions, models, camera, light and folders in one command | the owner tries everything in one go; nothing should fail for a missing permission | done |
+
+**The queue is empty (2026-12-23).** What could be added now would be guesses on top of
+guesses: nothing since September has been seen by a real camera. What the owner finds when
+trying it comes next, in the order of what disturbs most.
 
 ## Waits for the owner
 

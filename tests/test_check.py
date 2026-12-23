@@ -130,3 +130,13 @@ def test_the_whole_command(monkeypatch, capsys):
     monkeypatch.setattr(check, "check_program", lambda: [Finding(MISSING, "Python", "", "help")])
     assert main(["--check"]) == 1
     assert "1 missing" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("content", [b"", b"damaged"])
+def test_a_broken_model_is_neither_deleted_nor_fetched(tmp_path, monkeypatch, content):
+    path = tmp_path / "hand.task"
+    path.write_bytes(content)
+    monkeypatch.setattr(model_store, "MODEL_PATH", path)
+    monkeypatch.setattr(model_store, "ensure_model", lambda *a: pytest.fail("fetched"))
+    check.check_camera(0, 0.3, lambda device: Camera())
+    assert path.read_bytes() == content

@@ -82,3 +82,14 @@ def test_it_is_released_once_and_not_pressed_again_when_the_pictures_return(monk
 def test_after_opening_the_hand_one_can_press_again(monkeypatch, tmp_path):
     told = _run(monkeypatch, tmp_path, frozen=(0.9, 1.5), ends=2.4, closed_from=1.9)
     assert [what for what, _ in told] == ["down", "up"] and told[0][1] > 1.9
+
+
+def test_at_the_end_the_button_comes_first(monkeypatch, tmp_path):
+    """Before anything that takes time: a second Ctrl-C would skip it."""
+    order = []
+    close = outputs.RealOutput.close
+    monkeypatch.setattr(outputs.RealOutput, "close", lambda self: (order.append("button"), close(self))[1])
+    before = loop.signal.signal
+    monkeypatch.setattr(loop.signal, "signal", lambda *a: (order.append("signal"), before(*a))[1])
+    _run(monkeypatch, tmp_path, frozen=(99.0, 99.0), ends=0.3)
+    assert order[-3:] == ["button", "signal", "signal"]

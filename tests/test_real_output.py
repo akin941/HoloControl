@@ -364,3 +364,29 @@ def test_switched_off_and_on_between_two_frames_there_is_one_up():
     real.on_capability_revoked(Capability.MOUSE_BUTTONS)
     real.apply(_FrameStub(button_event="LEFT_UP"), real_frame=None)
     assert log.count("up") == 1
+
+
+@pytest.mark.parametrize("side", ["Left", "Right"])
+def test_a_release_that_failed_is_not_forgotten_at_the_next_pinch(monkeypatch, side):
+    from holocontrol.platform import macos_cursor
+
+    down, up = f"kCGEvent{side}MouseDown", f"kCGEvent{side}MouseUp"
+    fails = {up: None}
+    quartz, posted = _quartz(fails)
+    monkeypatch.setattr(macos_cursor, "is_macos", lambda: True)
+    monkeypatch.setattr(macos_cursor, "_quartz", lambda: quartz)
+    backend = getattr(macos_cursor, f"MacOS{side}ButtonOutput")()
+    real = RealOutput(enabled=True, dry_run=False, button_enabled=True)
+    real.install(
+        real_cursor=None, real_button=backend if side == "Left" else DryRunButtonOutput(),
+        real_right_button=backend if side == "Right" else None, drag_gate=None,
+    )
+    press = (lambda: real.press(1)) if side == "Left" else real.press_right
+    release = (lambda: real.release(1)) if side == "Left" else real.release_right
+    press()
+    real.apply(_FrameStub(emergency="hand lost"), real_frame=None)  # macOS fails just now
+    fails.clear()
+    press()
+    release()
+    real.close()
+    assert posted == [down, up]
