@@ -72,7 +72,10 @@ def read_screen_geometry() -> ScreenGeometry:
     AppKit = _appkit()
     try:
         screens = AppKit.NSScreen.screens()
-        primary = AppKit.NSScreen.mainScreen().frame()
+        # screens()[0] is the primary display, whose origin is (0, 0).  Not
+        # mainScreen(): that is the display with the keyboard focus.  An empty
+        # list raises here and takes the fallback below.
+        primary = screens[0].frame()
         primary_height = primary.size.height
         min_x = max_x = min_y = max_y = None
         for s in screens:

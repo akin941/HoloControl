@@ -23,6 +23,12 @@ this project uses semantic versioning from 0.2.0 onward.
   pinch is not released, does not clutch, and can start. In the owner's
   first real-mouse session that pinch was cut short six times (once into
   an unwanted double-click) and read as 1-4 s clutches.
+- With several displays of different height, the desktop bounds that clamp
+  the real cursor were shifted vertically when the keyboard focus was not
+  on the primary display at start: the y flip used the height of the focused
+  display (`NSScreen.mainScreen()`) instead of the primary one
+  (`NSScreen.screens()[0]`). Found by reading the code and tested with a fake
+  AppKit; not yet checked on a Mac with several displays.
 
 ### Changed
 - **No activation step any more** (owner decision after a real dry run).
