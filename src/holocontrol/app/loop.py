@@ -735,6 +735,15 @@ def run_loop(
                 if (
                     source_kind == "camera"
                     and prev_frame_t is not None
+                    and now - prev_frame_t > config.CAMERA_SILENT_SECONDS
+                    and session.camera_silent()
+                ):
+                    real_output.force_release_all()
+                    log_event("output", "button released: no picture from the camera", level=logging.WARNING)
+                    print("Button released: no picture comes from the camera.", file=sys.stderr)
+                if (
+                    source_kind == "camera"
+                    and prev_frame_t is not None
                     and now - max(prev_frame_t, last_silent_update) > 0.5
                 ):
                     # The main camera stopped delivering. Hands cannot be seen,

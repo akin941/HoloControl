@@ -346,3 +346,53 @@ def test_the_button_is_released_when_another_hand_takes_the_place(two_hands, apa
     run(20, _at(_far_hand(), apart, "LEFT"))
     assert not session.button.is_down
     assert frames[-1].button_state == "UP"
+
+
+# -- the camera stops delivering ---------------------------------------------------
+
+
+def _held(**options):
+    session, t = Session(button_enabled=True, **options), 0.0
+    for hand, n in ((_far_hand(), 8), (_closed_hand(), 14)):
+        for _ in range(n):
+            t += 1.0 / 30.0
+            session.step([hand], t, 1.0 / 30.0, 0, cursor_position=(500.0, 500.0))
+    assert session.button.is_down
+    return session, t
+
+
+def test_the_button_is_released_while_no_picture_comes():
+    session, t = _held()
+    assert session.camera_silent() and not session.button.is_down
+    assert not session.camera_silent()  # once
+    t += 2.0
+    frame = session.step([_closed_hand()], t, 0.25, 0, cursor_position=(500.0, 500.0))
+    # The fingers are still closed, but that is no new press.
+    assert frame.emergency == "camera silent" and frame.button_event == "NONE"
+    for _ in range(10):
+        t += 1.0 / 30.0
+        frame = session.step([_closed_hand()], t, 1.0 / 30.0, 0, cursor_position=(500.0, 500.0))
+        assert frame.button_state == "UP" and not frame.emergency
+
+
+def test_a_replay_which_knows_only_the_frames_decides_alike():
+    told, only_frames = _held(), _held()
+    told[0].camera_silent()
+    for hands in ([_closed_hand()], [_far_hand()], [_closed_hand()]):
+        frames = []
+        for session, t in (told, only_frames):
+            out = []
+            for i in range(12):
+                out.append(session.step(hands, t + 1.0 + i / 30.0, 1 / 30, 0, cursor_position=(5.0, 5.0)))
+            frames.append(out)
+        assert frames[0] == frames[1]
+        told, only_frames = ((s, t + 12 / 30.0) for s, t in (told, only_frames))
+
+
+@pytest.mark.parametrize("gap", [0.1, 0.2, 0.29])
+def test_a_slow_camera_does_not_end_a_drag(gap):
+    session, t = _held()
+    for _ in range(6):
+        t += gap
+        frame = session.step([_closed_hand()], t, min(gap, 0.25), 0, cursor_position=(500.0, 500.0))
+        assert frame.button_state == "DOWN"

@@ -163,7 +163,8 @@ first thing to learn when something feels wrong.
    mapping guard, backend failure and shutdown path must release the button and
    must not warp the cursor. A button that is down without a pinch of the control
    hand is released ("pinch lost", `Session`): the cursor may follow a renamed hand
-   whose pinch the gesture engine did not. Real output starts UNARMED and baselines first.
+   whose pinch the gesture engine did not. No picture for `config.CAMERA_SILENT_SECONDS`
+   releases it too (`Session.camera_silent`). Real output starts UNARMED and baselines first.
    "Hand loss" means absent for longer than `config.HAND_DROPOUT_GRACE_SECONDS`
    (0.15 s): a pinch-holding hand that MediaPipe drops for a frame or two is
    bridged with its last landmarks by `Session._bridge_dropouts` (the cursor is

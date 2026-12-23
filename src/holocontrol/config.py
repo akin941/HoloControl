@@ -274,6 +274,11 @@ PINCH_TIP_MIN_REACH_3D: float = 0.50
 # that a hand genuinely leaving the frame still releases the button promptly.
 HAND_DROPOUT_GRACE_SECONDS: float = 0.15
 
+# No picture for this long: a mouse button that is held is released, as nobody can see
+# whether the fingers still are. Nine pictures at 30 per second; at the 10 per second of a
+# camera in a dark room two may still be missing. CHOICE.
+CAMERA_SILENT_SECONDS: float = 0.3
+
 
 # ------------------------------------------------------------------ #
 # Phase 2.5: Pinch Contact Calibration Correctness

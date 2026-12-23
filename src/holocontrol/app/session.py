@@ -207,6 +207,8 @@ class Session:
         self._both_at = float("-inf")
         """When two hands were last really in view."""
         self._last_t = 0.0
+        self._stepped_at: float | None = None
+        self._released_unseen = False
         self._last_display_hands: list[Hand] = []
         # The clickState decided at the most recent LEFT_DOWN.  Persistent
         # instance state, not a per-call local: the LEFT_UP that completes
@@ -231,6 +233,23 @@ class Session:
         self._pinch_since = 0.0
         self._pinch_label: str | None = None
         self._index_dragging = False
+
+    def camera_silent(self) -> bool:
+        """No picture has come for ``config.CAMERA_SILENT_SECONDS``. Lets go of every
+        button; True if one was down, and the caller then has to release the real one.
+
+        ``step`` does the same by itself after such a gap, and reports it as an
+        emergency, so that a replay, which knows only the frames, decides alike."""
+        released = False
+        if self._button is not None and self._button.is_down:
+            _force_release(self._button, self._clicks)
+            self._current_click_state = 1
+            released = True
+        if self._right_button is not None and self._right_button.is_down:
+            _force_release(self._right_button, None)
+            released = True
+        self._released_unseen = self._released_unseen or released
+        return released
 
     def _clear_bridge(self) -> None:
         self._last_hand_by_label.clear()
@@ -365,6 +384,14 @@ class Session:
                 face=face,
             )
 
+        # Nobody was watching the hand for a while: what it held is not held any more.
+        unseen = ""
+        if self._stepped_at is not None and t - self._stepped_at > config.CAMERA_SILENT_SECONDS:
+            self.camera_silent()
+        if self._released_unseen:
+            unseen, self._released_unseen = "camera silent", False
+        self._stepped_at = t
+
         # The index pinch the previous frame judged a drag keeps drag-grade
         # release; every other held pinch releases on the fast click count.
         self._engine.set_dragging(self._pinch_label if self._index_dragging else None)
@@ -454,7 +481,7 @@ class Session:
         double_click_age_ms = 0.0
         double_click_distance = 0.0
         snapped = False
-        emergency = ""
+        emergency = unseen
         drag_suppressed = False
         snap_to: tuple[float, float] | None = None
         drag_distance_points = 0.0
@@ -477,7 +504,7 @@ class Session:
         # which never presses, so it has to be released and made again.
         button_action = action
         right_button_action = middle_action
-        if emergency_info.triggered:
+        if emergency_info.triggered or unseen:
             if button_action is Action.PINCH_START:
                 button_action = Action.NONE
             if right_button_action is Action.PINCH_START:
