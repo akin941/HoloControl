@@ -1087,6 +1087,12 @@ TWO_HANDS_MEMORY_SECONDS: float = 0.5
 # picture widths. Less: they are crossing, and the detector's names count.
 TWO_HANDS_LABEL_MARGIN: float = 0.1
 
+# Turning like a wheel starts at this angle, radians (8 degrees): nobody carries or
+# stretches something perfectly level. CHOICE. Hands nearer than this, in hand sizes, have
+# no direction to speak of.
+TWO_HANDS_TURN_START: float = 0.14
+TWO_HANDS_TURN_APART: float = 1.0
+
 # Throwing: the helper lets go while the lead swings. CHOICES, no recording of a throw
 # exists yet.
 # The lead has to swing this fast. In hand sizes per second, wrist to knuckles, about 9 cm;
@@ -1131,3 +1137,16 @@ BEING_BODY_METRES: float = 0.25
 # Someone whom no scan finds where the camera saw them is minded this long, unless seen
 # again: a detector that invents people rarely does it twice at one place.
 BEING_UNCONFIRMED_SECONDS: float = 1.0
+
+# ------------------------------------------------------------------ #
+# Holographic desktop (docs/superpowers/specs/2026-12-23-holo-desk-design.md)
+# ------------------------------------------------------------------ #
+
+# Pixels it is drawn in. The window can be larger; this is what a frame's time allows.
+HOLO_SIZE: tuple[int, int] = (1280, 720)
+HOLO_WINDOW_NAME: str = "HOLOCONTROL"
+# The solid turns by itself this fast, radians per second, and a spin given by a throw
+# starts at HOLO_SPIN and is down to a third of it after HOLO_SPIN_SECONDS. CHOICES.
+HOLO_IDLE_SPIN: float = 0.35
+HOLO_SPIN: float = 9.0
+HOLO_SPIN_SECONDS: float = 1.2

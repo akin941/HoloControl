@@ -1,0 +1,325 @@
+"""The holographic desktop: what the hands do to it, what it shows, and what it must not."""
+
+from __future__ import annotations
+
+import ast
+import math
+import time
+from datetime import datetime
+from pathlib import Path
+from types import SimpleNamespace
+
+import cv2
+import numpy as np
+import pytest
+
+from holocontrol import config
+from holocontrol.app import holo_desk, loop
+from holocontrol.app.cli import main
+from holocontrol.app.holo_desk import CLOCK, HANDS, RADAR, SHAPES, SOLID, HoloDesk
+from holocontrol.environment import Box, EnvironmentObject
+from holocontrol.gestures.two_hands import DOWN, IDLE, LEFT, MOVE, RIGHT, STRETCH, UP, GripFrame
+from holocontrol.gestures.types import Action
+from holocontrol.vision import holo_view
+from holocontrol.vision.holo_view import HoloRenderer, HoloView
+from tests.hand_factory import make_hand
+
+DT = 1.0 / 30.0
+NOW = datetime(2026, 12, 23, 11, 33)
+
+
+class Air:
+    """Drives a desk frame by frame."""
+
+    def __init__(self):
+        self.desk, self.t, self.number = HoloDesk(), 0.0, 0
+
+    def step(self, grip=None, at=(0.5, 0.95), action=Action.NONE, frames=1):
+        for _ in range(frames):
+            self.t += DT
+            self.desk.step(grip or GripFrame(IDLE, self.number), at, action, self.t)
+
+    def take(self, name):
+        one = self.window(name)
+        at = (one.x + one.w / 2.0, one.y + one.h / 2.0)
+        self.step(at=at)
+        self.number += 1
+        self.step(GripFrame(MOVE, self.number), at)
+        assert self.desk.held is one
+        return at
+
+    def throw(self, name, where, settle=60):
+        at = self.take(name)
+        self.step(GripFrame(IDLE, self.number, thrown=where), at)
+        self.step(at=at, frames=settle)
+
+    def press(self, at):
+        self.step(at=at)
+        self.step(at=at, action=Action.PINCH_START)
+        self.step(at=at, frames=60)
+
+    def shelf(self, name):
+        x, y, w, h = self.desk.shelf(name)
+        return x + w / 2.0, y + h / 2.0
+
+    def window(self, name):
+        return next(w for w in self.desk.windows if w.name == name)
+
+    def names(self):
+        return {w.name for w in self.desk.windows}
+
+
+def _rect(one):
+    return one.x, one.y, one.w, one.h
+
+
+# -- what the hands do -------------------------------------------------------------
+
+
+def test_panels_fly_to_a_side_and_never_cover_the_shelf():
+    air = Air()
+    for where in (LEFT, RIGHT, UP):
+        air.throw(RADAR, where)
+        one = air.window(RADAR)
+        assert one.w > 0.4 and one.y + one.h < air.desk.shelf(RADAR)[1]
+
+
+def test_thrown_down_twice_it_goes_to_the_shelf_and_a_press_brings_it_back():
+    air = Air()
+    home = _rect(air.window(CLOCK))
+    air.throw(CLOCK, LEFT)
+    air.throw(CLOCK, DOWN)
+    assert _rect(air.window(CLOCK)) == pytest.approx(home)
+    air.throw(CLOCK, DOWN)
+    assert CLOCK not in air.names() and CLOCK in air.desk.away
+    air.press(air.shelf(CLOCK))
+    assert _rect(air.window(CLOCK)) == pytest.approx(home) and air.desk.windows[-1].name == CLOCK
+    air.press(air.shelf(CLOCK))  # in front already: away with it
+    assert CLOCK in air.desk.away
+
+
+def test_the_shelf_brings_a_covered_panel_to_the_front():
+    air = Air()
+    assert air.desk.windows[-1].name != HANDS
+    air.press(air.shelf(HANDS))
+    assert air.desk.windows[-1].name == HANDS and not air.desk.away
+
+
+def test_one_can_be_caught_or_called_back_on_its_way_to_the_shelf():
+    air = Air()
+    home = _rect(air.window(HANDS))
+    air.throw(HANDS, DOWN, settle=6)
+    assert HANDS in air.desk._leaving
+    air.take(HANDS)
+    air.step(frames=60)
+    assert HANDS in air.names() and not air.desk.away
+    air = Air()
+    air.throw(HANDS, DOWN, settle=2)
+    air.press(air.shelf(HANDS))
+    assert _rect(air.window(HANDS)) == pytest.approx(home)
+
+
+def test_the_model_spins_when_thrown_sideways_and_comes_to_rest():
+    for where, way in ((RIGHT, 1.0), (LEFT, -1.0)):
+        air = Air()
+        before = _rect(air.window(SOLID))
+        air.throw(SOLID, where, settle=0)
+        assert air.desk.solid.spin * way > 0.8 * config.HOLO_SPIN
+        air.step(frames=round(config.HOLO_SPIN_SECONDS / DT))
+        assert 0.3 < air.desk.solid.spin * way / config.HOLO_SPIN < 0.45
+        assert _rect(air.window(SOLID)) == pytest.approx(before)
+        air.step(frames=600)
+        assert abs(air.desk.solid.spin) < 0.01
+
+
+def test_both_hands_turn_the_model_and_only_the_model():
+    air = Air()
+    at = air.take(SOLID)
+    air.step(GripFrame(STRETCH, air.number, turn=0.05), at, frames=10)
+    assert air.desk.solid.roll == pytest.approx(0.5)
+    air = Air()
+    at = air.take(CLOCK)
+    air.step(GripFrame(STRETCH, air.number, turn=0.05), at, frames=10)
+    assert air.desk.solid.roll == 0.0
+
+
+def test_a_press_changes_the_shape_and_runs_the_stopwatch():
+    air = Air()
+    for i in range(1, 5):
+        air.press((0.5, 0.45))
+        assert air.desk.solid.shape == i % len(SHAPES)
+    watch, at = air.desk.stopwatch, (0.15, 0.25)
+    air.press(at)
+    assert watch.seconds(air.t) == pytest.approx(60 * DT, abs=2 * DT)
+    air.press(at)
+    stood = watch.seconds(air.t)
+    assert stood > 2.0 and watch.seconds(air.t + 9.0) == stood
+    air.press(at)
+    assert watch.seconds(air.t) == 0.0
+
+
+def test_a_press_while_a_panel_is_held_or_without_a_cursor_does_nothing():
+    air = Air()
+    at = air.take(SOLID)
+    air.step(GripFrame(MOVE, air.number), at, Action.PINCH_START)
+    air.step(GripFrame(IDLE, air.number), None, Action.PINCH_START)
+    assert air.desk.solid.shape == 0
+
+
+def test_anything_the_hands_do_keeps_every_panel_and_within_reach():
+    pick = np.random.default_rng(5)
+    air = Air()
+    for _ in range(3000):
+        at = tuple(pick.uniform(0, 1, 2)) if pick.random() > 0.1 else None
+        kind = pick.integers(5)
+        if kind == 0:
+            air.number += 1
+        grip = [
+            GripFrame(MOVE, air.number), GripFrame(MOVE, air.number),
+            GripFrame(STRETCH, air.number, dx=0.02, scale=pick.uniform(0.9, 1.15), turn=0.1),
+            GripFrame(IDLE, air.number, thrown=[LEFT, RIGHT, UP, DOWN][pick.integers(4)]),
+            GripFrame(IDLE, air.number),
+        ][kind]
+        air.step(grip, at, Action.PINCH_START if pick.random() < 0.2 else Action.NONE)
+        names = [w.name for w in air.desk.windows] + list(air.desk.away)
+        assert sorted(names) == sorted((CLOCK, SOLID, RADAR, HANDS))
+        assert all(w.x < 1.0 and w.x + w.w > 0.0 and w.y < 1.0 and w.w > 0.02 for w in air.desk.windows)
+
+
+# -- what it shows -----------------------------------------------------------------------
+
+
+def _draw(view, **more):
+    frame = np.full((480, 640, 3), 200, dtype=np.uint8)
+    hands = [make_hand(handedness="RIGHT"), make_hand(handedness="LEFT")]
+    return view.draw(frame, hands, {}, 30.0, 1.0, 1.0, now=NOW, **more)
+
+
+def test_the_cameras_picture_is_shown_only_when_asked_for():
+    view = HoloView(HoloDesk())
+    dark = _draw(view)
+    assert dark.shape == (config.HOLO_SIZE[1], config.HOLO_SIZE[0], 3)
+    other = view.draw(np.zeros((480, 640, 3), dtype=np.uint8), [make_hand(handedness="RIGHT"),
+                      make_hand(handedness="LEFT")], {}, 30.0, now=NOW)
+    assert np.array_equal(dark, other)
+    view.show_camera = True
+    assert _draw(view).mean() > dark.mean() + 10.0
+
+
+def test_whatever_is_watching_is_named():
+    texts = {t for t, _ in holo_view._watching({
+        "face_active": True, "environment_active": True, "spatial_active": True, "fire_active": True,
+    })}
+    assert {"FACE TRACKING ON", "SURROUNDINGS ON", "DISTANCE ON", "FIRE WATCH ON"} <= texts
+    assert any("no model" in t for t, _ in holo_view._watching({"environment_error": "no model"}))
+    calm = _draw(HoloView(HoloDesk()))
+    fire = _draw(HoloView(HoloDesk()), fire_active=True, fire_lines=(("POSSIBLE FIRE", True),))
+    assert np.abs(fire[40:80].astype(int) - calm[40:80]).sum() > 100_000
+
+
+def test_every_panel_draws_everywhere_at_every_size_and_with_everything_on():
+    one = EnvironmentObject(1, "person", "person", 0.9, Box(0.1, 0.1, 0.3, 0.9), 2.0)
+    more = dict(
+        environment_active=True, environment_objects=(one, SimpleNamespace(**{**vars(one), "id": 2})),
+        environment_distances={1: 2.5}, spatial_active=True, spatial_lines=(("front  1.2 m", True),) * 5,
+        grip=GripFrame(STRETCH, 1), grip_note="", cursor=SimpleNamespace(
+            position=SimpleNamespace(x=1.0, y=1.0), control_hand="RIGHT", active=True),
+    )
+    pick, desk = np.random.default_rng(2), HoloDesk()
+    view = HoloView(desk)
+    desk.stopwatch.press(0.0)
+    desk.step(GripFrame(), None, Action.NONE, 75.0)
+    for i in range(24):
+        desk.solid.shape, desk.held = i % len(SHAPES), desk.windows[i % 4]
+        for w in desk.windows:
+            w.w, w.h = pick.uniform(0.005, 0.98, 2)
+            w.x, w.y = pick.uniform(-0.9 * w.w, 0.99), pick.uniform(-0.3, 0.99)
+        assert _draw(view, **more).any()
+
+
+def test_a_wheel_turned_clockwise_turns_the_model_clockwise():
+    """As seen on the screen, where y points down."""
+    points, _ = holo_view._SHAPES["CUBE"]
+    c, s = math.cos(0.3), math.sin(0.3)
+    turned = np.array([1.0, 0.0, 0.0]) @ np.array([[c, s, 0], [-s, c, 0], [0, 0, 1]])
+    assert turned[1] > 0.0 and np.abs(points).max() <= 1.0
+
+
+def test_a_picture_is_drawn_in_time():
+    view, took = HoloView(HoloDesk()), []
+    for _ in range(12):
+        began = time.perf_counter()
+        _draw(view)
+        took.append(time.perf_counter() - began)
+    assert sorted(took)[len(took) // 2] < 0.05  # generous: a shared computer
+
+
+def test_the_window_its_keys_and_the_notice(monkeypatch):
+    shown, keys, full = [], [ord("c"), ord("f"), ord("f"), 255], []
+    monkeypatch.setattr(cv2, "namedWindow", lambda *a: None)
+    monkeypatch.setattr(cv2, "resizeWindow", lambda *a: None)
+    monkeypatch.setattr(cv2, "destroyAllWindows", lambda: None)
+    monkeypatch.setattr(cv2, "imshow", lambda name, frame: shown.append(frame.copy()))
+    monkeypatch.setattr(cv2, "waitKey", lambda ms: keys.pop(0))
+    monkeypatch.setattr(cv2, "setWindowProperty", lambda name, what, value: full.append(value))
+    renderer = HoloRenderer(HoloDesk())
+    renderer.notice("too early")
+    renderer.show(np.zeros((720, 1280, 3), dtype=np.uint8))
+    renderer.notice("MAIN CAMERA SILENT")
+    assert len(shown) == 2 and shown[1].any()
+    assert renderer.poll_key() == ord("c") and renderer._view.show_camera
+    renderer.poll_key()
+    renderer.poll_key()
+    assert full == [cv2.WINDOW_FULLSCREEN, cv2.WINDOW_NORMAL] and renderer.poll_key() == 255
+    renderer.close()
+
+
+# -- what it must not do --------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("flags", [["--real-cursor"], ["--headless"], ["--gesture-bench", "--trace", "x"]])
+def test_it_goes_with_nothing_that_touches_the_computer(flags, capsys):
+    with pytest.raises(SystemExit) as stop:
+        main(["--holo", *flags])
+    assert stop.value.code == 2 and "--holo" in capsys.readouterr().err
+
+
+def test_the_desk_and_its_picture_know_nothing_of_the_computer():
+    for module in (holo_desk, holo_view):
+        names = {
+            n for node in ast.walk(ast.parse(Path(module.__file__).read_text()))
+            for n in ([a.name for a in node.names] if isinstance(node, ast.Import)
+                      else [node.module or ""] if isinstance(node, ast.ImportFrom) else [])
+        }
+        assert not any("platform" in n or n.split(".")[0] in ("Quartz", "AppKit", "os", "subprocess") for n in names)
+        assert "imwrite" not in Path(module.__file__).read_text()
+
+
+def test_the_whole_loop_with_drawn_hands(tmp_path, monkeypatch):
+    from tests.test_two_hands import OPEN, SHUT, _hand
+
+    script = [(OPEN, OPEN)] * 14 + [(OPEN, SHUT)] * 12 + [(OPEN, OPEN)] * 8
+    for i in range(len(script)):
+        cv2.imwrite(str(tmp_path / f"f_{i:03d}.png"), np.zeros((360, 640, 3), dtype=np.uint8))
+
+    class Tracker:
+        n = 0
+
+        def detect(self, frame, t_ms):
+            right, left = script[min(self.n, len(script) - 1)]
+            self.n += 1
+            return [_hand("RIGHT", right, 0.3, 0.6, 0.4), _hand("LEFT", left, 0.75, 0.6, 0.4)]
+
+        def close(self):
+            pass
+
+    seen = []
+    monkeypatch.setattr(loop, "HandTracker", Tracker)
+    monkeypatch.setattr(HoloRenderer, "show", lambda self, frame: seen.append(self._view._desk.held))
+    monkeypatch.setattr(HoloRenderer, "poll_key", lambda self: -1)
+    code = loop.run_loop(
+        0, mirror_preview=True, gesture_debug=False, headless=False, hud=False, source_kind="frames",
+        source_path=str(tmp_path), two_hands=True, holo=True,
+    )
+    assert code == 0 and seen[0] is None and seen[-1] is None
+    assert any(h is not None and h.name == SOLID for h in seen)

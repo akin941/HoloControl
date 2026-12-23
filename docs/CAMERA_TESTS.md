@@ -55,6 +55,21 @@ uv run holocontrol --cursor-debug --real-cursor --real-left-button --two-hands -
 - [ ] The first run explains it if the Accessibility permission is missing.
 - [ ] Over the desktop or a full-screen app nothing is taken, and the preview says why.
 
+## 1c. The holographic desktop
+
+```bash
+uv run holocontrol --holo --environment --trace ~/holo_desk.jsonl
+```
+
+- [ ] The room is dark, without your picture; `c` shows it, `f` fills the screen.
+- [ ] Take, carry and stretch the clock. Throw it to both sides, down, and down again: it
+      lands on the shelf. Press its place there with the right hand: it comes back.
+- [ ] Press the clock: a stopwatch. Press the model: another shape.
+- [ ] Throw the model sideways: it spins. Hold it with both hands and turn them like a
+      wheel: it follows the same way round, and does not turn when you only carry it.
+- [ ] The radar shows you as `person`, on the side where you are.
+- [ ] It runs smoothly: HANDS says 25 pictures a second or more.
+
 ## 2. People, animals, vehicles
 
 ```bash

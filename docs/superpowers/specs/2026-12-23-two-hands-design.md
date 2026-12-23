@@ -89,6 +89,7 @@ edge of the screen, and is slower or faster than the hand on purpose.
 
 ## Not yet
 
-Throwing into corners or to another display, turning, several windows at once, three
-dimensions.
+Throwing into corners or to another display, several windows at once, three dimensions.
+Turning with both hands exists on the holographic desktop
+(`2026-12-23-holo-desk-design.md`); windows of the Mac cannot be turned.
 First the owner has to like how taking and stretching feels.

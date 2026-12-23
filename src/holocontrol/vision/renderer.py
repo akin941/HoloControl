@@ -46,17 +46,21 @@ class NullRenderer:
         pass
 
 
-def select_renderer(*, headless: bool, profile: Any = None) -> Renderer:
+def select_renderer(*, headless: bool, profile: Any = None, holo_desk: Any = None) -> Renderer:
     """Pick the renderer for this run.
 
     ``headless=True`` never imports ``holocontrol.vision.debug_view`` (and
     so never imports cv2 for window purposes); the camera/video backend and
     the control-server preview encoder still import cv2 on their own for
     their own, window-independent reasons -- this seam only covers the
-    debug window.
+    debug window. ``holo_desk``: draw that instead of the debug view.
     """
     if headless:
         return NullRenderer()
+    if holo_desk is not None:
+        from holocontrol.vision.holo_view import HoloRenderer
+
+        return HoloRenderer(holo_desk)
     from holocontrol.vision.debug_view import CvRenderer
 
     return CvRenderer(profile=profile)

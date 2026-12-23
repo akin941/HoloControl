@@ -267,7 +267,22 @@ With only one hand in view nothing changes. While both are, a click comes up to 
 later, so that pinching both at once never clicks. If a hand goes out of view, the window
 is let go.
 
-With real windows, once you like how it feels:
+### The holographic desktop
+
+```bash
+uv run holocontrol --holo                                # add --environment --spatial for the radar
+```
+
+Panels of light in a dark room, for the same gestures: take one with a pinch of the left
+hand, carry, stretch or throw it. Pinch with the right hand to press: the clock is a
+stopwatch, the model changes its shape. Throw the model sideways and it spins; hold it with
+both hands and turn them like a wheel. Thrown down, a panel goes back to its place, and once
+more, to the shelf. Keys: `c` camera picture behind it, `f` full screen, `q` quit. It is
+drawn by HoloControl alone and touches neither your mouse nor your windows.
+
+### Two hands with real windows
+
+Once you like how it feels:
 
 ```bash
 uv sync --extra dev                                      # once: a new macOS library

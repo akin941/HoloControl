@@ -156,7 +156,9 @@ Acceptance: a friend installs a `.dmg`, grants permissions from the wizard, and 
 
 The owner asked to carry and use windows with both hands. Taking, carrying,
 stretching and throwing to a side: **CODE DONE**, on virtual windows and through a macOS backend that has not run on a Mac yet.
-Next, after the owner has tried it: a holographic desktop.
+The holographic desktop
+(`--holo`) is **CODE DONE** as well. Next, after the owner has tried them: panels with
+something of the owner's own, and real depth.
 
 ### M7 — Environment perception and vehicles (started 2026-12-22)
 

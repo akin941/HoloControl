@@ -212,6 +212,14 @@ def main(argv: list[str] | None = None) -> int:
         "stretch it. Moves virtual windows in the preview; nothing else is touched.",
     )
     parser.add_argument(
+        "--holo",
+        action="store_true",
+        help="the holographic desktop: panels that float in a dark room and are taken, "
+        "carried, stretched, turned and thrown with two hands (implies --two-hands). "
+        "Drawn by this program; your mouse and your windows are not touched. Keys: "
+        "c shows the camera's picture behind it, f fills the screen, q quits.",
+    )
+    parser.add_argument(
         "--real-windows",
         action="store_true",
         help="with --two-hands: move REAL windows of other apps. Needs --real-cursor "
@@ -508,7 +516,7 @@ def main(argv: list[str] | None = None) -> int:
             caps.request({Capability.SPATIAL: True}, confirmed=True)
         if args.fire_watch:
             caps.request({Capability.FIRE_WATCH: True}, confirmed=True)
-        if args.two_hands:
+        if args.two_hands or args.holo:
             caps.request({Capability.WINDOW_CONTROL: True}, confirmed=True)
         print("Effective capabilities (as seeded by the other flags):")
         for cap, enabled in caps.as_dict().items():
@@ -652,6 +660,15 @@ def main(argv: list[str] | None = None) -> int:
             )
             sys.exit(2)
 
+    if args.holo:
+        if args.real_cursor or args.headless or args.gesture_bench:
+            print(
+                "error: --holo draws a desktop of its own: it does not go with "
+                "--real-cursor, --headless or --gesture-bench.",
+                file=sys.stderr,
+            )
+            sys.exit(2)
+        args.two_hands = True
     if args.real_windows and not (args.two_hands and args.real_cursor):
         print("error: --real-windows needs --two-hands and --real-cursor.", file=sys.stderr)
         sys.exit(2)
@@ -711,6 +728,7 @@ def main(argv: list[str] | None = None) -> int:
             fire_watch=args.fire_watch,
             two_hands=args.two_hands,
             real_windows=args.real_windows,
+            holo=args.holo,
             rig=rig,
             gesture_bench=args.gesture_bench,
         )

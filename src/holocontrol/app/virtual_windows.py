@@ -7,15 +7,14 @@ Pure: nothing on the computer is touched. Coordinates are the virtual cursor's,
 from __future__ import annotations
 
 from dataclasses import dataclass
+from typing import ClassVar
 
 from holocontrol.gestures.two_hands import DOWN, LEFT, MOVE, RIGHT, UP, GripFrame
 
 _SMALLEST, _LARGEST = 0.12, 0.95
 _KEEP = 0.06
 """So much of a window always stays in the picture."""
-_THROWN_TO = {
-    LEFT: (0.01, 0.02, 0.485, 0.96), RIGHT: (0.505, 0.02, 0.485, 0.96), UP: (0.01, 0.02, 0.98, 0.96),
-}
+Rect = tuple[float, float, float, float]
 _GLIDE = 0.35
 """Share of the way that a thrown window covers in one frame."""
 
@@ -27,9 +26,9 @@ class VirtualWindow:
     y: float
     w: float
     h: float
-    target: tuple[float, float, float, float] | None = None
+    target: Rect | None = None
     """Where it is flying to."""
-    before: tuple[float, float, float, float] | None = None
+    before: Rect | None = None
     """Place and size before it was first thrown."""
 
     def contains(self, x: float, y: float) -> bool:
@@ -39,8 +38,12 @@ class VirtualWindow:
 class VirtualDesk:
     """The last window in ``windows`` lies on top."""
 
-    def __init__(self) -> None:
-        self.windows = [
+    thrown_to: ClassVar[dict[str, Rect]] = {
+        LEFT: (0.01, 0.02, 0.485, 0.96), RIGHT: (0.505, 0.02, 0.485, 0.96), UP: (0.01, 0.02, 0.98, 0.96),
+    }
+
+    def __init__(self, windows: list[VirtualWindow] | None = None) -> None:
+        self.windows = windows if windows is not None else [
             VirtualWindow("Notes", 0.10, 0.16, 0.26, 0.30),
             VirtualWindow("Map", 0.40, 0.34, 0.28, 0.32),
             VirtualWindow("Music", 0.66, 0.12, 0.24, 0.26),
@@ -99,7 +102,7 @@ class VirtualDesk:
             one.target, one.before = one.before, None
             return
         one.before = one.before or self._taken_at
-        one.target = _THROWN_TO[where]
+        one.target = self.thrown_to[where]
 
 
 def _glide(one: VirtualWindow) -> None:

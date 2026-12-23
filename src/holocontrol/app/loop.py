@@ -28,6 +28,7 @@ from holocontrol.app.headless import (
     make_stop_signal_handler,
     print_status_line,
 )
+from holocontrol.app.holo_desk import HoloDesk
 from holocontrol.app.metrics import SessionMetrics
 from holocontrol.app.outputs import (
     DryRunButtonOutput,
@@ -99,6 +100,7 @@ def run_loop(
     fire_watch: bool = False,
     two_hands: bool = False,
     real_windows: bool = False,
+    holo: bool = False,
     rig: Rig | None = None,
 ) -> int:
     """Blocking main loop. Returns a process exit code.
@@ -249,7 +251,8 @@ def run_loop(
     gesture_latency_meter = LatencyMeter(alpha=0.2)
     cursor_latency_meter = LatencyMeter(alpha=0.2)
     output_latency_meter = LatencyMeter(alpha=0.2)
-    renderer = select_renderer(headless=headless, profile=profile)
+    holo_desk = HoloDesk() if holo else None
+    renderer = select_renderer(headless=headless, profile=profile, holo_desk=holo_desk)
     cursor_targets = TargetPanel()
     cursor_drag = VirtualDragDemo()
     metrics = SessionMetrics()
@@ -470,7 +473,9 @@ def run_loop(
         except Exception as exc:
             print(f"real windows unavailable, using virtual ones: {exc}", file=sys.stderr)
             log_event("output", f"real windows init failed: {exc}", level=logging.ERROR)
-    desk = VirtualDesk() if two_hands and window_mover is None else None
+    desk: VirtualDesk | None = None
+    if two_hands and window_mover is None:
+        desk = holo_desk if holo_desk is not None else VirtualDesk()
 
     drag_gate: DragGate | None = None
     if button_enabled:
@@ -931,7 +936,11 @@ def run_loop(
                 window_mover.update(sf.grip, real_cursor_pos)
             if desk is not None:
                 at = cursor_snapshot.position
-                desk.update(sf.grip, (at.x, at.y) if at is not None else None)
+                place = (at.x, at.y) if at is not None else None
+                if holo_desk is not None:
+                    holo_desk.step(sf.grip, place, sf.action, t)
+                else:
+                    desk.update(sf.grip, place)
 
             # Dry-run printing
             if real_cursor_dry_run and real_frame is not None and real_frame.emit:

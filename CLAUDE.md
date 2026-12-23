@@ -34,6 +34,7 @@ uv run holocontrol-pose-eval ~/pose.jsonl     # pose confusion matrix on recorde
 uv run holocontrol --gesture-bench --cursor-debug --real-cursor-dry-run --real-left-button --pinch-profile pinch_profile_v3.json --trace ~/holo_bench.jsonl
 uv run holocontrol-bench-eval ~/holo_bench.jsonl [--sweep NAME=V1,V2]   # labelled scorecard
 uv run holocontrol --cursor-debug --two-hands   # camera; virtual windows only
+uv run holocontrol --holo   # camera; holographic desktop, touches nothing
 uv run holocontrol --environment --headless --source video --source-path clip.mp4   # environment perception, no camera
 uv run holocontrol --distance-calibrate [CAMERA] [--rig FILE]   # camera; owner only
 uv run holocontrol --spatial [--rig examples/rig_camera_and_lidar.toml] ...   # distance and obstacles
@@ -86,11 +87,12 @@ src/holocontrol/
     environment_runtime.py, spatial_runtime.py, fire_runtime.py  object detection; depth + every rig sensor;
                      fire watch
     outputs.py       RealOutput: dry-run / real cursor / left+right button / scroll; emergency-up guards
+    virtual_windows.py, holo_desk.py  pure: windows and the holographic desktop that exist only in the preview
     headless.py      T21: pure status-line formatting + the stop-signal handler
     calibration_cli.py  pinch, pose & cursor calibration CLIs
   vision/            camera (latest-frame thread), hand/face MediaPipe wrappers, landmarks, model_store
                      (table of pinned models), object_detector.py, fire_classifier.py (+ fire_head.npz, trained by scripts/train_fire_head.py), depth_estimator.py, depth_process.py, perception.py (Protocol), renderer.py (headless seam),
-                     debug_view (OpenCV overlay)
+                     debug_view (OpenCV overlay), holo_view (draws the holographic desktop)
   gestures/          geometry (features), detector (pose scores), state_machine (pinch FSMs + per-hand
                      tracker, N-channel mutual exclusion for index/middle/ring), two_hands (pure: helper takes a
                      window, lead carries it, both stretch it), calibration

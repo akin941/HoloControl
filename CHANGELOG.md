@@ -6,6 +6,10 @@ this project uses semantic versioning from 0.2.0 onward.
 ## [Unreleased]
 
 ### Added
+- **Holographic desktop** (`--holo`): panels of light in a dark room (clock with
+  stopwatch, a turning model, a radar of what the camera recognizes, the state of your
+  hands), taken, carried, stretched, turned and thrown with two hands. Drawn by this
+  program; your mouse, your windows and the camera's picture stay out of it.
 - **Throwing windows** (part of `--two-hands`): let go of a window while the other hand
   swings. Left or right: it fills that half of the display. Up: all of it. Down: back to
   where it was.

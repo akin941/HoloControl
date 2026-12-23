@@ -1,0 +1,61 @@
+# The holographic desktop
+
+Status: asked for by the owner on 2026-12-23 ("carry and use windows like Tony Stark", then
+"holographic desktop"). What is on it is the builder's proposal; the owner decides after
+trying it. `--holo`.
+
+## Intent
+
+A desktop that is made for hands: panels of light in a dark room, taken, carried,
+stretched, turned and thrown. It is the place to enjoy and to judge the two-handed
+gestures, and the seed of an interface that needs no other program's windows.
+
+## Rules
+
+1. **It touches nothing.** Everything is drawn by this program. It does not go with
+   `--real-cursor`, and neither its model nor its view can import the parts that do.
+2. **The camera's picture is not shown** unless asked for with `c`, and is never kept.
+   Hands appear as lines of light.
+3. **What is watching is named,** always, at the top: face, surroundings, distance, fire.
+   The fire watch keeps saying that it is a hint and no alarm.
+4. **The gestures are those of `--two-hands`,** with one new one: both hands turn what they
+   hold like a wheel, after the first 8 degrees.
+5. **Nothing gets lost.** A panel is either in the air or on the shelf.
+
+## What is on it
+
+| Panel | shows | pressed | thrown to the side | thrown down |
+|---|---|---|---|---|
+| CLOCK | time, date | stopwatch: start, stop, back to nothing | fills that half | back, then to the shelf |
+| MODEL | a solid of lines, turning slowly | the next shape | **spins** | the same |
+| RADAR | whom and what `--environment` recognizes, where, and how far with `--spatial` | – | fills that half | the same |
+| HANDS | what the hands are taken for | – | fills that half | the same |
+
+The shelf at the bottom has a place for each: a press brings a panel out or to the front,
+and puts it away if it was in front.
+
+## Parts
+
+- `gestures/two_hands.py`: `GripFrame.turn`.
+- `app/holo_desk.py` (pure): a `VirtualDesk` with a shelf, a solid and a stopwatch.
+- `vision/holo_view.py`: draws it, behind the same renderer seam as the debug view, so the
+  frame loop does not change.
+
+## Approaches
+
+1. **Drawn with OpenCV (chosen).** Already there, no new dependency, 17 ms a picture on a
+   shared cloud computer. The depth is a trick: panels at the sides lean towards you.
+2. **A 3D engine or the browser.** Real light and depth, but a new dependency, and the
+   hands would have to travel to another process. The next step if the owner likes it.
+
+## Known limits
+
+- Only tried with drawn hands. The numbers for turning are guesses.
+- Text is what OpenCV can write: plain letters without Turkish ones.
+- The RADAR knows left and right only as wide as the picture is, and near and far only
+  after `--distance-calibrate`.
+
+## Not yet
+
+Panels with something of the owner's own in them (notes, music, a picture), real depth,
+moving with the head, several desks.

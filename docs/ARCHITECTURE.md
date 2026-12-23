@@ -215,6 +215,10 @@ the preview; `platform/window_mover.py` adds it up and applies it on its own thr
 `platform/macos_windows.py`. Design:
 `docs/superpowers/specs/2026-12-23-two-hands-design.md`.
 
+The holographic desktop (`--holo`) is a `VirtualDesk` with a shelf, a solid and a stopwatch
+(`app/holo_desk.py`, pure), drawn by `vision/holo_view.py` behind the same renderer seam as
+the debug view. Design: `docs/superpowers/specs/2026-12-23-holo-desk-design.md`.
+
 ## 11. Known structural debt
 
 T16 moved the button, click, emergency and snap decisions into `Session.step`,

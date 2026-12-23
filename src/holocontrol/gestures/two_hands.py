@@ -45,6 +45,8 @@ class GripFrame:
     """Motion since the last frame, in the cursor's units."""
     scale: float = 1.0
     """Growth since the last frame."""
+    turn: float = 0.0
+    """Radians since the last frame, clockwise as seen: both hands turn it like a wheel."""
     lead_action: Action = Action.NONE
     """The lead's index pinch as the button may see it."""
     lead_pressing: bool = False
@@ -347,6 +349,10 @@ class TwoHands:
         """Distance between the hands on the last frame, in hand sizes."""
         self._apart_first: float | None = None
         self._stretching = False
+        self._angle: float | None = None
+        """Of the line between the hands on the last frame."""
+        self._turned = 0.0
+        self._turning = False
         self._swing = _Swing()
 
     @property
@@ -449,7 +455,7 @@ class TwoHands:
         if state != self._state:
             self._state = state
             self._still()
-        dx, dy, scale = 0.0, 0.0, 1.0
+        dx, dy, scale, turn = 0.0, 0.0, 1.0, 0.0
         assert lead_hand is not None and helper_hand is not None
         if bridged:
             # One of them is not really in view: the window waits. A swing of the lead
@@ -459,12 +465,13 @@ class TwoHands:
             dx, dy = cursor_delta
         else:
             dx, dy, scale = self._both(lead_hand, helper_hand, cursor_delta, dt)
+            turn = self._turn()
         if state == MOVE and lead not in bridged:
             self._swing.update(
                 lead_hand, cursor_delta != (0.0, 0.0),
                 helper_reading is not None and helper_reading.pinch_state == "RELEASING", t, dt,
             )
-        return GripFrame(state, self._number, dx, dy, scale, lead_action, note=note)
+        return GripFrame(state, self._number, dx, dy, scale, turn, lead_action, note=note)
 
     def _still(self, *, swing: bool = True) -> None:
         """Begin from here: the next frame moves nothing. ``swing``: that too."""
@@ -472,8 +479,25 @@ class TwoHands:
         self._helper_track.reset()
         self._apart = self._apart_first = None
         self._stretching = False
+        self._angle, self._turned, self._turning = None, 0.0, False
         if swing:
             self._swing.reset()
+
+    def _turn(self) -> float:
+        a, b = self._lead_track.at, self._helper_track.at
+        if a is None or b is None or self._apart is None or self._apart < config.TWO_HANDS_TURN_APART:
+            self._angle = None  # too near each other to tell
+            return 0.0
+        now = math.atan2((b[1] - a[1]) * config.TWO_HANDS_UPRIGHT_SHARE, b[0] - a[0])
+        before, self._angle = self._angle, now
+        if before is None:
+            return 0.0
+        step = math.remainder(now - before, 2.0 * math.pi)
+        if not self._turning:
+            self._turned += step
+            self._turning = abs(self._turned) >= config.TWO_HANDS_TURN_START
+            return 0.0  # from here on, without the part until now
+        return step
 
     def _both(
         self, lead: Hand, helper: Hand, cursor_delta: tuple[float, float], dt: float

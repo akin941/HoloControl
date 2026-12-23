@@ -705,3 +705,32 @@ def test_virtual_windows_fly_to_the_side_fill_the_picture_and_come_back():
     assert throw(UP, 3, (0.2, 0.9))[2] > 0.9
     assert throw(DOWN, 4, (0.5, 0.5)) == pytest.approx(notes)
     assert throw(DOWN, 5, (0.2, 0.2)) == pytest.approx(notes)  # nothing to go back to
+
+
+# -- turning ------------------------------------------------------------------------------
+
+
+def _wheel(per_frame, frames=20, *, mirror=False, grow=0.0):
+    stage = Stage(mirror=mirror)
+    _taken(stage)
+    stage.run(8, (SHUT, R), (SHUT, L))
+    for i in range(1, frames + 1):
+        a, r = per_frame * i, 0.2 + grow * i
+        dx, dy = r * math.cos(a), r * math.sin(a) / config.TWO_HANDS_UPRIGHT_SHARE
+        stage.step([_hand("RIGHT", SHUT, 0.5 - dx, 0.5 - dy), _hand("LEFT", SHUT, 0.5 + dx, 0.5 + dy)])
+    return sum(f.grip.turn for f in stage.frames), stage
+
+
+@pytest.mark.parametrize("way", [1.0, -1.0])
+def test_both_hands_turn_it_like_a_wheel(way):
+    turned, _ = _wheel(0.03 * way)
+    # All but the start, which could be a tremble, and what the smoothing is behind.
+    assert 0.25 < turned * way < 0.6 - config.TWO_HANDS_TURN_START
+    assert _wheel(0.03 * way, mirror=True)[0] == pytest.approx(-turned, abs=1e-6)
+
+
+def test_carrying_and_stretching_a_little_askew_turns_nothing():
+    assert _wheel(0.005)[0] == 0.0
+    assert _wheel(0.0, grow=0.005)[0] == 0.0
+    turned, stage = _wheel(0.03)
+    assert all(f.grip.turn == 0.0 for f in stage.frames if f.grip.state != STRETCH) and turned
