@@ -308,24 +308,27 @@ def test_old_profile_without_middle_fields_still_loads():
     assert tracker._middle_pinch_sm is None
 
 
-@pytest.mark.parametrize("seen", range(1, 6))
-def test_a_middle_pinch_is_not_confirmed_by_a_hand_that_is_gone(seen):
+@pytest.mark.parametrize(("seen", "clicks"), [(1, 0), (2, 0), (3, 0), (4, 0), (5, 0), (8, 1)])
+def test_a_middle_pinch_is_not_confirmed_by_a_hand_that_is_gone(seen, clicks):
     """With two hands an open hand is remembered for a moment too; those frames must not
     count towards the six that a right click needs."""
-    session, t = Session(
+    session, t, downs = Session(
         button_enabled=True, right_button_enabled=True, profile=_profile_with_middle(), two_hands=True
-    ), 0.0
+    ), 0.0, 0
 
-    def hand(gap, name, x=0.0):
-        made = make_hand(FingerStates(), thumb_gap=gap, thumb_anchor="middle", handedness=name)
-        points = tuple(Point3D(p.x * 0.4 + x, p.y, p.z) for p in made.points)
-        return dataclasses.replace(made, points=points)
+    def hand(name, x, pinched=False):
+        made = make_hand(thumb_gap=0.7, handedness=name)
+        points = [Point3D(x + (p.x - 0.5) * 0.5, p.y * 0.5, p.z) for p in made.points]
+        if pinched:  # the thumb's tip on the middle finger's
+            points[4] = Point3D(points[12].x + 0.004, points[12].y, points[12].z)
+        return dataclasses.replace(made, points=tuple(points))
 
-    left = hand(0.6, "LEFT", 0.55)
+    left = hand("LEFT", 0.7)
     for hands, frames in (
-        ([hand(0.6, "RIGHT"), left], 8), ([hand(0.05, "RIGHT"), left], seen), ([left], 12)
+        ([hand("RIGHT", 0.3), left], 12), ([hand("RIGHT", 0.3, pinched=True), left], seen), ([left], 12)
     ):
         for _ in range(frames):
             t += 1 / 30
             frame = session.step(hands, t, 1 / 30, cursor_position=(100.0, 100.0))
-            assert frame.right_button_event == "NONE" and frame.right_button_state == "UP"
+            downs += frame.right_button_event == "LEFT_DOWN"
+    assert downs == clicks and frame.right_button_state == "UP"
