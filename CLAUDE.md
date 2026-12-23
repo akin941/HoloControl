@@ -37,7 +37,7 @@ uv run holocontrol --cursor-debug --two-hands   # camera; virtual windows only
 uv run holocontrol --holo   # camera; holographic desktop, touches nothing
 uv run holocontrol --check   # opens the camera for two seconds; what is missing for a session
 uv run holocontrol-virtual-owner --times 60 --hard 1   # every gesture by a made-up owner; compare versions with it
-uv run holocontrol-hands-eval ~/holo_throws.jsonl --carries 20   # grips and throws in a two-handed recording
+uv run holocontrol-hands-eval ~/holo_two_bench.jsonl   # scores --gesture-bench --two-hands; lists grips in any other recording
 uv run holocontrol --environment --headless --source video --source-path clip.mp4   # environment perception, no camera
 uv run holocontrol --environment --zones examples/zones.toml   # camera; who comes in, goes out, stays
 uv run holocontrol --distance-calibrate [CAMERA] [--rig FILE]   # camera; owner only

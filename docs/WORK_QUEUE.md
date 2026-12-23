@@ -34,6 +34,15 @@ without a camera, and otherwise takes what does not depend on how a gesture feel
 | 16 | How far away a person is, from two cameras that both see them | the one way to a better distance that does not depend on seeing feet | dropped after calculating it: with cameras 0.3 m apart, as on a rover, the error is 30 to 50 % at 3 m, worse than the 14 % one camera is taken to have; it pays from 1.6 m apart on (6 to 12 %), so for a car or the corners of a room, when there is one |
 | 17 | `app/loop.py` in parts | 1400 lines in one function; every new part makes the next one harder | done: half as long; 5866 lines of what three made-up sessions give out are the same as before |
 
+Third round, chosen the same day:
+
+| # | What | Why here | State |
+|---|---|---|---|
+| 18 | A guided trial for two hands: the preview says what to do, the recording knows what was asked | when the owner tries everything at once, it must cost minutes and answer with numbers | done: `--gesture-bench --two-hands` |
+| 19 | Vehicles that remember more than 12 m | they forget the end of a long dead end and drive in once more | next |
+| 20 | A vehicle that follows somebody (a person with a number, never who) | the first thing one wants of a robot at home; the parts are there | |
+| 21 | The holographic desktop remembers where things were put | it begins anew every time | |
+
 ## Waits for the owner
 
 Nothing here is started without them.

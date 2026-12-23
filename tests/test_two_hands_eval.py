@@ -2,13 +2,28 @@
 
 from __future__ import annotations
 
+import dataclasses
+import functools
 import json
+import random
 
 import numpy as np
 import pytest
 
+from holocontrol import bench
 from holocontrol.gestures.two_hands import Swing
 from holocontrol.two_hands_eval import best_speed, evaluate, main, render
+from holocontrol.virtual_owner import (
+    PROFILE,
+    Camera,
+    Owner,
+    _HandNow,
+    carry,
+    click_beside_the_other_hand,
+    stretch,
+    throw,
+)
+from holocontrol.vision.debug_view import DebugView
 from tests.test_two_hands import DT, OPEN, SHUT, _hand
 
 
@@ -83,3 +98,72 @@ def test_the_command(tmp_path, capsys):
     file.write_text("\n".join(json.dumps(r) for r in [HEADER, *_recording([])[:0], {
         "type": "frame", "t": 0.0, "dt": DT, "seq": 0, "hands": []}]))
     assert main([str(file), "--carries", "3"]) == 0
+
+
+# -- the guided trial --------------------------------------------------------------------
+
+
+@functools.cache
+def _trial():
+    """A made-up owner goes through it, some of each task."""
+    owner = Owner(3, Camera(hard=0.3), two_hands=True)
+    owner.wait(1.0)
+    labels = ["both_rest"] * len(owner.records)
+
+    def do(task, act, times=2):
+        for _ in range(times):
+            act(owner)
+            owner.left = _HandNow(0.78, 0.6, {"open_pinch": 1.0})
+            owner.right = _HandNow(0.35, 0.55, {"open_pinch": 1.0})
+            owner.wait(0.5)
+            labels.extend([task] * (len(owner.records) - len(labels)))
+
+    do("beside", click_beside_the_other_hand)
+    do("carry", carry)
+    for i, way in enumerate(("LEFT", "RIGHT", "UP", "DOWN")):
+        owner.pick = _Only(i, way)
+        do(f"throw_{way.lower()}", throw)
+    owner.pick = random.Random(5)
+    do("stretch", stretch)
+    header = {"type": "header", "mirror": False, "two_hands": True, "profile": dataclasses.asdict(PROFILE)}
+    return header, [{**r, "bench_stage": s} for r, s in zip(owner.records, labels, strict=True)]
+
+
+class _Only(random.Random):
+    """Throws only that way."""
+
+    def __init__(self, seed, way):
+        super().__init__(seed)
+        self._way = way
+
+    def choice(self, seq):
+        return self._way if self._way in seq else super().choice(seq)
+
+
+def test_a_guided_trial_is_scored_task_by_task():
+    header, frames = _trial()
+    text = render(evaluate(header, frames), None)
+    rows = {line.split()[0]: line.split() for line in text.split("task  ")[1].splitlines()[1:] if line}
+    assert rows["both_rest"][1:] == ["-", "-", "-"]
+    asked = {s.name: str(s.target) for s in bench.TWO_HANDS_STAGES if s.target}
+    for name, target in asked.items():
+        assert rows[name][1:3] == [target, "2"], text
+    assert "best: TWO_HANDS_THROW_SPEED" in text and "--carries" not in text
+
+
+def test_what_was_not_asked_for_is_named():
+    header, frames = _trial()
+    wrong = [{**f, "bench_stage": {"throw_left": "carry", "carry": "both_rest"}.get(f["bench_stage"], f["bench_stage"])}
+             for f in frames]
+    text = render(evaluate(header, wrong), None)
+    assert "2 thrown LEFT" in next(line for line in text.splitlines() if line.startswith("carry "))
+    assert "2 grip let go" in next(line for line in text.splitlines() if line.startswith("both_rest"))
+
+
+def test_the_script_fits_into_the_preview():
+    for stage in bench.TWO_HANDS_STAGES:
+        lines = bench.overlay_lines(bench.position(0.0, (stage,)), (stage,))
+        frame = DebugView._draw_bench_box(np.zeros((900, 1200, 3), np.uint8), lines)
+        assert not frame[:, 1184:].any()
+    assert bench.stages_for(True) is bench.TWO_HANDS_STAGES and bench.stages_for(False) is bench.STAGES
+    assert bench.total_seconds(bench.TWO_HANDS_STAGES) < 270

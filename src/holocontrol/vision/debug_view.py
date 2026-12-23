@@ -10,6 +10,7 @@ temporal trajectory info.
 
 from __future__ import annotations
 
+import textwrap
 import time
 from collections import Counter, deque
 from collections.abc import Mapping
@@ -244,6 +245,9 @@ class DebugView:
     def _draw_bench_box(frame: np.ndarray, lines: tuple[str, ...]) -> np.ndarray:
         """The gesture bench's current instruction, large, bottom centre."""
         height, width = frame.shape[:2]
+        letter = cv2.getTextSize("n" * 20, _FONT, 0.7, 2)[0][0] / 20.0
+        fits = max(20, int((width - 72) / letter))
+        lines = tuple(part for line in lines for part in textwrap.wrap(line, fits))
         box_h = 30 + 34 * len(lines)
         top = height - box_h - 20
         cv2.rectangle(frame, (20, top), (width - 20, height - 20), (30, 30, 30), -1)

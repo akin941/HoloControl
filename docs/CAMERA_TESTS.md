@@ -51,17 +51,18 @@ Sit so that both hands are in the picture. Ten times each, and count how often i
       (back to where it was). The preview says `THROWN ...`, or how fast it was if it was no throw.
 - [ ] Carry a window at your usual speed and let go, twenty times: it is never thrown.
 
-Then one recording to set the numbers by, about two minutes. Start again with another file
-(`--trace ~/holo_throws.jsonl`), and:
-
-1. **20 careful carries:** take a window, carry it somewhere, put it down.
-2. **20 throws:** five each to the left, right, up and down.
-
-If a grip goes wrong, just go on. This then says how well the two can be told apart, and
-from which speed on; send its text, or the file:
+Then one guided recording to set the numbers by, about four minutes. The preview says what to
+do; if something goes wrong, just go on:
 
 ```bash
-uv run holocontrol-hands-eval ~/holo_throws.jsonl --carries 20
+uv run holocontrol --gesture-bench --cursor-debug --two-hands --pinch-profile pinch_profile_v3.json --trace ~/holo_two_bench.jsonl
+```
+
+This then says for every task how often it came out right, what happened instead, and from
+which speed on a throw should count; send its text, or the file:
+
+```bash
+uv run holocontrol-hands-eval ~/holo_two_bench.jsonl
 ```
 
 Only when this feels right:

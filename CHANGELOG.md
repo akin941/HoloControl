@@ -6,6 +6,8 @@ this project uses semantic versioning from 0.2.0 onward.
 ## [Unreleased]
 
 ### Added
+- **`--gesture-bench --two-hands`** guides through taking, carrying, throwing and stretching
+  windows; `holocontrol-hands-eval` scores it task by task.
 - **`--zones FILE`** watches places in the picture and says who (a person, an animal, a
   vehicle; never which person) comes in, goes out or stays long.
 - **Vehicles find a way out** of dead ends: back, turn, forth, in the simulator and always

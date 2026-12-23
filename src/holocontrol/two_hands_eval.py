@@ -5,6 +5,9 @@
 other hand moved when it was let go. Told how many of the first grips were careful
 carries and that the rest were throws, it says how well the two can be told apart, and
 from which speed on. So one recording is enough to set the thresholds.
+
+A recording made with ``--gesture-bench`` knows itself what was asked for, and is scored
+task by task (``holocontrol.bench.TWO_HANDS_STAGES``).
 """
 
 from __future__ import annotations
@@ -18,6 +21,7 @@ from pathlib import Path
 from typing import Any
 
 from holocontrol import config
+from holocontrol.bench import TWO_HANDS_STAGES
 from holocontrol.gestures.two_hands import Swing
 from holocontrol.replay import hands_from_record, load_trace, session_from_header
 
@@ -33,6 +37,8 @@ class Grip:
     stretched: bool = False
     missed: int = 0
     """Frames without one of the hands in the last 0.3 seconds."""
+    task: str = ""
+    """What the guided trial asked for when it began."""
 
     @property
     def let_go(self) -> bool:
@@ -51,6 +57,10 @@ class Report:
     """Frames in which both hands were called the same."""
     notes: Counter[str] = field(default_factory=Counter)
     grips: list[Grip] = field(default_factory=list)
+    tasks: list[str] = field(default_factory=list)
+    """Those of a guided trial, in order; empty for any other recording."""
+    presses: Counter[str] = field(default_factory=Counter)
+    """How often the button went down during each task."""
 
 
 def evaluate(header: dict[str, Any], frames: list[dict[str, Any]]) -> Report:
@@ -71,12 +81,17 @@ def evaluate(header: dict[str, Any], frames: list[dict[str, Any]]) -> Report:
             since_both, both_at = 0, t
         elif since_both is not None:
             since_both += 1
-        grip = session.step(hands, t, float(record.get("dt", 1.0 / 30.0)), i).grip
+        task = str(record.get("bench_stage", ""))
+        if task and task not in out.tasks:
+            out.tasks.append(task)
+        frame = session.step(hands, t, float(record.get("dt", 1.0 / 30.0)), i, cursor_position=(0.0, 0.0))
+        out.presses[task] += frame.button_event == "LEFT_DOWN"
+        grip = frame.grip
         if grip.note and grip.note != note:
             out.notes[grip.note] += 1
         note = grip.note
         if grip.holding and (open_grip is None or open_grip.number != grip.number):
-            open_grip = Grip(grip.number, t - first)
+            open_grip = Grip(grip.number, t - first, task=task)
             out.grips.append(open_grip)
         if open_grip is not None:
             open_grip.ended_at = t - first
@@ -119,6 +134,45 @@ def best_speed(carries: list[Swing], throws: list[Swing]) -> tuple[float, int]:
     return round((run[0] + run[-1]) / 2.0, 1), fewest
 
 
+def score_tasks(report: Report) -> list[str]:
+    """What came of every task of the guided trial."""
+    lines = ["", "task           asked  right   what else happened"]
+    for stage in TWO_HANDS_STAGES:
+        if stage.name not in report.tasks:
+            continue
+        grips = [g for g in report.grips if g.task == stage.name]
+        presses = report.presses[stage.name]
+        way = stage.name.removeprefix("throw_").upper() if stage.name.startswith("throw_") else ""
+        right, other = 0, Counter[str]()
+        if stage.name == "beside":
+            right = presses
+            other["windows taken"] = len(grips)
+        else:
+            other["clicks"] = presses
+            for g in grips:
+                what = f"thrown {g.thrown}" if g.thrown else "stretched" if g.stretched else g.ended
+                wanted = f"thrown {way}" if way else "stretched" if stage.name == "stretch" else "let go"
+                if stage.target and what == wanted:
+                    right += 1
+                else:
+                    other[f"grip {what}" if not g.thrown else what] += 1
+        rest = ", ".join(f"{n} {what}" for what, n in other.items() if n) or "-"
+        asked = f"{stage.target:5d}  {right:5d}" if stage.target else "    -      -"
+        lines.append(f"{stage.name:13s}  {asked}   {rest}")
+    slow = [g.swing for g in report.grips if g.task == "carry" and g.let_go and g.swing is not None]
+    fast = [
+        g.swing for g in report.grips
+        if g.task.startswith("throw_") and g.let_go and g.swing is not None
+    ]
+    if slow and fast:
+        speed, wrong = best_speed(slow, fast)
+        lines.append(
+            f"best: TWO_HANDS_THROW_SPEED = {speed:g} ({config.TWO_HANDS_THROW_SPEED:g} now), "
+            f"{wrong} of {len(slow) + len(fast)} wrong"
+        )
+    return lines
+
+
 def render(report: Report, carries: int | None) -> str:
     r, lines = report, []
     rate = (r.frames - 1) / r.seconds if r.seconds > 0.0 else 0.0
@@ -146,6 +200,8 @@ def render(report: Report, carries: int | None) -> str:
     lines += ["", "why grips ended: " + ", ".join(
         f"{why} {n}" for why, n in Counter(g.ended for g in r.grips).most_common()
     )]
+    if set(r.tasks) & {s.name for s in TWO_HANDS_STAGES}:
+        return "\n".join([*lines, *score_tasks(r)])
     usable = [g for g in r.grips if g.let_go]
     now = config.TWO_HANDS_THROW_SPEED
     if carries is None:
@@ -190,7 +246,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("trace", help="recording (JSONL)")
     parser.add_argument(
         "--carries", type=int, default=None, metavar="N",
-        help="the first N grips were careful carries, all others throws",
+        help="the first N grips were careful carries, all others throws; not needed for a "
+        "guided trial (--gesture-bench)",
     )
     args = parser.parse_args(argv)
     path = Path(args.trace).expanduser()

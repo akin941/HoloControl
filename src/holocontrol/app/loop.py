@@ -333,7 +333,8 @@ def run_loop(
     if gesture_bench:
         from holocontrol import bench as bench_script
 
-        print(f"GESTURE BENCH: about {bench_script.total_seconds() / 60:.0f} minutes; "
+        bench_stages = bench_script.stages_for(two_hands)
+        print(f"GESTURE BENCH: about {bench_script.total_seconds(bench_stages) / 60:.0f} minutes; "
               "follow the instructions in the preview window.")
     try:
         while True:
@@ -581,9 +582,9 @@ def run_loop(
             if gesture_bench:
                 if bench_start is None:
                     bench_start = t
-                bench_pos = bench_script.position(t - bench_start)
+                bench_pos = bench_script.position(t - bench_start, bench_stages)
                 bench_stage = bench_pos.stage
-                bench_lines = bench_script.overlay_lines(bench_pos)
+                bench_lines = bench_script.overlay_lines(bench_pos, bench_stages)
                 if bench_stage == "done" and bench_done_at is None:
                     bench_done_at = t
 
@@ -683,7 +684,8 @@ def run_loop(
             if key in (ord("q"), 27):
                 break
             if bench_done_at is not None and t - bench_done_at > 3.0:
-                print("gesture bench finished")
+                tool = "holocontrol-hands-eval" if two_hands else "holocontrol-bench-eval"
+                print(f"gesture bench finished; now: uv run {tool} {trace_path}")
                 break
             if key == ord("1"):
                 session.controller.set_anchor_mode("PALM_CENTER")

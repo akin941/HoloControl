@@ -160,7 +160,9 @@ def main(argv: list[str] | None = None) -> int:
         help="guided, labelled recording (about 4 minutes): the preview shows "
         "one task at a time (click, double click, drag, clutch, rest...) and "
         "the trace labels every frame with it. Needs --trace and the preview "
-        "window; score it with holocontrol-bench-eval TRACE.",
+        "window; score it with holocontrol-bench-eval TRACE. With --two-hands: taking, "
+        "carrying, throwing and stretching windows, scored by "
+        "holocontrol-hands-eval TRACE.",
     )
     parser.add_argument(
         "--trace",

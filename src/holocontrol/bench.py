@@ -8,6 +8,9 @@ then replays that trace through the CURRENT code and scores each stage
 against what the instruction asked for, so a change can be measured on the
 owner's own hand without another camera session.
 
+With ``--two-hands`` the script is another one, for taking, throwing and stretching
+windows, and ``holocontrol-hands-eval`` scores it.
+
 Pure: no clock, no I/O. The loop passes elapsed seconds in.
 """
 
@@ -60,6 +63,37 @@ STAGES: tuple[BenchStage, ...] = (
     ),
     BenchStage("rest_end", "Rest your hand again. Do not pinch, do not make a fist.", 10.0),
 )
+
+_TAKE = "Pinch with the OTHER hand to take a window,"
+TWO_HANDS_STAGES: tuple[BenchStage, ...] = (
+    BenchStage("both_rest", "Both hands open in view, relaxed. Move them about a little. No pinch.", 12.0),
+    BenchStage(
+        "beside", "Other hand open in view. SINGLE CLICK 6 times with the hand that moves the cursor.",
+        18.0, 6,
+    ),
+    BenchStage(
+        "carry", f"CARRY 8 times: {_TAKE} move it calmly with the first, hold still, open the other hand.",
+        48.0, 8,
+    ),
+    *(
+        BenchStage(
+            f"throw_{way}", f"THROW {way.upper()} 5 times: {_TAKE} swing the first hand {way}, "
+            "open the other in mid-swing.", 25.0, 5,
+        )
+        for way in ("left", "right", "up", "down")
+    ),
+    BenchStage(
+        "stretch", f"STRETCH 4 times: {_TAKE} pinch with the first too, pull apart, open both.",
+        30.0, 4,
+    ),
+    BenchStage("both_end", "Both hands open again. No pinch.", 8.0),
+)
+"""With ``--two-hands``; scored by ``holocontrol-hands-eval``. "The other hand" is the one
+that does not move the cursor."""
+
+
+def stages_for(two_hands: bool) -> tuple[BenchStage, ...]:
+    return TWO_HANDS_STAGES if two_hands else STAGES
 
 
 @dataclass(frozen=True)
