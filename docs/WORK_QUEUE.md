@@ -43,6 +43,9 @@ Third round, chosen the same day:
 | 20 | A vehicle that follows somebody (a person with a number, never who) | the first thing one wants of a robot at home; the parts are there | done in the simulator: `[follow]` |
 | 21 | The holographic desktop remembers where things were put | it begins anew every time | done; `--tidy-desk` puts everything back |
 
+Next, found on the way: doors 0.9 m wide cost a rover several attempts each, and one house of
+three was not finished in time (`docs/superpowers/specs/2026-12-23-memory-and-following-design.md`).
+
 ## Waits for the owner
 
 Nothing here is started without them.
