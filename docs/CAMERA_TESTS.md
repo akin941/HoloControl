@@ -1,7 +1,7 @@
 # To be tried on the Mac
 
 Everything here was built without a camera. The owner decided on 2026-12-22 to try
-it all together later. None of these commands moves the real mouse. Tick off, and
+it all together later. None of these commands moves the real mouse, except the one marked as real in 1b. Tick off, and
 note what was different.
 
 ```bash
@@ -20,6 +20,34 @@ uv run holocontrol-sim examples/sim/open_water.toml
 - [ ] In the room, pink circles follow the person, and the vehicle slows near them.
 - [ ] The window opens and runs smoothly; space stops and releases, `q` quits.
 - [ ] All but the third arrive; that one stops beside the goal.
+
+## 1b. Two hands, virtual windows
+
+```bash
+uv run holocontrol --cursor-debug --two-hands --trace ~/holo_two_hands.jsonl
+```
+
+Sit so that both hands are in the picture. Ten times each, and count how often it works:
+
+- [ ] Point at a window with the right hand, pinch the left: it lights up.
+- [ ] Carry it across the picture and let go with the left hand: it stays.
+- [ ] Pinch both and pull apart, then together: it grows and shrinks smoothly.
+- [ ] Move both hands the same way: it moves and does not change its size.
+- [ ] Pinch both at the same moment: it is taken; `ACTION` never shows a click.
+- [ ] Take the left hand out of view: one hand feels exactly as before.
+- [ ] Let the hands cross or touch: nothing jumps.
+
+Keep the trace: the numbers in `config.py` under "Two hands" are guesses until it has been
+looked at. Only when this feels right:
+
+```bash
+uv run holocontrol --cursor-debug --real-cursor --real-left-button --two-hands --real-windows --pinch-profile pinch_profile_v3.json
+```
+
+- [ ] A Finder and a browser window can be taken, carried and stretched; they follow without
+      stutter.
+- [ ] The first run explains it if the Accessibility permission is missing.
+- [ ] Over the desktop or a full-screen app nothing is taken, and the preview says why.
 
 ## 2. People, animals, vehicles
 

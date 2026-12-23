@@ -236,6 +236,10 @@ class CursorController:
         self._tracking_mode = TrackingMode(mode.upper())
         self._reset_signal()
 
+    def rebaseline(self) -> None:
+        """The control hand is a different one from now on: go on from here."""
+        self._reset_hand_baseline()
+
     def reset(self) -> None:
         self._control = None
         self._pref_seen = 0

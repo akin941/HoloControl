@@ -29,6 +29,7 @@ _STATE_COLORS = {
     # SessionFrame.interaction value; there is no activation state.
     "TRACKING": (60, 180, 60),
     "PRESSED": (70, 130, 230),
+    "GRIP": (70, 200, 230),
     "CLUTCH": (220, 140, 30),
     "NO_HAND": (120, 120, 120),
     "TRACKING_OFF": (200, 60, 60),

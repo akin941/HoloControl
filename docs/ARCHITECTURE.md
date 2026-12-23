@@ -204,7 +204,16 @@ the frame loop, like the other perception.
 
 Design and measurements: `docs/superpowers/specs/2026-12-22-fire-watch-design.md`.
 
-## 10. Known structural debt
+## 10. Two hands
+
+`gestures/two_hands.py` (pure) runs in `Session.step` after the cursor: it keeps the
+names of the two hands apart, holds the lead's pinch back while it may become a grip, and
+reports the motion of the grip as `SessionFrame.grip`. `app/virtual_windows.py` shows it in
+the preview; `platform/window_mover.py` adds it up and applies it on its own thread through
+`platform/macos_windows.py`. Design:
+`docs/superpowers/specs/2026-12-23-two-hands-design.md`.
+
+## 11. Known structural debt
 
 T16 moved the button, click, emergency and snap decisions into `Session.step`,
 so the live loop and replay no longer duplicate them.  What remains:

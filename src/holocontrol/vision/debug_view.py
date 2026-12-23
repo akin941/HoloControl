@@ -13,6 +13,7 @@ from __future__ import annotations
 import time
 from collections import Counter, deque
 from collections.abc import Mapping
+from typing import TYPE_CHECKING
 
 import cv2
 import numpy as np
@@ -28,7 +29,11 @@ from holocontrol.cursor.types import (
 from holocontrol.environment import ANIMAL, PERSON, VEHICLE, Box, EnvironmentObject
 from holocontrol.gestures.geometry import nearest_finger_name
 from holocontrol.gestures.types import Action, Gesture, GestureReading
-from holocontrol.vision.landmarks import HAND_CONNECTIONS, Hand
+from holocontrol.vision.landmarks import HAND_CONNECTIONS, INDEX_FINGER_TIP, Hand
+
+if TYPE_CHECKING:
+    from holocontrol.app.virtual_windows import VirtualWindow
+    from holocontrol.gestures.two_hands import GripFrame
 
 _COLOR_TEXT = (255, 255, 255)
 _COLOR_DIM = (160, 160, 160)
@@ -149,6 +154,11 @@ class DebugView:
         spatial_error: str = "",
         spatial_lines: tuple[tuple[str, bool], ...] = (),
         spatial_problems: tuple[str, ...] = (),
+        two_hands: bool = False,
+        grip: GripFrame | None = None,
+        grip_note: str = "",
+        virtual_windows: tuple[VirtualWindow, ...] = (),
+        virtual_held: VirtualWindow | None = None,
     ) -> np.ndarray:
         frame = _display_canvas(frame)
         # Text panels start below the banner so the one indicator that must
@@ -163,6 +173,8 @@ class DebugView:
             height = frame.shape[0]
             _outlined_text(frame, f"ENV: OFF  {environment_error}"[:90], (20, height - 14),
                            _COLOR_ACTIVE_WARNING)
+        if two_hands:
+            _draw_two_hands(frame, hands, grip, grip_note, virtual_windows, virtual_held)
         annotated = self._draw_hands(frame, hands, readings)
         if real_banner:
             annotated = self._draw_interaction_banner(annotated, interaction)
@@ -855,6 +867,42 @@ def _draw_fire(
         )
 
 
+def _draw_two_hands(
+    frame: np.ndarray,
+    hands: list[Hand],
+    grip: GripFrame | None,
+    note: str,
+    windows: tuple[VirtualWindow, ...],
+    held: VirtualWindow | None,
+) -> None:
+    """The virtual windows, a line between two hands that stretch, and the state."""
+    height, width = frame.shape[:2]
+    for one in windows:
+        x0, y0 = max(0, int(one.x * width)), max(0, int(one.y * height))
+        x1, y1 = min(width, int((one.x + one.w) * width)), min(height, int((one.y + one.h) * height))
+        if x1 - x0 < 4 or y1 - y0 < 4:
+            continue
+        color = _COLOR_GLASS_HELD if one is held else _COLOR_GLASS
+        pane = frame[y0:y1, x0:x1]
+        pane[:] = cv2.addWeighted(pane, 0.55, np.full_like(pane, color), 0.45, 0.0)
+        bar = min(y1, y0 + 26)
+        cv2.rectangle(frame, (x0, y0), (x1 - 1, bar), color, -1)
+        cv2.rectangle(frame, (x0, y0), (x1 - 1, y1 - 1), color, 3 if one is held else 1, cv2.LINE_AA)
+        cv2.putText(frame, one.name, (x0 + 10, min(y1, y0 + 19)), _FONT, 0.55, (20, 20, 20), 1, cv2.LINE_AA)
+    state = grip.state if grip is not None else "IDLE"
+    if state == "STRETCH" and len(hands) == 2:
+        ends = [
+            (int(h.points[INDEX_FINGER_TIP].x * width), int(h.points[INDEX_FINGER_TIP].y * height))
+            for h in hands
+        ]
+        cv2.line(frame, ends[0], ends[1], _COLOR_GLASS_HELD, 2, cv2.LINE_AA)
+    text = {
+        "MOVE": "GRIP: carry it with the other hand; pinch both to stretch",
+        "STRETCH": "GRIP: both hands hold it",
+    }.get(state, "TWO HANDS: point at a window, pinch the other hand to take it")
+    _outlined_text(frame, note or text, (20, height - 40), _COLOR_GLASS_HELD if state != "IDLE" else _COLOR_TEXT)
+
+
 def _outlined_text(
     frame: np.ndarray, text: str, origin: tuple[int, int], color: tuple[int, int, int]
 ) -> None:
@@ -878,11 +926,15 @@ def _display_canvas(frame: np.ndarray) -> np.ndarray:
     return cv2.resize(frame, (round(width * scale), target_h), interpolation=cv2.INTER_LINEAR)
 
 
+_COLOR_GLASS = (200, 170, 90)
+_COLOR_GLASS_HELD = (255, 230, 120)
+
 _BANNER_HEIGHT = 34
 # BGR, one per SessionFrame.interaction (the HUD mirrors this palette).
 _BANNER_COLORS = {
     "TRACKING": (60, 180, 60),
     "PRESSED": (230, 130, 70),
+    "GRIP": (230, 200, 70),
     "CLUTCH": (30, 140, 220),
     "NO_HAND": (120, 120, 120),
     "TRACKING_OFF": (60, 60, 200),
@@ -890,6 +942,7 @@ _BANNER_COLORS = {
 _BANNER_HINTS = {
     "TRACKING": "open hand moves the cursor",
     "PRESSED": "button down",
+    "GRIP": "two hands hold a window",
     "CLUTCH": "fist: cursor frozen",
     "NO_HAND": "no hand",
     "TRACKING_OFF": "hand tracking off",

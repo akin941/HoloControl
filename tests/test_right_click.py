@@ -8,6 +8,10 @@ macOS backend's event vocabulary.
 
 from __future__ import annotations
 
+import dataclasses
+
+import pytest
+
 from holocontrol import config
 from holocontrol.app.outputs import (
     DryRunButtonOutput,
@@ -21,6 +25,7 @@ from holocontrol.gestures.state_machine import HandGestureTracker, resolve_simul
 from holocontrol.gestures.types import Action, CalibrationProfile
 from holocontrol.platform.base import ScreenGeometry
 from holocontrol.synthetic import FingerStates, make_hand
+from holocontrol.vision.landmarks import Point3D
 
 _GEOMETRY = ScreenGeometry(origin_x=0.0, origin_y=0.0, width=1000.0, height=800.0)
 
@@ -301,3 +306,26 @@ def test_old_profile_without_middle_fields_still_loads():
     # And the tracker built from it simply never runs the middle channel.
     tracker = HandGestureTracker(profile=profile)
     assert tracker._middle_pinch_sm is None
+
+
+@pytest.mark.parametrize("seen", range(1, 6))
+def test_a_middle_pinch_is_not_confirmed_by_a_hand_that_is_gone(seen):
+    """With two hands an open hand is remembered for a moment too; those frames must not
+    count towards the six that a right click needs."""
+    session, t = Session(
+        button_enabled=True, right_button_enabled=True, profile=_profile_with_middle(), two_hands=True
+    ), 0.0
+
+    def hand(gap, name, x=0.0):
+        made = make_hand(FingerStates(), thumb_gap=gap, thumb_anchor="middle", handedness=name)
+        points = tuple(Point3D(p.x * 0.4 + x, p.y, p.z) for p in made.points)
+        return dataclasses.replace(made, points=points)
+
+    left = hand(0.6, "LEFT", 0.55)
+    for hands, frames in (
+        ([hand(0.6, "RIGHT"), left], 8), ([hand(0.05, "RIGHT"), left], seen), ([left], 12)
+    ):
+        for _ in range(frames):
+            t += 1 / 30
+            frame = session.step(hands, t, 1 / 30, cursor_position=(100.0, 100.0))
+            assert frame.right_button_event == "NONE" and frame.right_button_state == "UP"

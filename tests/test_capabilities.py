@@ -167,6 +167,7 @@ def test_as_dict_round_trips():
         "environment": False,
         "spatial": False,
         "fire_watch": False,
+        "window_control": False,
     }
 
 

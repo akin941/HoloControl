@@ -8,10 +8,14 @@ regression here is caught at its source.
 
 from __future__ import annotations
 
+import dataclasses
 from pathlib import Path
+
+import pytest
 
 from holocontrol import config
 from holocontrol.app.session import Session
+from holocontrol.vision.landmarks import Point3D
 from tests.hand_factory import FingerStates, make_hand
 
 
@@ -312,3 +316,33 @@ def test_mouse_buttons_disabled_mid_pinch_releases_the_button():
     frame = session.step([_closed_hand()], t, dt, 0, cursor_position=(500.0, 500.0))
     assert frame.emergency == "mouse_buttons disabled"
     assert session.button.is_down is False
+
+
+# -- a button never outlives its pinch (found by review, 2026-12-23) ------------
+
+
+def _at(hand, x, name):
+    points = tuple(Point3D(p.x + x, p.y, p.z) for p in hand.points)
+    return dataclasses.replace(hand, points=points, handedness=name)
+
+
+@pytest.mark.parametrize("two_hands", [False, True])
+@pytest.mark.parametrize("apart", [0.04, 0.05, 0.06, 0.07])
+def test_the_button_is_released_when_another_hand_takes_the_place(two_hands, apart):
+    """The dragging hand vanishes beside an open one: for the cursor it is the same hand
+    under a new name, for the pinch it is not, and nothing used to release the button."""
+    session, t, frames = Session(button_enabled=True, two_hands=two_hands), 0.0, []
+
+    def run(n, *hands):
+        nonlocal t
+        for _ in range(n):
+            t += 1.0 / 30.0
+            frames.append(session.step(list(hands), t, 1.0 / 30.0, 0, cursor_position=(500.0, 500.0)))
+
+    run(8, _far_hand())
+    run(14, _closed_hand())
+    assert session.button.is_down
+    run(4, _closed_hand(), _at(_far_hand(), apart, "LEFT"))
+    run(20, _at(_far_hand(), apart, "LEFT"))
+    assert not session.button.is_down
+    assert frames[-1].button_state == "UP"

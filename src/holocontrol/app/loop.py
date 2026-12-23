@@ -38,6 +38,7 @@ from holocontrol.app.outputs import (
 )
 from holocontrol.app.paths import distance_calibration_path
 from holocontrol.app.session import Session
+from holocontrol.app.virtual_windows import VirtualDesk
 from holocontrol.capabilities import Capability, CapabilitySet
 from holocontrol.cursor import TargetPanel, VirtualDragDemo
 from holocontrol.environment import EnvironmentEvent
@@ -49,6 +50,7 @@ from holocontrol.platform import (
     RealCursorDriver,
     ScreenMapper,
 )
+from holocontrol.platform.window_mover import WindowMover
 from holocontrol.spatial.calibration import (
     CalibrationError,
     CameraCalibration,
@@ -95,6 +97,8 @@ def run_loop(
     environment: bool = False,
     spatial: bool = False,
     fire_watch: bool = False,
+    two_hands: bool = False,
+    real_windows: bool = False,
     rig: Rig | None = None,
 ) -> int:
     """Blocking main loop. Returns a process exit code.
@@ -322,6 +326,13 @@ def run_loop(
         capabilities.request({Capability.SPATIAL: True}, confirmed=True)
     if fire_watch:
         capabilities.request({Capability.FIRE_WATCH: True}, confirmed=True)
+    if two_hands:
+        # Without --real-windows it moves only the virtual ones in the preview.
+        capabilities.request({Capability.WINDOW_CONTROL: True}, confirmed=True)
+    else:
+        capabilities.set_available(
+            Capability.WINDOW_CONTROL, False, "start with --two-hands"
+        )
 
     session = Session(
         profile=profile,
@@ -330,6 +341,7 @@ def run_loop(
         right_button_enabled=real_right_click,
         scroll_enabled=real_scroll,
         capabilities=capabilities,
+        two_hands=two_hands,
     )
     if real_mode_active:
         try:
@@ -444,6 +456,22 @@ def run_loop(
             log_event("output", f"real scroll init failed: {exc}", level=logging.ERROR)
             scroll_backend = None
 
+    # -- Two hands: virtual windows in the preview, or the real ones ---------
+    window_mover: WindowMover | None = None
+    if real_windows and real_backend is not None:
+        try:
+            from holocontrol.platform.macos_windows import MacOSWindows, memory_pool
+
+            window_mover = WindowMover(
+                MacOSWindows(), geometry, config.CURSOR_REAL_POINTS_PER_UNIT, wrap=memory_pool
+            )
+            print("REAL WINDOWS ENABLED: the other hand's pinch takes the window under the cursor")
+            log_event("output", "real windows initialized")
+        except Exception as exc:
+            print(f"real windows unavailable, using virtual ones: {exc}", file=sys.stderr)
+            log_event("output", f"real windows init failed: {exc}", level=logging.ERROR)
+    desk = VirtualDesk() if two_hands and window_mover is None else None
+
     drag_gate: DragGate | None = None
     if button_enabled:
         from holocontrol.platform import DragGate
@@ -519,6 +547,7 @@ def run_loop(
                 "real_left_button": bool(real_left_click),
                 "real_right_button": bool(real_right_click),
                 "real_scroll": bool(real_scroll),
+                "two_hands": bool(two_hands),
             },
         )
         print(f"TRACE RECORDING -> {trace_path} (numbers only, no images)")
@@ -708,6 +737,8 @@ def run_loop(
                     last_silent_update = now
                     renderer.notice("MAIN CAMERA SILENT - this picture is old")
                     apply_capability_requests()
+                    if window_mover is not None:
+                        window_mover.let_go()
                     env_runtime.set_enabled(capabilities.is_enabled(Capability.ENVIRONMENT))
                     fire_runtime.set_enabled(capabilities.is_enabled(Capability.FIRE_WATCH))
                     spatial_runtime.set_enabled(capabilities.is_enabled(Capability.SPATIAL))
@@ -896,6 +927,11 @@ def run_loop(
 
             # Apply the decided frame via RealOutput
             real_output.apply(sf, real_frame)
+            if window_mover is not None:
+                window_mover.update(sf.grip, real_cursor_pos)
+            if desk is not None:
+                at = cursor_snapshot.position
+                desk.update(sf.grip, (at.x, at.y) if at is not None else None)
 
             # Dry-run printing
             if real_cursor_dry_run and real_frame is not None and real_frame.emit:
@@ -1133,8 +1169,9 @@ def run_loop(
                 cursor=cursor_snapshot,
                 cursor_debug=cursor_debug,
                 cursor_latency_ms=cursor_latency_meter.avg_ms,
-                cursor_targets=cursor_targets,
-                cursor_drag=cursor_drag,
+                # The virtual windows take the place of the one-handed demo.
+                cursor_targets=cursor_targets if desk is None else None,
+                cursor_drag=cursor_drag if desk is None else None,
                 real_frame=real_frame,
                 real_mode=real_mode_active,
                 real_failure=real_driver.failure if real_driver is not None else None,
@@ -1172,6 +1209,11 @@ def run_loop(
                 scroll_pending_y=session.scroll.pending_y if session.scroll is not None else 0.0,
                 scroll_capped=sf.scroll_capped,
                 face_active=face_tracker is not None,
+                two_hands=two_hands and capabilities.is_enabled(Capability.WINDOW_CONTROL),
+                grip=sf.grip,
+                grip_note=sf.grip.note or (window_mover.note if window_mover is not None else ""),
+                virtual_windows=tuple(desk.windows) if desk is not None else (),
+                virtual_held=desk.held if desk is not None else None,
                 pinch_diag=format_pinch_diag(sf, metrics) + format_interaction_diag(sf, metrics),
                 bench_lines=bench_lines,
                 environment_active=env_view.active,
@@ -1295,6 +1337,8 @@ def run_loop(
             real_output.force_release(current_click_state)
             session.button.force_up()
         real_output.close()
+        if window_mover is not None:
+            window_mover.close()
         if trace_writer is not None:
             trace_writer.close()
             print(

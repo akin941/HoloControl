@@ -872,6 +872,15 @@ class GestureEngine:
         self._trackers.clear()
         self._last_wrist.clear()
 
+    def swap_hands(self) -> None:
+        """LEFT and RIGHT turned out to be the other way round: what is known of each
+        goes with the hand, not with the name."""
+        other = {"LEFT": "RIGHT", "RIGHT": "LEFT"}
+        self._trackers = {other[k]: v for k, v in self._trackers.items()}
+        self._last_wrist = {other[k]: v for k, v in self._last_wrist.items()}
+        if self._dragging_label is not None:
+            self._dragging_label = other[self._dragging_label]
+
     @property
     def label_flips(self) -> int:
         """Label flips whose gesture state was carried over, since creation."""

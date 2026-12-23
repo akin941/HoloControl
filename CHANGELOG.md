@@ -6,6 +6,11 @@ this project uses semantic versioning from 0.2.0 onward.
 ## [Unreleased]
 
 ### Added
+- **Two hands** (`--two-hands`): pinch the hand that does not move the cursor to take
+  the window under it, carry it with the other one, pinch both and pull apart to enlarge
+  it. By default on virtual windows in the preview; `--real-windows` (with
+  `--real-cursor`) moves real ones through the Accessibility interface, of which it reads
+  only place and size. Off by default; with one hand everything is as before.
 - **Fire watch** (`--fire-watch`, or the `fire_watch` switch on the control
   page): says "possible fire" or "possible smoke" when the camera has seen it for
   a few seconds, and marks where. **A hint, never a replacement for a smoke
@@ -47,6 +52,9 @@ this project uses semantic versioning from 0.2.0 onward.
   press until the hand clearly moves. To be set from bench data.
 
 ### Fixed
+- **The mouse button could stay down** when the pinching hand vanished beside another
+  open one, or opened, leapt and changed its name in the same frame. It is now released
+  whenever no pinch belongs to it.
 - Model downloads: switching a feature off and on during its download no longer
   breaks the download, and a corrupt cached model is deleted so that the next
   start recovers.

@@ -11,6 +11,8 @@ dependencies = [
     # its tests run without them (Linux cloud sessions, CI).
     "pyobjc-framework-quartz==11.1; sys_platform == 'darwin'",
     "pyobjc-framework-cocoa==12.2.2; sys_platform == 'darwin'",
+    # --real-windows only: finding and moving other apps' windows.
+    "pyobjc-framework-applicationservices==11.1; sys_platform == 'darwin'",
 ]
 
 [project.optional-dependencies]

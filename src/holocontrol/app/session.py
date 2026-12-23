@@ -14,13 +14,14 @@ the press.
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 from holocontrol import config
 from holocontrol.capabilities import Capability, CapabilitySet
 from holocontrol.cursor.controller import CursorController
 from holocontrol.cursor.types import CursorSnapshot, VirtualScreenPoint
 from holocontrol.gestures.state_machine import GestureEngine
+from holocontrol.gestures.two_hands import GripFrame, HandNames, TwoHands
 from holocontrol.gestures.types import Action, CalibrationProfile, GestureReading
 from holocontrol.platform import (
     ButtonController,
@@ -85,7 +86,8 @@ class SessionFrame:
     """What the hand is doing to the pointer this frame, derived fresh every
     frame (docs/analysis/INTERACTION_MODEL.md) -- there is no activation
     state: NO_HAND, TRACKING (moves the cursor), CLUTCH (fist: cursor
-    frozen), PRESSED (index pinch held: the left button's DOWN), or
+    frozen), PRESSED (index pinch held: the left button's DOWN), GRIP (two
+    hands hold a window), or
     TRACKING_OFF (the hand_tracking capability is off)."""
     index_dragging: bool = False
     """The held index pinch has moved further than a clean click may, so it
@@ -125,11 +127,19 @@ class SessionFrame:
     """The control hand's index hold survived this frame only via 3D."""
     pinch_end_reason: str = ""
     """Why the control hand's index pinch last ended ("opened"/"fist"/"interrupted")."""
+    grip: GripFrame = field(default_factory=GripFrame)
+    """What both hands do together (off unless two hands are enabled)."""
     fist_now: bool = False
     """The control hand reads FIST this frame (smoothed or instantaneous)."""
 
 
 _HELD_PINCH_STATES = ("PINCHED", "HOLD", "RELEASING")
+
+
+def _is_orphaned(pinch_state: str, action: Action) -> bool:
+    return pinch_state not in _HELD_PINCH_STATES and action not in (
+        Action.PINCH_START, Action.PINCH_RELEASE
+    )
 
 
 def _wrist_dist(a: Hand, b: Hand) -> float:
@@ -155,6 +165,7 @@ class Session:
         right_button_enabled: bool = False,
         scroll_enabled: bool = False,
         capabilities: CapabilitySet | None = None,
+        two_hands: bool = False,
     ) -> None:
         self._mirror = bool(mirror)
         self._engine = GestureEngine(profile=profile)
@@ -191,6 +202,11 @@ class Session:
             else None
         )
         self._capabilities = capabilities
+        self._two_hands: TwoHands | None = TwoHands() if two_hands else None
+        self._names = HandNames()
+        self._both_at = float("-inf")
+        """When two hands were last really in view."""
+        self._last_t = 0.0
         self._last_display_hands: list[Hand] = []
         # The clickState decided at the most recent LEFT_DOWN.  Persistent
         # instance state, not a per-call local: the LEFT_UP that completes
@@ -326,6 +342,9 @@ class Session:
                 emergency = emergency or "hand_tracking disabled"
             self._clear_bridge()
             self._clear_pinch_travel()
+            if self._two_hands is not None:
+                self._names = HandNames()
+                self._two_hands.reset()
             # Forget the engine's per-label state too, so re-enabling tracking
             # can never hand an old HOLD to whatever hand appears next.
             self._engine.clear()
@@ -349,7 +368,21 @@ class Session:
         # release; every other held pinch releases on the fast click count.
         self._engine.set_dragging(self._pinch_label if self._index_dragging else None)
 
-        hands, dropout_bridged = self._bridge_dropouts(list(hands), t, dt)
+        hands = list(hands)
+        if self._two_hands is not None:
+            pressed = any(b is not None and b.is_down for b in (self._button, self._right_button))
+            if self._last_t - self._both_at == 0.0 and t - self._last_t > config.TWO_HANDS_MEMORY_SECONDS:
+                # After such a gap nobody knows which hand is which: begin from here.
+                self._controller.rebaseline()
+            self._last_t = t
+            hands, swapped = self._names.update(
+                hands, t, may_swap=not pressed and not self._two_hands.holding
+            )
+            if swapped:
+                self._swap_hands()
+            if len(hands) == 2:
+                self._both_at = t
+        hands, dropout_bridged = self._bridge_dropouts(hands, t, dt)
         readings = self._engine.update(hands)
 
         # Mirror for display only; the cursor controller always gets the
@@ -380,9 +413,34 @@ class Session:
             middle_action = Action.NONE
             scroll_pose_active = False
 
+        # --- Two hands: may keep the lead's pinch from the button ---
+        grip = GripFrame()
+        if self._two_hands is not None:
+            allowed = self._capabilities is None or self._capabilities.is_enabled(
+                Capability.WINDOW_CONTROL
+            )
+            grip = self._two_hands.update(
+                display_hands if allowed else [h for h in display_hands if h.handedness == control],
+                readings, control, t, dt,
+                cursor_delta=(cursor.cursor_dx, cursor.cursor_dy),
+                lead_active=cursor.active and not output_disabled,
+                button_down=any(
+                    b is not None and b.is_down for b in (self._button, self._right_button)
+                ),
+                bridged=dropout_bridged,
+                disputed=self._names.disputed,
+            )
+            action = grip.lead_action
+            if grip.holding:
+                middle_action, scroll_pose_active = Action.NONE, False
+
         # --- Drag-aware release bookkeeping for the control hand's index
         # pinch (read by the engine on the NEXT frame, see above) ---
-        index_held = reading is not None and reading.pinch_state in _HELD_PINCH_STATES
+        index_held = (
+            reading is not None
+            and reading.pinch_state in _HELD_PINCH_STATES
+            and (self._two_hands is None or grip.lead_pressing)
+        )
         pinch_travel_points = self._update_pinch_travel(index_held, control, cursor, t)
 
         # --- Button and click decisions (moved from loop.py / replay.py) ---
@@ -422,6 +480,20 @@ class Session:
             if right_button_action is Action.PINCH_START:
                 right_button_action = Action.NONE
 
+        # A pinch that starts on landmarks that are only remembered presses nothing:
+        # the index waits in TwoHands, the others are dropped here.
+        if control_bridged and right_button_action is Action.PINCH_START:
+            right_button_action = Action.NONE
+
+        # A button that is down belongs to a pinch. If the control hand holds none and
+        # none is ending on this frame, the pinch went with a hand that is no longer
+        # the control hand (a new name the gesture engine did not follow), and nobody
+        # would ever release it.
+        left_orphaned = _is_orphaned(reading.pinch_state if reading else "", action)
+        right_orphaned = _is_orphaned(
+            reading.middle_pinch_state if reading else "", right_button_action
+        )
+
         # mouse_buttons (T26) governs the buttons only, never cursor movement.
         button_active = (
             self._capabilities is None
@@ -457,13 +529,13 @@ class Session:
             # stuck. Hand-loss / genuine ownership switch / mapping or
             # output disable all release immediately.
             emergency_triggered = (
-                self._button.is_down and emergency_info.triggered
+                self._button.is_down and (emergency_info.triggered or left_orphaned)
             )
 
             if emergency_triggered:
                 # Best-effort UP exactly once, then force the controller UP.
                 _force_release(self._button, self._clicks)
-                emergency = emergency_info.reason
+                emergency = emergency_info.reason or "pinch lost"
                 self._current_click_state = 1
                 # Report the state the release left, not the pre-release DOWN.
                 button_state = self._button.state.value
@@ -527,9 +599,9 @@ class Session:
             right_button_state = right_frame.state.value
             right_down_age_ms = right_frame.down_age_ms
 
-            if self._right_button.is_down and emergency_info.triggered:
+            if self._right_button.is_down and (emergency_info.triggered or right_orphaned):
                 _force_release(self._right_button, None)
-                emergency = emergency or emergency_info.reason
+                emergency = emergency or emergency_info.reason or "pinch lost"
                 right_button_state = self._right_button.state.value
 
         # --- Scroll (T20): ring-pinch gesture drives ScrollController with
@@ -573,6 +645,13 @@ class Session:
             self._right_button is not None and self._right_button.is_down
         ):
             self._held_labels.add(control)
+        if (
+            self._two_hands is not None
+            and len(hands) == 2
+            and 0.0 <= t - self._both_at <= config.HAND_DROPOUT_GRACE_SECONDS
+        ):
+            # Losing one of two for a moment must not change what the other one means.
+            self._held_labels.update(h.handedness for h in hands)
 
         return SessionFrame(
             seq=seq,
@@ -593,7 +672,8 @@ class Session:
             snap_to=snap_to,
             drag_distance_points=drag_distance_points,
             down_age_ms=down_age_ms,
-            interaction=self._interaction(cursor, index_held),
+            interaction="GRIP" if grip.holding else self._interaction(cursor, index_held),
+            grip=grip,
             index_dragging=self._index_dragging,
             pinch_travel_points=pinch_travel_points,
             right_button_event=right_button_event,
@@ -610,6 +690,15 @@ class Session:
             pinch_end_reason=reading.pinch_end_reason if reading is not None else "",
             fist_now=reading.fist_now if reading is not None else False,
         )
+
+    def _swap_hands(self) -> None:
+        """The names of the two hands were wrong until now."""
+        other = {"LEFT": "RIGHT", "RIGHT": "LEFT"}
+        self._engine.swap_hands()
+        self._controller.rebaseline()
+        self._last_hand_by_label = {other[k]: v for k, v in self._last_hand_by_label.items()}
+        self._last_seen_t = {other[k]: v for k, v in self._last_seen_t.items()}
+        self._held_labels = {other[k] for k in self._held_labels}
 
     def _clear_pinch_travel(self) -> None:
         self._pinch_origin = None

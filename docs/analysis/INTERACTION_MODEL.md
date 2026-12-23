@@ -21,6 +21,11 @@ activation confirmations, 0 clicks). The product's interaction model is now:
    release = mouseUp. Click, drag and double-click are the OS's reading of
    those edges, with no special gesture.
 
+Added on 2026-12-23, only with `--two-hands`: the hand that does not move the cursor takes
+the window under it with a pinch
+(`docs/superpowers/specs/2026-12-23-two-hands-design.md`). The three points above stay as
+they are.
+
 ## What was removed
 
 - `control_gate.py` (`ControlGate`, `ControlState`, `GateStatus`) and every

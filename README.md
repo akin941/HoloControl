@@ -245,6 +245,38 @@ that stays low until its rolling window has filled. It greys out and reads
 "face tracking off" rather than disappearing, so the feature stays
 discoverable.
 
+### Two hands: take, carry and stretch windows
+
+```bash
+uv run holocontrol --cursor-debug --two-hands            # virtual windows, nothing else is touched
+```
+
+Your right hand moves the cursor as always. The left one takes hold:
+
+| | |
+|---|---|
+| point at a window, **pinch left** | you hold it |
+| move the right hand | it comes along, from anywhere on it |
+| fist with the right hand | it waits while you bring the hand back |
+| **pinch right too** | both hands hold it: move both to carry it, pull apart to enlarge, push together to shrink |
+| open the left hand | it stays there |
+
+With only one hand in view nothing changes. While both are, a click comes up to 0.1 s
+later, so that pinching both at once never clicks. If a hand goes out of view, the window
+is let go.
+
+With real windows, once you like how it feels:
+
+```bash
+uv sync --extra dev                                      # once: a new macOS library
+uv run holocontrol --cursor-debug --real-cursor --real-left-button --two-hands --real-windows --pinch-profile YOUR_PROFILE.json
+```
+
+It needs the same Accessibility permission as clicking. It asks macOS which window is
+under the cursor, and for its place and size; no title and no content. Full-screen
+windows cannot be moved, and part of a window always stays on the screen. This has been
+tested against a stand-in for macOS, not yet on a Mac.
+
 ### Environment perception (people, animals, vehicles)
 
 ```bash

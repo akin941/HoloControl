@@ -1045,3 +1045,54 @@ BEING_SAME_MOMENT_SECONDS: float = 0.15
 # A distance can be this much too far, metres, at most: beyond that a sighting would
 # stop the vehicle wherever it is.
 BEING_MAX_DOUBT_METRES: float = 1.0
+
+# ------------------------------------------------------------------ #
+# Two hands (off unless --two-hands)
+# docs/superpowers/specs/2026-12-23-two-hands-design.md
+# All CHOICES: no recording of two hands exists yet. A --trace of one is what they
+# have to be measured on.
+# ------------------------------------------------------------------ #
+
+# While the helper hand is in view the lead's pinch waits this long for the helper's:
+# three frames at 30 fps. It delays a click by as much, and only then.
+TWO_HANDS_WAIT_SECONDS: float = 0.1
+
+# Stretching starts when the distance between the hands has changed by this share.
+# Carrying something with both hands does not keep them exactly as far apart.
+TWO_HANDS_STRETCH_START: float = 0.08
+
+# Growth in a single frame is bounded by this factor, up and down.
+TWO_HANDS_MAX_STEP: float = 1.15
+
+# A hand that seems to move faster than this, picture widths per second, was found in
+# the wrong place. A quick arm crosses the picture about one and a half times a second.
+TWO_HANDS_MAX_SPEED: float = 4.0
+
+# Hands nearer than this, in hand sizes, count as this far apart: touching hands
+# would otherwise make every tremble a large change.
+TWO_HANDS_MIN_APART: float = 0.8
+
+# Two detections whose landmarks are on average less than this many hand sizes apart
+# are one hand seen twice. CHOICE: half a hand.
+TWO_HANDS_ONE_HAND: float = 0.5
+
+# If the detector names two hands the other way round for this many frames in a row, it
+# is right and we are wrong: a third of a second at 30 fps. Meanwhile nothing is pressed.
+TWO_HANDS_BELIEVE_FRAMES: int = 10
+
+# How long the place and the part of a hand that went out of view are remembered.
+TWO_HANDS_MEMORY_SECONDS: float = 0.5
+
+# Hands keep the names of where they were if that fits better by this much, in
+# picture widths. Less: they are crossing, and the detector's names count.
+TWO_HANDS_LABEL_MARGIN: float = 0.1
+
+# Real windows (--real-windows).
+
+# Longest one call to another program's window may take. macOS waits six seconds.
+WINDOW_CALL_SECONDS: float = 0.25
+# A window is not made smaller than this, points.
+WINDOW_MIN_WIDTH: float = 240.0
+WINDOW_MIN_HEIGHT: float = 160.0
+# So much of its top edge always stays on the screen, points.
+WINDOW_KEEP_POINTS: float = 80.0

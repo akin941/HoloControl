@@ -285,7 +285,7 @@ table.kv td:last-child { font-family: var(--mono); text-align: right; }
 
   // -- capabilities ---------------------------------------------------------
 
-  var CONFIRM_NEEDED = {mouse_buttons: true, face_tracking: true, scroll: true, environment: true, spatial: true, fire_watch: true};
+  var CONFIRM_NEEDED = {mouse_buttons: true, face_tracking: true, scroll: true, environment: true, spatial: true, fire_watch: true, window_control: true};
   var lastState = {};
 
   function renderCapabilities(state) {

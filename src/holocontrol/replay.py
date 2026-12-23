@@ -135,7 +135,10 @@ def replay(
     mirror = bool(header.get("mirror", True))
 
     from holocontrol.app.session import Session
-    session = Session(profile=profile, mirror=mirror, button_enabled=True)
+    session = Session(
+        profile=profile, mirror=mirror, button_enabled=True,
+        two_hands=bool(header.get("two_hands", False)),
+    )
     cursor = FakeCursor()
     points_per_unit = float(
         header.get("config", {}).get(

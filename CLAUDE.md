@@ -33,6 +33,7 @@ uv run holocontrol --pose-calibrate --trace ~/pose.jsonl ...   # record pose-sta
 uv run holocontrol-pose-eval ~/pose.jsonl     # pose confusion matrix on recorded landmarks
 uv run holocontrol --gesture-bench --cursor-debug --real-cursor-dry-run --real-left-button --pinch-profile pinch_profile_v3.json --trace ~/holo_bench.jsonl
 uv run holocontrol-bench-eval ~/holo_bench.jsonl [--sweep NAME=V1,V2]   # labelled scorecard
+uv run holocontrol --cursor-debug --two-hands   # camera; virtual windows only
 uv run holocontrol --environment --headless --source video --source-path clip.mp4   # environment perception, no camera
 uv run holocontrol --distance-calibrate [CAMERA] [--rig FILE]   # camera; owner only
 uv run holocontrol --spatial [--rig examples/rig_camera_and_lidar.toml] ...   # distance and obstacles
@@ -91,11 +92,13 @@ src/holocontrol/
                      (table of pinned models), object_detector.py, fire_classifier.py (+ fire_head.npz, trained by scripts/train_fire_head.py), depth_estimator.py, depth_process.py, perception.py (Protocol), renderer.py (headless seam),
                      debug_view (OpenCV overlay)
   gestures/          geometry (features), detector (pose scores), state_machine (pinch FSMs + per-hand
-                     tracker, N-channel mutual exclusion for index/middle/ring), calibration
+                     tracker, N-channel mutual exclusion for index/middle/ring), two_hands (pure: helper takes a
+                     window, lead carries it, both stretch it), calibration
   cursor/            anchor -> One Euro filter -> relative delta -> gain -> virtual cursor; robustness guards; motion calibration
   platform/          base (pure arming/mapping), button (pure button FSM + double-click tracker, reused
                      for left and right), scroll (pure notch banking), macos_cursor (Quartz: cursor,
-                     left+right button, scroll wheel), macos_hud (AppKit status panel, windowing only)
+                     left+right button, scroll wheel), macos_hud (AppKit status panel, windowing only),
+                     window_mover (pure placing + its thread), macos_windows (Accessibility: other apps' windows)
 tests/               synthetic-hand unit tests (tests/hand_factory.py builds landmark sets); no camera needed
 pinch_profile*.json  calibrated pinch/pose/middle/ring thresholds for this user's camera
 ```
@@ -148,11 +151,17 @@ first thing to learn when something feels wrong.
    (T20). Allowed calls today: cursor warp, left down/up/dragged, right
    down/up (no right-drag), click-state field, and a scroll-wheel post via
    `CGEventCreateScrollWheelEvent` (line units, capped per frame in both the
-   pure controller and the backend). No keyboard, global event taps or
+   pure controller and the backend). Since 2026-12-23, asked for by the owner,
+   `platform/macos_windows.py` alone may use the Accessibility interface, only
+   behind `--real-windows` (`Capability.WINDOW_CONTROL`), and only to find a
+   window at a point and read and set its place and size: never titles, content
+   or other elements. No keyboard, global event taps or
    `pyautogui` without an explicit roadmap step and a safety review.
 3. **Never a stuck button / never a jump**: every hand-loss, ownership switch,
    mapping guard, backend failure and shutdown path must release the button and
-   must not warp the cursor. Real output starts UNARMED and baselines first.
+   must not warp the cursor. A button that is down without a pinch of the control
+   hand is released ("pinch lost", `Session`): the cursor may follow a renamed hand
+   whose pinch the gesture engine did not. Real output starts UNARMED and baselines first.
    "Hand loss" means absent for longer than `config.HAND_DROPOUT_GRACE_SECONDS`
    (0.15 s): a pinch-holding hand that MediaPipe drops for a frame or two is
    bridged with its last landmarks by `Session._bridge_dropouts` (the cursor is
@@ -166,7 +175,9 @@ first thing to learn when something feels wrong.
    anchor, zero delta) that never disarms anything. There is no activation
    gate; do not reintroduce one, or give the fist or the open palm another
    meaning, without the owner. A fist during a drag releases the button
-   before the clutch takes over. The index pinch's frame counts and the
+   before the clutch takes over. The other hand has a meaning only with
+   `--two-hands` (`docs/superpowers/specs/2026-12-23-two-hands-design.md`); with
+   one hand in view that mode must stay identical frame for frame. The index pinch's frame counts and the
    clutch's fast path are measured on the owner's landmarks; the middle and
    ring channels deliberately keep the slower counts.
 4. **Pure core, thin OS shell**: gesture, cursor and button logic must be pure

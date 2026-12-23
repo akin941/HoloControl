@@ -33,6 +33,7 @@ class Capability(str, Enum):
     ENVIRONMENT = "environment"
     SPATIAL = "spatial"
     FIRE_WATCH = "fire_watch"
+    WINDOW_CONTROL = "window_control"
 
 
 #: A capability on the left cannot be enabled unless the one on the right is
@@ -42,6 +43,7 @@ REQUIRES: dict[Capability, Capability] = {
     Capability.CURSOR_MOVE: Capability.HAND_TRACKING,
     Capability.MOUSE_BUTTONS: Capability.HAND_TRACKING,
     Capability.SCROLL: Capability.HAND_TRACKING,
+    Capability.WINDOW_CONTROL: Capability.HAND_TRACKING,
 }
 
 #: Turning one of these ON is a privilege increase and needs explicit
@@ -55,7 +57,7 @@ REQUIRES: dict[Capability, Capability] = {
 #: ENVIRONMENT drives nothing, but it reports on other people in view, so it
 #: is as deliberate a choice as face tracking. SPATIAL may open more cameras.
 #: FIRE_WATCH only needs it to be a deliberate choice, like every other look at
-#: the camera beyond the hands.
+#: the camera beyond the hands. WINDOW_CONTROL moves other programs' windows.
 NEEDS_CONFIRMATION: frozenset[Capability] = frozenset(
     {
         Capability.MOUSE_BUTTONS,
@@ -64,6 +66,7 @@ NEEDS_CONFIRMATION: frozenset[Capability] = frozenset(
         Capability.ENVIRONMENT,
         Capability.SPATIAL,
         Capability.FIRE_WATCH,
+        Capability.WINDOW_CONTROL,
     }
 )
 
@@ -76,6 +79,7 @@ _DEFAULTS: dict[Capability, bool] = {
     Capability.ENVIRONMENT: False,
     Capability.SPATIAL: False,
     Capability.FIRE_WATCH: False,
+    Capability.WINDOW_CONTROL: False,
 }
 
 

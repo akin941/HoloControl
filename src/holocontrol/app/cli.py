@@ -205,6 +205,19 @@ def main(argv: list[str] | None = None) -> int:
         "on its own to stop a vehicle. The first use downloads a 99 MB model.",
     )
     parser.add_argument(
+        "--two-hands",
+        action="store_true",
+        help="use both hands: a pinch of the hand that does not move the cursor takes "
+        "the window under it, the other hand carries it, and with both pinched you "
+        "stretch it. Moves virtual windows in the preview; nothing else is touched.",
+    )
+    parser.add_argument(
+        "--real-windows",
+        action="store_true",
+        help="with --two-hands: move REAL windows of other apps. Needs --real-cursor "
+        "and the Accessibility permission; reads only their place and size.",
+    )
+    parser.add_argument(
         "--fire-watch",
         action="store_true",
         help="start with the fire watch on: says 'possible fire' or 'possible "
@@ -495,6 +508,8 @@ def main(argv: list[str] | None = None) -> int:
             caps.request({Capability.SPATIAL: True}, confirmed=True)
         if args.fire_watch:
             caps.request({Capability.FIRE_WATCH: True}, confirmed=True)
+        if args.two_hands:
+            caps.request({Capability.WINDOW_CONTROL: True}, confirmed=True)
         print("Effective capabilities (as seeded by the other flags):")
         for cap, enabled in caps.as_dict().items():
             note = ""
@@ -510,6 +525,8 @@ def main(argv: list[str] | None = None) -> int:
                 note = "  (needs confirmation to enable; --spatial confirms it)"
             elif cap == "fire_watch" and not enabled:
                 note = "  (needs confirmation to enable; --fire-watch confirms it)"
+            elif cap == "window_control" and not enabled:
+                note = "  (needs --two-hands, which confirms it)"
             print(f"  {cap:<15} {'on' if enabled else 'off'}{note}")
         print(
             "\nThis snapshot is what the process would start with; the control "
@@ -635,6 +652,9 @@ def main(argv: list[str] | None = None) -> int:
             )
             sys.exit(2)
 
+    if args.real_windows and not (args.two_hands and args.real_cursor):
+        print("error: --real-windows needs --two-hands and --real-cursor.", file=sys.stderr)
+        sys.exit(2)
     if args.real_scroll:
         if not config.SCROLL_ENABLED:
             print(
@@ -689,6 +709,8 @@ def main(argv: list[str] | None = None) -> int:
             environment=args.environment,
             spatial=args.spatial,
             fire_watch=args.fire_watch,
+            two_hands=args.two_hands,
+            real_windows=args.real_windows,
             rig=rig,
             gesture_bench=args.gesture_bench,
         )

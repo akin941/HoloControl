@@ -152,6 +152,12 @@ Acceptance: a friend installs a `.dmg`, grants permissions from the wizard, and 
 - Action protocol (`protocol/`): serializable `Intent` events (Move, Click, Scroll, Gesture) over a local socket; adapters for macOS, Linux/X11, ROS2, smart-home. The `Session` already emits these internally after M1.
 - 3D/AR: depth camera or two-camera triangulation; hand in world space; spatial UI prototypes.
 
+### M6b — Two hands (started 2026-12-23)
+
+The owner asked to carry and use windows with both hands. Taking, carrying and stretching:
+**CODE DONE**, on virtual windows and through a macOS backend that has not run on a Mac yet.
+Next, after the owner has tried it: throwing windows to a side, and a holographic desktop.
+
 ### M7 — Environment perception and vehicles (started 2026-12-22)
 
 The owner widened the goal: one perception core for the desktop and, later,

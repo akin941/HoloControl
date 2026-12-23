@@ -92,6 +92,7 @@ _INTERACTION_HINTS = {
     "TRACKING": "open hand moves the cursor",
     "CLUTCH": "fist: cursor frozen, reposition freely",
     "PRESSED": "pinch held: button down",
+    "GRIP": "two hands hold a window",
     "TRACKING_OFF": "hand tracking is off",
 }
 
