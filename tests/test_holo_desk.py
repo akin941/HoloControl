@@ -1,10 +1,14 @@
 """The holographic desktop: what the hands do to it, what it shows, and what it must not."""
 
+# ruff: noqa: RUF001 (Turkish letters are meant)
+
 from __future__ import annotations
 
 import ast
 import math
+import os
 import time
+import unicodedata
 from datetime import datetime
 from pathlib import Path
 from types import SimpleNamespace
@@ -14,13 +18,22 @@ import numpy as np
 import pytest
 
 from holocontrol import config
-from holocontrol.app import holo_desk, loop
+from holocontrol.app import desk_files, holo_desk, loop
 from holocontrol.app.cli import main
-from holocontrol.app.holo_desk import CLOCK, HANDS, RADAR, SHAPES, SOLID, HoloDesk
+from holocontrol.app.desk_files import DeskFiles
+from holocontrol.app.holo_desk import (
+    CLOCK,
+    NOTES,
+    PICTURE,
+    RADAR,
+    SHAPES,
+    SOLID,
+    HoloDesk,
+)
 from holocontrol.environment import Box, EnvironmentObject
 from holocontrol.gestures.two_hands import DOWN, IDLE, LEFT, MOVE, RIGHT, STRETCH, UP, GripFrame
 from holocontrol.gestures.types import Action
-from holocontrol.vision import holo_view
+from holocontrol.vision import holo_view, letters
 from holocontrol.vision.holo_view import HoloRenderer, HoloView
 from tests.hand_factory import make_hand
 
@@ -100,23 +113,23 @@ def test_thrown_down_twice_it_goes_to_the_shelf_and_a_press_brings_it_back():
 
 def test_the_shelf_brings_a_covered_panel_to_the_front():
     air = Air()
-    assert air.desk.windows[-1].name != HANDS
-    air.press(air.shelf(HANDS))
-    assert air.desk.windows[-1].name == HANDS and not air.desk.away
+    assert air.desk.windows[-1].name != RADAR
+    air.press(air.shelf(RADAR))
+    assert air.desk.windows[-1].name == RADAR and RADAR not in air.desk.away
 
 
 def test_one_can_be_caught_or_called_back_on_its_way_to_the_shelf():
     air = Air()
-    home = _rect(air.window(HANDS))
-    air.throw(HANDS, DOWN, settle=6)
-    assert HANDS in air.desk._leaving
-    air.take(HANDS)
+    home = _rect(air.window(RADAR))
+    air.throw(RADAR, DOWN, settle=6)
+    assert RADAR in air.desk._leaving
+    air.take(RADAR)
     air.step(frames=60)
-    assert HANDS in air.names() and not air.desk.away
+    assert RADAR in air.names() and RADAR not in air.desk.away
     air = Air()
-    air.throw(HANDS, DOWN, settle=2)
-    air.press(air.shelf(HANDS))
-    assert _rect(air.window(HANDS)) == pytest.approx(home)
+    air.throw(RADAR, DOWN, settle=2)
+    air.press(air.shelf(RADAR))
+    assert _rect(air.window(RADAR)) == pytest.approx(home)
 
 
 def test_the_model_spins_when_thrown_sideways_and_comes_to_rest():
@@ -182,7 +195,7 @@ def test_anything_the_hands_do_keeps_every_panel_and_within_reach():
         ][kind]
         air.step(grip, at, Action.PINCH_START if pick.random() < 0.2 else Action.NONE)
         names = [w.name for w in air.desk.windows] + list(air.desk.away)
-        assert sorted(names) == sorted((CLOCK, SOLID, RADAR, HANDS))
+        assert sorted(names) == sorted(air.desk.names) and len(names) == 6
         assert all(w.x < 1.0 and w.x + w.w > 0.0 and w.y < 1.0 and w.w > 0.02 for w in air.desk.windows)
 
 
@@ -217,7 +230,7 @@ def test_whatever_is_watching_is_named():
     assert np.abs(fire[40:80].astype(int) - calm[40:80]).sum() > 100_000
 
 
-def test_every_panel_draws_everywhere_at_every_size_and_with_everything_on():
+def test_every_panel_draws_everywhere_at_every_size_and_with_everything_on(tmp_path):
     one = EnvironmentObject(1, "person", "person", 0.9, Box(0.1, 0.1, 0.3, 0.9), 2.0)
     more = dict(
         environment_active=True, environment_objects=(one, SimpleNamespace(**{**vars(one), "id": 2})),
@@ -226,11 +239,13 @@ def test_every_panel_draws_everywhere_at_every_size_and_with_everything_on():
             position=SimpleNamespace(x=1.0, y=1.0), control_hand="RIGHT", active=True),
     )
     pick, desk = np.random.default_rng(2), HoloDesk()
-    view = HoloView(desk)
+    desk.windows += desk.away.values()
+    desk.away.clear()
+    view = HoloView(desk, _folder(tmp_path))
     desk.stopwatch.press(0.0)
     desk.step(GripFrame(), None, Action.NONE, 75.0)
     for i in range(24):
-        desk.solid.shape, desk.held = i % len(SHAPES), desk.windows[i % 4]
+        desk.solid.shape, desk.held = i % len(SHAPES), desk.windows[i % 6]
         for w in desk.windows:
             w.w, w.h = pick.uniform(0.005, 0.98, 2)
             w.x, w.y = pick.uniform(-0.9 * w.w, 0.99), pick.uniform(-0.3, 0.99)
@@ -274,6 +289,131 @@ def test_the_window_its_keys_and_the_notice(monkeypatch):
     renderer.close()
 
 
+# -- the owner's notes and pictures ---------------------------------------------------------
+
+
+TURKISH = "# Alışveriş\nçay, şeker, ığdır üzümü, İSTANBUL, göğüs\n"
+
+
+def _folder(folder, notes=2, pictures=2):
+    for i in range(notes):
+        (folder / f"note{i}.txt").write_text(TURKISH + f"satır {i}\n" * 30, encoding="utf-8")
+    for i in range(pictures):
+        colour = np.zeros((90, 160, 3), dtype=np.uint8)
+        colour[:] = [(0, 0, 255), (0, 255, 0)][i % 2]
+        cv2.imwrite(str(folder / f"p{i}.png"), colour)
+    files = DeskFiles(folder)
+    files.look(0.0)
+    return files
+
+
+def test_turkish_letters_are_written_and_none_is_a_box():
+    boxes = letters._stamp("\U0010ffff", 20)[0]
+    seen = {}
+    for letter in "çğıöşüÇĞİÖŞÜâîû":
+        stamp = letters._stamp(letter, 20)[0]
+        assert stamp.any() and (stamp.shape != boxes.shape or not np.array_equal(stamp, boxes)), letter
+        seen[letter] = stamp.tobytes()
+    assert len(set(seen.values())) == len(seen)
+    canvas = np.zeros((40, 60, 3), dtype=np.uint8)
+    for at in ((-30, 20), (50, 20), (10, 2), (10, 60), (500, 500), (-900, 10)):
+        letters.write(canvas, "Şeker", at, 18, (255, 255, 255))  # partly or wholly outside
+    assert canvas.any()
+
+
+def test_words_are_broken_to_fit_and_none_is_lost():
+    text = "bir iki üç  dört\n\n" + "x" * 90 + " son"
+    for wide in (40, 80, 200):
+        lines = letters.wrapped(text, 14, wide)
+        assert all(letters.width(line, 14) <= wide for line in lines)
+        assert "".join("".join(lines).split()) == "".join(text.split())
+    assert letters.wrapped("", 14, 50) == () and letters.wrapped("a\n\nb", 14, 50) == ("a", "", "b")
+
+
+def test_only_notes_and_pictures_directly_in_the_folder_count(tmp_path):
+    (tmp_path / "inner").mkdir()
+    (tmp_path / "inner" / "x.txt").write_text("no")
+    for name in (".hidden.txt", "a.pdf", "b.HEIC"):
+        (tmp_path / name).write_bytes(b"x")
+    files = _folder(tmp_path)
+    assert [name for name, _ in files.notes()] == ["note0", "note1"] and files.unreadable == 1
+    assert files.notes()[0][1].startswith("# Alışveriş")
+    assert [files.picture(i)[0] for i in range(3)] == ["p0", "p1", "p0"]
+    assert files.picture(5)[2:] == (1, 2)
+
+
+def test_names_as_macos_keeps_them_are_put_together(tmp_path):
+    (tmp_path / (unicodedata.normalize("NFD", "güneş") + ".txt")).write_text(unicodedata.normalize("NFD", "ç"))
+    files = DeskFiles(tmp_path)
+    files.look(0.0)
+    assert files.notes() == [("güneş", "ç")]
+
+
+def test_changes_are_seen_and_broken_or_missing_files_do_no_harm(tmp_path):
+    files = _folder(tmp_path)
+    (tmp_path / "note0.txt").write_bytes(b"\xff\xfe broken")
+    (tmp_path / "p0.png").write_bytes(b"no picture")
+    os.utime(tmp_path / "p0.png", (1, 1))
+    assert files.picture(0)[1] is None and "broken" in files.notes()[0][1]
+    (tmp_path / "note1.txt").unlink()
+    (tmp_path / "p1.png").unlink()
+    assert len(files.notes()) == 1 and files.picture(1)[1] is None
+    (tmp_path / "z.md").write_text("new")
+    files.look(1.0)
+    assert len(files.notes()) == 1
+    files.look(3.0)
+    assert [n for n, _ in files.notes()] == ["note0", "z"]
+    gone = DeskFiles(tmp_path / "nowhere")
+    gone.look(0.0)
+    assert gone.notes() == [] and gone.picture(0) is None
+
+
+def test_a_large_photograph_is_made_smaller(tmp_path):
+    cv2.imwrite(str(tmp_path / "big.jpg"), np.random.default_rng(0).integers(0, 255, (3000, 4000, 3), np.uint8))
+    files = DeskFiles(tmp_path)
+    files.look(0.0)
+    assert max(files.picture(0)[1].shape) <= 1280
+
+
+def test_pressing_turns_pages_and_pictures(tmp_path):
+    air = Air()
+    note = air.window(NOTES)
+    right, left = (note.x + note.w * 0.8, note.y + 0.1), (note.x + note.w * 0.1, note.y + 0.1)
+    air.press(right)
+    air.press(right)
+    assert air.desk.pages[NOTES] == 2
+    for _ in range(3):
+        air.press(left)
+    assert air.desk.pages[NOTES] == 0
+    air.press(air.shelf(PICTURE))
+    air.press((0.6, 0.3))
+    assert air.desk.pages[PICTURE] == 1
+    view, seen = HoloView(air.desk, _folder(tmp_path)), []
+    for page in range(2):
+        air.desk.pages[PICTURE] = page
+        out = _draw(view)
+        middle = out[int(0.38 * out.shape[0]), int(0.5 * out.shape[1])]
+        seen.append(int(middle.argmax()))
+    assert seen == [2, 1]  # red, then green
+
+
+def test_every_line_of_a_long_note_can_be_reached(tmp_path, monkeypatch):
+    view = HoloView(HoloDesk(), _folder(tmp_path, notes=1, pictures=0))
+    written = []
+    monkeypatch.setattr(holo_view, "write", lambda image, text, *rest: written.append(text))
+    for page in range(40):
+        view._desk.pages[NOTES] = page
+        view._notes(np.zeros((200, 260, 3), dtype=np.uint8))
+    assert sum(t == "satır 0" for t in written) >= 30 and "Alışveriş" in written
+
+
+@pytest.mark.parametrize("flags", [["--desk", "."], ["--holo", "--desk", "/no/such/folder"]])
+def test_a_wrong_folder_is_told_at_once(flags, capsys):
+    with pytest.raises(SystemExit) as stop:
+        main(flags)
+    assert stop.value.code == 2 and "--desk" in capsys.readouterr().err
+
+
 # -- what it must not do --------------------------------------------------------------------
 
 
@@ -285,17 +425,18 @@ def test_it_goes_with_nothing_that_touches_the_computer(flags, capsys):
 
 
 def test_the_desk_and_its_picture_know_nothing_of_the_computer():
-    for module in (holo_desk, holo_view):
+    for module in (holo_desk, holo_view, desk_files, letters):
         names = {
             n for node in ast.walk(ast.parse(Path(module.__file__).read_text()))
             for n in ([a.name for a in node.names] if isinstance(node, ast.Import)
                       else [node.module or ""] if isinstance(node, ast.ImportFrom) else [])
         }
         assert not any("platform" in n or n.split(".")[0] in ("Quartz", "AppKit", "os", "subprocess") for n in names)
-        assert "imwrite" not in Path(module.__file__).read_text()
+        text = Path(module.__file__).read_text()
+        assert not any(w in text for w in ("imwrite", "write_text", "write_bytes", ".unlink", ".tofile", "\"w"))
 
 
-def test_the_whole_loop_with_drawn_hands(tmp_path, monkeypatch):
+def test_the_whole_loop_with_drawn_hands(tmp_path, monkeypatch, capsys):
     from tests.test_two_hands import OPEN, SHUT, _hand
 
     script = [(OPEN, OPEN)] * 14 + [(OPEN, SHUT)] * 12 + [(OPEN, OPEN)] * 8
@@ -319,7 +460,7 @@ def test_the_whole_loop_with_drawn_hands(tmp_path, monkeypatch):
     monkeypatch.setattr(HoloRenderer, "poll_key", lambda self: -1)
     code = loop.run_loop(
         0, mirror_preview=True, gesture_debug=False, headless=False, hud=False, source_kind="frames",
-        source_path=str(tmp_path), two_hands=True, holo=True,
+        source_path=str(tmp_path), two_hands=True, holo=True, desk_folder=tmp_path / "mine",
     )
     assert code == 0 and seen[0] is None and seen[-1] is None
     assert any(h is not None and h.name == SOLID for h in seen)

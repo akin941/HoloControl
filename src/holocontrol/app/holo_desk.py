@@ -16,6 +16,7 @@ from holocontrol.gestures.two_hands import DOWN, LEFT, RIGHT, UP, GripFrame
 from holocontrol.gestures.types import Action
 
 CLOCK, SOLID, RADAR, HANDS = "CLOCK", "MODEL", "RADAR", "HANDS"
+NOTES, PICTURE = "NOTES", "PICTURE"
 SHAPES = ("REACTOR", "GLOBE", "CUBE")
 
 _SHELF_Y, _SHELF_W, _SHELF_H, _SHELF_GAP = 0.885, 0.11, 0.065, 0.02
@@ -65,12 +66,17 @@ class HoloDesk(VirtualDesk):
         super().__init__([
             VirtualWindow(CLOCK, 0.05, 0.12, 0.24, 0.28),
             VirtualWindow(RADAR, 0.70, 0.12, 0.25, 0.46),
-            VirtualWindow(HANDS, 0.05, 0.50, 0.22, 0.30),
+            VirtualWindow(NOTES, 0.05, 0.45, 0.24, 0.38),
             VirtualWindow(SOLID, 0.34, 0.16, 0.32, 0.56),
         ])
-        self.names = (CLOCK, SOLID, RADAR, HANDS)
+        self.names = (CLOCK, NOTES, PICTURE, SOLID, RADAR, HANDS)
         """In the order of the shelf."""
-        self.away: dict[str, VirtualWindow] = {}
+        self.away: dict[str, VirtualWindow] = {
+            PICTURE: VirtualWindow(PICTURE, 0.31, 0.12, 0.38, 0.52),
+            HANDS: VirtualWindow(HANDS, 0.70, 0.60, 0.25, 0.24),
+        }
+        self.pages = {NOTES: 0, PICTURE: 0}
+        """How often each was pressed: which page or picture it shows."""
         self._leaving: dict[str, Rect] = {}
         """Panels on their way to the shelf, and where they were."""
         self.solid, self.stopwatch = Solid(), Stopwatch()
@@ -132,6 +138,10 @@ class HoloDesk(VirtualDesk):
             self.solid.shape = (self.solid.shape + 1) % len(SHAPES)
         elif top.name == CLOCK:
             self.stopwatch.press(t)
+        elif top.name in self.pages:
+            # Its left third goes back.
+            back = at[0] < top.x + top.w / 3.0
+            self.pages[top.name] = max(0, self.pages[top.name] - 1) if back else self.pages[top.name] + 1
 
     def _press_shelf(self, name: str) -> None:
         """Brings it out, or to the front, or puts it away if it is in front already."""

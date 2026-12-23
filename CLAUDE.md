@@ -90,11 +90,13 @@ src/holocontrol/
                      fire watch
     outputs.py       RealOutput: dry-run / real cursor / left+right button / scroll; emergency-up guards
     virtual_windows.py, holo_desk.py  pure: windows and the holographic desktop that exist only in the preview
+    desk_files.py    the owner's notes and pictures for it: one folder, only read
     headless.py      T21: pure status-line formatting + the stop-signal handler
     calibration_cli.py  pinch, pose & cursor calibration CLIs
   vision/            camera (latest-frame thread), hand/face MediaPipe wrappers, landmarks, model_store
                      (table of pinned models), object_detector.py, fire_classifier.py (+ fire_head.npz, trained by scripts/train_fire_head.py), depth_estimator.py, depth_process.py, perception.py (Protocol), renderer.py (headless seam),
-                     debug_view (OpenCV overlay), holo_view (draws the holographic desktop)
+                     debug_view (OpenCV overlay), holo_view (draws the holographic desktop),
+                     letters (text in any language)
   gestures/          geometry (features), detector (pose scores), state_machine (pinch FSMs + per-hand
                      tracker, N-channel mutual exclusion for index/middle/ring), two_hands (pure: helper takes a
                      window, lead carries it, both stretch it), calibration

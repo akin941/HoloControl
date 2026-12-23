@@ -277,7 +277,9 @@ Panels of light in a dark room, for the same gestures: take one with a pinch of 
 hand, carry, stretch or throw it. Pinch with the right hand to press: the clock is a
 stopwatch, the model changes its shape. Throw the model sideways and it spins; hold it with
 both hands and turn them like a wheel. Thrown down, a panel goes back to its place, and once
-more, to the shelf. Keys: `c` camera picture behind it, `f` full screen, `q` quit. It is
+more, to the shelf. Your own notes (`.txt`, `.md`) and pictures (`.jpg`, `.png`) go into one
+folder, `--desk FOLDER`; they are only read. Press a note or picture to turn to the next,
+its left third to go back. Keys: `c` camera picture behind it, `f` full screen, `q` quit. It is
 drawn by HoloControl alone and touches neither your mouse nor your windows.
 
 ### Two hands with real windows

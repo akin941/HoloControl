@@ -21,6 +21,9 @@ gestures, and the seed of an interface that needs no other program's windows.
 4. **The gestures are those of `--two-hands`,** with one new one: both hands turn what they
    hold like a wheel, after the first 8 degrees.
 5. **Nothing gets lost.** A panel is either in the air or on the shelf.
+6. **The owner's files are only read,** from one folder (`--desk`, or `desk` in
+   `~/Library/Application Support/HoloControl`), and only those directly in it. Nothing of
+   them is written, logged, traced or sent.
 
 ## What is on it
 
@@ -29,6 +32,8 @@ gestures, and the seed of an interface that needs no other program's windows.
 | CLOCK | time, date | stopwatch: start, stop, back to nothing | fills that half | back, then to the shelf |
 | MODEL | a solid of lines, turning slowly | the next shape | **spins** | the same |
 | RADAR | whom and what `--environment` recognizes, where, and how far with `--spatial` | – | fills that half | the same |
+| NOTES | the owner's `.txt` and `.md` files, page by page | next page; its left third: back | fills that half | the same |
+| PICTURE | their `.jpg`, `.png` ... pictures | next picture; its left third: back | fills that half | the same |
 | HANDS | what the hands are taken for | – | fills that half | the same |
 
 The shelf at the bottom has a place for each: a press brings a panel out or to the front,
@@ -38,24 +43,26 @@ and puts it away if it was in front.
 
 - `gestures/two_hands.py`: `GripFrame.turn`.
 - `app/holo_desk.py` (pure): a `VirtualDesk` with a shelf, a solid and a stopwatch.
+- `app/desk_files.py`: the folder. `vision/letters.py`: any language's letters, with Pillow
+  and DejaVu Sans, which were installed already.
 - `vision/holo_view.py`: draws it, behind the same renderer seam as the debug view, so the
   frame loop does not change.
 
 ## Approaches
 
-1. **Drawn with OpenCV (chosen).** Already there, no new dependency, 17 ms a picture on a
-   shared cloud computer. The depth is a trick: panels at the sides lean towards you.
+1. **Drawn with OpenCV (chosen).** Already there, no new dependency, about 20 ms a picture
+   on a shared cloud computer. The depth is a trick: panels at the sides lean towards you.
 2. **A 3D engine or the browser.** Real light and depth, but a new dependency, and the
    hands would have to travel to another process. The next step if the owner likes it.
 
 ## Known limits
 
 - Only tried with drawn hands. The numbers for turning are guesses.
-- Text is what OpenCV can write: plain letters without Turkish ones.
+- HEIC pictures, as an iPhone makes them, cannot be read; the panel says so.
+- Notes cannot be written with the hands.
 - The RADAR knows left and right only as wide as the picture is, and near and far only
   after `--distance-calibrate`.
 
 ## Not yet
 
-Panels with something of the owner's own in them (notes, music, a picture), real depth,
-moving with the head, several desks.
+Real depth, moving with the head, music, several desks.

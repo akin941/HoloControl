@@ -15,13 +15,13 @@ import cv2
 import numpy as np
 
 from holocontrol import config
-from holocontrol.app.holo_desk import CLOCK, HANDS, RADAR, SHAPES, SOLID, HoloDesk
+from holocontrol.app.desk_files import DeskFiles
+from holocontrol.app.holo_desk import CLOCK, HANDS, NOTES, PICTURE, RADAR, SHAPES, SOLID, HoloDesk
 from holocontrol.app.virtual_windows import VirtualWindow
 from holocontrol.gestures.two_hands import STRETCH, GripFrame
 from holocontrol.vision.landmarks import HAND_CONNECTIONS, INDEX_FINGER_TIP, THUMB_TIP, Hand
+from holocontrol.vision.letters import Color, width, wrapped, write
 
-_FONT = cv2.FONT_HERSHEY_SIMPLEX
-Color = tuple[int, int, int]
 # BGR
 _ICE: Color = (255, 214, 120)
 _BRIGHT: Color = (255, 245, 215)
@@ -36,11 +36,13 @@ _OUTCOME_SHOWN_FRAMES = 25
 
 
 class HoloView:
-    def __init__(self, desk: HoloDesk) -> None:
-        self._desk = desk
+    def __init__(self, desk: HoloDesk, files: DeskFiles | None = None) -> None:
+        self._desk, self._files = desk, files
         self.width, self.height = config.HOLO_SIZE
         self._room = _room(self.width, self.height)
         self.show_camera = False
+        self._small: tuple[np.ndarray, tuple[int, int], np.ndarray] | None = None
+        """The picture as it was last drawn."""
         self._outcome, self._outcome_frames = "", 0
 
     def draw(
@@ -62,6 +64,8 @@ class HoloView:
             grey = cv2.cvtColor(picture, cv2.COLOR_BGR2GRAY)
             cv2.addWeighted(out, 1.0, cv2.merge([grey, grey // 2, grey // 4]), 0.35, 0.0, dst=out)
         light = np.zeros_like(out)
+        if self._files is not None:
+            self._files.look(self._desk.time)
         desk, t = self._desk, self._desk.time
         for one in desk.windows:
             content = self._content(one, readings, fps, now or datetime.now(), t, more)
@@ -117,27 +121,32 @@ class HoloView:
         more: Mapping[str, Any],
     ) -> np.ndarray:
         w, h = max(40, round(one.w * self.width)), max(30, round(one.h * self.height))
-        pane = np.full((h, w, 3), _GLASS, dtype=np.uint8)
-        pane[:_TITLE] = (74, 54, 26)
-        _write(pane, one.name, (12, 21), 0.5, _BRIGHT)
+        pane = np.empty((h, w, 3), dtype=np.uint8)
+        cv2.rectangle(pane, (0, 0), (w, h), _GLASS, -1)  # much faster than numpy.full
+        cv2.rectangle(pane, (0, 0), (w, _TITLE - 1), (74, 54, 26), -1)
+        write(pane, one.name, (12, 21), 15, _BRIGHT)
         if one.name == CLOCK:
             self._clock(pane, now, t)
         elif one.name == SOLID:
             self._solid(pane)
         elif one.name == RADAR:
             _radar(pane, more)
+        elif one.name == NOTES:
+            self._notes(pane)
+        elif one.name == PICTURE:
+            self._picture(pane)
         elif one.name == HANDS:
             _hand_state(pane, readings, fps, more)
         return pane
 
     def _clock(self, pane: np.ndarray, now: datetime, t: float) -> None:
         h, w = pane.shape[:2]
-        _centred(pane, now.strftime("%H:%M"), (_TITLE + h) // 2 - 4, w * 0.72, _BRIGHT, 2)
-        _centred(pane, now.strftime("%a %d %b %Y").upper(), (_TITLE + h) // 2 + h // 9, w * 0.55, _ICE, 1)
+        _centred(pane, now.strftime("%H:%M"), (_TITLE + h) // 2 - 4, w * 0.72, _BRIGHT)
+        _centred(pane, now.strftime("%a %d %b %Y").upper(), (_TITLE + h) // 2 + h // 9, w * 0.55, _ICE)
         seconds = self._desk.stopwatch.seconds(t)
         if seconds > 0.0:
             text = f"{int(seconds // 60):02d}:{seconds % 60:04.1f}"
-            _centred(pane, text, h - h // 12, w * 0.32, _WARM, 1)
+            _centred(pane, text, h - h // 12, w * 0.32, _WARM)
 
     def _solid(self, pane: np.ndarray) -> None:
         h, w = pane.shape[:2]
@@ -160,7 +169,58 @@ class HoloView:
             share = float(np.clip(0.62 - 0.38 * depth[i], 0.2, 1.0))
             color = tuple(int(v * share) for v in _ICE)
             cv2.line(pane, _at(flat[a]), _at(flat[b]), color, 1 if share < 0.75 else 2, cv2.LINE_AA)
-        _write(pane, SHAPES[solid.shape], (12, h - 12), 0.42, _DIM)
+        write(pane, SHAPES[solid.shape], (12, h - 12), 12, _DIM)
+
+    def _notes(self, pane: np.ndarray) -> None:
+        """Every note in pages as long as the panel; a press turns them."""
+        h, w = pane.shape[:2]
+        notes = self._files.notes() if self._files is not None else []
+        if not notes:
+            self._empty(pane, "Put .txt files here:")
+            return
+        size = max(12, min(22, h // 16))
+        step = round(size * 1.45)
+        fit, wide = max(1, (h - _TITLE - 34) // step), max(20, w - 28)
+        pages = []
+        for name, text in notes:
+            lines = wrapped(text, size, wide)
+            pages += [(name, lines[i : i + fit]) for i in range(0, max(1, len(lines)), fit)]
+        at = self._desk.pages[NOTES] % len(pages)
+        name, lines = pages[at]
+        for i, line in enumerate(lines):
+            title = line.startswith("#")
+            write(pane, line.lstrip("# ") if title else line, (14, _TITLE + 12 + size + step * i), size,
+                  _BRIGHT if title else _ICE)
+        _foot(pane, name, at, len(pages))
+
+    def _picture(self, pane: np.ndarray) -> None:
+        h, w = pane.shape[:2]
+        found = self._files.picture(self._desk.pages[PICTURE]) if self._files is not None else None
+        if found is None:
+            self._empty(pane, "Put .jpg or .png files here:")
+            return
+        name, picture, at, many = found
+        room = (max(1, w - 16), max(1, h - _TITLE - 34))
+        if picture is None:
+            _centred(pane, "this one cannot be read", (_TITLE + h) // 2, w * 0.7, _WARM)
+        else:
+            share = min(room[0] / picture.shape[1], room[1] / picture.shape[0])
+            size = (max(1, int(picture.shape[1] * share)), max(1, int(picture.shape[0] * share)))
+            x, y = (w - size[0]) // 2, _TITLE + 6 + (room[1] - size[1]) // 2
+            if self._small is None or self._small[0] is not picture or self._small[1] != size:
+                how = cv2.INTER_AREA if share < 1.0 else cv2.INTER_LINEAR
+                self._small = (picture, size, cv2.resize(picture, size, interpolation=how))
+            small = self._small[2]
+            part = pane[y : y + size[1], x : x + size[0]]
+            part[:] = small[: part.shape[0], : part.shape[1]]
+        _foot(pane, name, at, many)
+
+    def _empty(self, pane: np.ndarray, what: str) -> None:
+        lines = [what, *(wrapped(str(self._files.folder), 11, pane.shape[1] - 28) if self._files else [])]
+        if self._files is not None and self._files.unreadable:
+            lines += ["", f"{self._files.unreadable} HEIC pictures cannot be read: save them as JPEG."]
+        for i, line in enumerate(lines):
+            write(pane, line, (14, _TITLE + 28 + 18 * i), 12 if i == 0 else 11, _ICE if i == 0 else _DIM)
 
     # -- what lies on top --------------------------------------------------
 
@@ -175,8 +235,8 @@ class HoloView:
             cv2.rectangle(light, a, b, _DIM, 1, cv2.LINE_AA)
             if here:
                 cv2.line(light, (a[0] + 8, b[1]), (b[0] - 8, b[1]), _ICE, 2, cv2.LINE_AA)
-            wide = cv2.getTextSize(name, _FONT, 0.45, 1)[0][0]
-            _write(out, name, ((a[0] + b[0] - wide) // 2, (a[1] + b[1]) // 2 + 5), 0.45,
+            wide = width(name, 13)
+            write(out, name, ((a[0] + b[0] - wide) // 2, (a[1] + b[1]) // 2 + 5), 13,
                    _BRIGHT if here else _DIM)
 
     def _hands(self, light: np.ndarray, hands: list[Hand], grip: GripFrame | None) -> None:
@@ -203,11 +263,11 @@ class HoloView:
     def _words(self, out: np.ndarray, grip: GripFrame | None, more: Mapping[str, Any]) -> None:
         x = 20
         for text, color in _watching(more):
-            _write(out, text, (x, 24), 0.45, color)
-            x += cv2.getTextSize(text, _FONT, 0.45, 1)[0][0] + 24
+            write(out, text, (x, 24), 13, color)
+            x += width(text, 13) + 24
         for i, (text, warning) in enumerate(more.get("fire_lines") or ()):
             if warning:
-                _centred(out, f"{text}  (a hint, not an alarm)", 60 + 34 * i, self.width * 0.6, _ALARM, 2)
+                _centred(out, f"{text}  (a hint, not an alarm)", 60 + 34 * i, self.width * 0.6, _ALARM)
         if grip is not None and grip.outcome:
             self._outcome, self._outcome_frames = grip.outcome, _OUTCOME_SHOWN_FRAMES
         note = str(more.get("grip_note") or "")
@@ -221,15 +281,15 @@ class HoloView:
                 note = "carry it; swing and let go to throw; pinch both to stretch and turn"
             else:
                 note = "pinch the other hand to take a panel; pinch this one to press"
-        wide = cv2.getTextSize(note, _FONT, 0.45, 1)[0][0]
-        _write(out, note, ((self.width - wide) // 2, self.height - 8), 0.45, _ICE)
+        wide = width(note, 13)
+        write(out, note, ((self.width - wide) // 2, self.height - 8), 13, _ICE)
 
 
 class HoloRenderer:
     """The renderer seam (``vision/renderer.py``) for the holographic desktop."""
 
-    def __init__(self, desk: HoloDesk) -> None:
-        self._view = HoloView(desk)
+    def __init__(self, desk: HoloDesk, files: DeskFiles | None = None) -> None:
+        self._view = HoloView(desk, files)
         self._last: np.ndarray | None = None
         self._open = self._full = False
 
@@ -249,7 +309,7 @@ class HoloRenderer:
             return
         height, width = self._last.shape[:2]
         cv2.rectangle(self._last, (0, height // 2 - 30), (width, height // 2 + 30), (0, 0, 160), -1)
-        _centred(self._last, text, height // 2 + 10, width * 0.7, (255, 255, 255), 2)
+        _centred(self._last, text, height // 2 + 10, width * 0.7, (255, 255, 255))
         cv2.imshow(config.HOLO_WINDOW_NAME, self._last)
 
     def poll_key(self) -> int:
@@ -284,7 +344,7 @@ def _radar(pane: np.ndarray, more: Mapping[str, Any]) -> None:
         r = round(reach * _share(metres))
         cv2.ellipse(pane, eye, (r, r), 0, -90 - half, -90 + half, _DIM, 1, cv2.LINE_AA)
         a = math.radians(half)
-        _write(pane, f"{metres:g}", (round(eye[0] + r * math.sin(a)) + 4, round(eye[1] - r * math.cos(a)) + 4), 0.34, _DIM)
+        write(pane, f"{metres:g}", (round(eye[0] + r * math.sin(a)) + 4, round(eye[1] - r * math.cos(a)) + 4), 10, _DIM)
     for a in (-half, half):
         end = (eye[0] + reach * math.sin(math.radians(a)), eye[1] - reach * math.cos(math.radians(a)))
         cv2.line(pane, eye, _at(end), _DIM, 1, cv2.LINE_AA)
@@ -297,9 +357,9 @@ def _radar(pane: np.ndarray, more: Mapping[str, Any]) -> None:
         color = _WARM if one.group in ("person", "animal") else _ICE
         cv2.circle(pane, at, 6, color, -1 if known is not None else 1, cv2.LINE_AA)
         far = f" {known:.1f} m" if known is not None else ""
-        _write(pane, f"{one.label}{far}", (min(at[0] + 10, w - 90), at[1] + 4), 0.38, color)
+        write(pane, f"{one.label}{far}", (min(at[0] + 10, w - 90), at[1] + 4), 11, color)
     for i, text in enumerate(lines):
-        _write(pane, text[:44], (12, foot + 14 + 18 * i), 0.38, _ICE)
+        write(pane, text[:44], (12, foot + 14 + 18 * i), 11, _ICE)
 
 
 _RINGS = (1.0, 2.0, 4.0, 8.0)
@@ -308,6 +368,13 @@ _RINGS = (1.0, 2.0, 4.0, 8.0)
 def _share(metres: float) -> float:
     """Near things matter more, so they get more room."""
     return min(1.0, math.log1p(max(0.0, metres)) / math.log1p(_RINGS[-1]))
+
+
+def _foot(pane: np.ndarray, name: str, at: int, many: int) -> None:
+    h, w = pane.shape[:2]
+    count = f"{at + 1} / {many}"
+    write(pane, name[:40], (14, h - 10), 11, _DIM)
+    write(pane, count, (w - 14 - width(count, 11), h - 10), 11, _DIM)
 
 
 def _hand_state(
@@ -321,7 +388,7 @@ def _hand_state(
     lines.append((f"grip  {grip.state if grip is not None else 'IDLE'}", _ICE))
     lines.append((f"{fps:.0f} pictures a second", _DIM))
     for i, (text, color) in enumerate(lines):
-        _write(pane, text, (12, _TITLE + 26 + 24 * i), 0.42, color)
+        write(pane, text, (12, _TITLE + 26 + 24 * i), 12, color)
 
 
 def _watching(more: Mapping[str, Any]) -> list[tuple[str, Color]]:
@@ -372,18 +439,10 @@ def _at(point: Any) -> tuple[int, int]:
     return round(float(point[0])), round(float(point[1]))
 
 
-def _write(image: np.ndarray, text: str, at: tuple[int, int], size: float, color: Color) -> None:
-    cv2.putText(image, text, at, _FONT, size, color, 1, cv2.LINE_AA)
-
-
-def _centred(
-    image: np.ndarray, text: str, y: int, wide: float, color: Color, thick: int
-) -> None:
+def _centred(image: np.ndarray, text: str, y: int, wide: float, color: Color) -> None:
     """``wide``: pixels it may take."""
-    size = wide / max(1, cv2.getTextSize(text, _FONT, 1.0, thick)[0][0])
-    size = min(size, 2.6)
-    got = cv2.getTextSize(text, _FONT, size, thick)[0][0]
-    cv2.putText(image, text, ((image.shape[1] - got) // 2, y), _FONT, size, color, thick, cv2.LINE_AA)
+    size = min(90, max(8, int(100.0 * wide / max(1, width(text, 100)))))
+    write(image, text, ((image.shape[1] - width(text, size)) // 2, y), size, color)
 
 
 # -- shapes: points within one unit of the middle, and which are joined ----------------

@@ -220,6 +220,15 @@ def main(argv: list[str] | None = None) -> int:
         "c shows the camera's picture behind it, f fills the screen, q quits.",
     )
     parser.add_argument(
+        "--desk",
+        type=str,
+        default=None,
+        metavar="FOLDER",
+        help="with --holo: the folder with your notes (.txt, .md) and pictures (.jpg, "
+        ".png) for the NOTES and PICTURE panels. Only read, never changed. Default: "
+        "the folder 'desk' in ~/Library/Application Support/HoloControl.",
+    )
+    parser.add_argument(
         "--real-windows",
         action="store_true",
         help="with --two-hands: move REAL windows of other apps. Needs --real-cursor "
@@ -660,6 +669,12 @@ def main(argv: list[str] | None = None) -> int:
             )
             sys.exit(2)
 
+    if args.desk is not None and not args.holo:
+        print("error: --desk needs --holo.", file=sys.stderr)
+        sys.exit(2)
+    if args.desk is not None and not Path(args.desk).expanduser().is_dir():
+        print(f"error: --desk: there is no folder {args.desk}", file=sys.stderr)
+        sys.exit(2)
     if args.holo:
         if args.real_cursor or args.headless or args.gesture_bench:
             print(
@@ -729,6 +744,7 @@ def main(argv: list[str] | None = None) -> int:
             two_hands=args.two_hands,
             real_windows=args.real_windows,
             holo=args.holo,
+            desk_folder=Path(args.desk).expanduser() if args.desk is not None else None,
             rig=rig,
             gesture_bench=args.gesture_bench,
         )

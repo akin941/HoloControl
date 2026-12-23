@@ -7,6 +7,7 @@ because it is a downloaded artifact rather than user data.
 
 from __future__ import annotations
 
+import contextlib
 import os
 from pathlib import Path
 
@@ -37,6 +38,15 @@ def control_token_path() -> Path:
 def distance_calibration_path() -> Path:
     """One correction number per camera (spatial/calibration.py)."""
     return support_dir() / "distance_calibration.json"
+
+
+def default_desk_folder() -> Path:
+    """Notes and pictures for the holographic desktop, unless ``--desk`` names another
+    folder. Made if it is not there, so that things can be put into it."""
+    folder = support_dir() / "desk"
+    with contextlib.suppress(OSError):
+        folder.mkdir(parents=True, exist_ok=True)
+    return folder
 
 
 def ensure_dirs() -> None:

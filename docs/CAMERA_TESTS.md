@@ -79,6 +79,8 @@ uv run holocontrol --holo --environment --trace ~/holo_desk.jsonl
 - [ ] Press the clock: a stopwatch. Press the model: another shape.
 - [ ] Throw the model sideways: it spins. Hold it with both hands and turn them like a
       wheel: it follows the same way round, and does not turn when you only carry it.
+- [ ] Put a `.txt` and a `.jpg` into a folder and add `--desk FOLDER`: both are there, with
+      Turkish letters; pressing turns the pages.
 - [ ] The radar shows you as `person`, on the side where you are.
 - [ ] It runs smoothly: HANDS says 25 pictures a second or more.
 

@@ -10,7 +10,7 @@ this project uses semantic versioning from 0.2.0 onward.
   recording and says which throwing speed fits you. The preview shows the speed of every
   release.
 - **Holographic desktop** (`--holo`): panels of light in a dark room (clock with
-  stopwatch, a turning model, a radar of what the camera recognizes, the state of your
+  stopwatch, your notes and pictures from one folder, a turning model, a radar of what the camera recognizes, the state of your
   hands), taken, carried, stretched, turned and thrown with two hands. Drawn by this
   program; your mouse, your windows and the camera's picture stay out of it.
 - **Throwing windows** (part of `--two-hands`): let go of a window while the other hand

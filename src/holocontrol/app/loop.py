@@ -15,11 +15,13 @@ import sys
 import threading
 import time
 from collections import deque
+from pathlib import Path
 from typing import NoReturn
 
 import numpy as np
 
 from holocontrol import config
+from holocontrol.app.desk_files import DeskFiles
 from holocontrol.app.headless import (
     format_interaction_diag,
     format_pinch_diag,
@@ -37,7 +39,7 @@ from holocontrol.app.outputs import (
     DryRunScrollOutput,
     RealOutput,
 )
-from holocontrol.app.paths import distance_calibration_path
+from holocontrol.app.paths import default_desk_folder, distance_calibration_path
 from holocontrol.app.session import Session
 from holocontrol.app.virtual_windows import VirtualDesk
 from holocontrol.capabilities import Capability, CapabilitySet
@@ -101,6 +103,7 @@ def run_loop(
     two_hands: bool = False,
     real_windows: bool = False,
     holo: bool = False,
+    desk_folder: Path | None = None,
     rig: Rig | None = None,
 ) -> int:
     """Blocking main loop. Returns a process exit code.
@@ -252,7 +255,14 @@ def run_loop(
     cursor_latency_meter = LatencyMeter(alpha=0.2)
     output_latency_meter = LatencyMeter(alpha=0.2)
     holo_desk = HoloDesk() if holo else None
-    renderer = select_renderer(headless=headless, profile=profile, holo_desk=holo_desk)
+    desk_files = None
+    if holo:
+        folder = desk_folder if desk_folder is not None else default_desk_folder()
+        desk_files = DeskFiles(folder)
+        print(f"HOLOGRAPHIC DESKTOP: notes and pictures from {folder} (only read)")
+    renderer = select_renderer(
+        headless=headless, profile=profile, holo_desk=holo_desk, desk_files=desk_files
+    )
     cursor_targets = TargetPanel()
     cursor_drag = VirtualDragDemo()
     metrics = SessionMetrics()
