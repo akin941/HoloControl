@@ -346,6 +346,8 @@ class RealOutput:
         except Exception:
             self._real_button.disable()
             raise
+        if self._real_button.disabled:
+            self._down.discard("left")  # nothing went out
 
     def release(self, click_state: int) -> None:
         if self._real_button is None:
@@ -353,6 +355,8 @@ class RealOutput:
         if self._capabilities is not None and not self._capabilities.is_enabled(
             Capability.MOUSE_BUTTONS
         ):
+            return
+        if "left" not in self._down:
             return
         try:
             self._real_button.left_up(click_state=click_state)
@@ -376,6 +380,8 @@ class RealOutput:
         except Exception:
             self._real_right_button.disable()
             raise
+        if self._real_right_button.disabled:
+            self._down.discard("right")  # nothing went out
 
     def release_right(self, click_state: int = 1) -> None:
         if self._real_right_button is None:
@@ -383,6 +389,8 @@ class RealOutput:
         if self._capabilities is not None and not self._capabilities.is_enabled(
             Capability.MOUSE_BUTTONS
         ):
+            return
+        if "right" not in self._down:
             return
         try:
             self._real_right_button.right_up(click_state=click_state)
@@ -542,12 +550,12 @@ class RealOutput:
         sequence without a second copy of this method.
         """
         for name, backend, _down_name, up_name in self._button_channels():
-            if not backend.disabled:
-                if name in self._down:
-                    with contextlib.suppress(Exception):
-                        getattr(backend, up_name)(1)
-                        self._down.discard(name)
-                backend.disable()
+            if name in self._down:
+                # Also if it was switched off after a failure: this is the last chance.
+                with contextlib.suppress(Exception):
+                    getattr(backend, up_name)(1)
+                    self._down.discard(name)
+            backend.disable()
             with contextlib.suppress(Exception):
                 backend.close()
         if self._real_cursor is not None:

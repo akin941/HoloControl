@@ -409,3 +409,22 @@ def test_switched_off_during_the_silence_nothing_is_left_to_report():
     session.step([], t + 1.0, 0.03, 0)
     switches.request({Capability.HAND_TRACKING: True})
     assert session.step([_far_hand()], t + 60.0, 0.03, 0).emergency == ""
+
+
+def test_a_button_let_go_between_two_frames_is_told_and_no_drag_goes_on():
+    session, t = _held()
+    assert session.let_go_of_buttons("mouse_buttons disabled")
+    frame = session.step([_closed_hand()], t + 0.03, 0.03, 0, cursor_position=(500.0, 500.0))
+    assert frame.emergency == "mouse_buttons disabled" and frame.button_state == "UP"
+
+
+def test_the_overlay_says_that_the_hand_has_to_open_first():
+    from holocontrol.app.headless import format_interaction_diag
+    from holocontrol.app.metrics import SessionMetrics
+
+    session, t = _held()
+    frame = session.step([_closed_hand()], t + 2.0, 0.03, 0)
+    assert frame.must_open and "OPEN YOUR HAND" in format_interaction_diag(frame, SessionMetrics())[0]
+    for i in range(12):
+        frame = session.step([_far_hand()], t + 2.1 + i / 30.0, 0.03, 0)
+    assert not frame.must_open and "OPEN" not in format_interaction_diag(frame, SessionMetrics())[0]

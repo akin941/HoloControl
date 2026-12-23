@@ -10,6 +10,7 @@ from typing import Any
 
 from holocontrol.app.session import SessionFrame
 from holocontrol.gestures.types import Action
+from holocontrol.platform.button import compute_emergency
 
 VERSION = 1
 _HELD = ("PINCHED", "HOLD", "RELEASING")
@@ -28,17 +29,21 @@ class IntentStream:
         cursor, grip = frame.cursor, frame.grip
         reading = frame.readings.get(cursor.control_hand or "")
         hand = reading is not None and cursor.active
+        # The same rule as for the mouse button, whether or not there is one: the hand is
+        # lost, or another one points now. A mere change of name is neither.
+        gone = compute_emergency(cursor, False)
+        broken = frame.emergency or gone.reason
         out: list[dict[str, Any]] = []
         if hand != self._hand:
             out.append({"type": "hand", "seen": hand})
         # A press belongs to a pinch: whatever takes that away ends it, with or without
         # an orderly release.
         held = reading is not None and reading.pinch_state in _HELD
-        if self._pressed and (frame.action is Action.PINCH_RELEASE or not held or frame.emergency):
-            opened = frame.action is Action.PINCH_RELEASE and not frame.emergency
-            out.append({"type": "release", "why": "opened" if opened else frame.emergency or "lost"})
+        if self._pressed and (frame.action is Action.PINCH_RELEASE or not held or broken):
+            opened = frame.action is Action.PINCH_RELEASE and not broken
+            out.append({"type": "release", "why": "opened" if opened else broken or "lost"})
             self._pressed = False
-        if frame.action is Action.PINCH_START and hand and not frame.emergency:
+        if frame.action is Action.PINCH_START and hand and not broken:
             out.append({"type": "press"})
             self._pressed = True
         if frame.scroll_lines_y or frame.scroll_lines_x:

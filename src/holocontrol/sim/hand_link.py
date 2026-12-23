@@ -56,7 +56,7 @@ class HandLink:
             for line in lines:
                 try:
                     message = json.loads(line)
-                except ValueError:
+                except (ValueError, RecursionError):
                     message = None
                 if isinstance(message, dict):
                     self.steering.hear(message, self._clock())

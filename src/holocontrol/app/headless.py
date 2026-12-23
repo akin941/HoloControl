@@ -112,6 +112,8 @@ def format_interaction_diag(frame: Any, metrics: Any) -> tuple[str, ...]:
     if frame.index_dragging:
         state += " (drag)"
     fist = "  fist" if frame.fist_now else ""
+    if frame.must_open:
+        fist += "  OPEN YOUR HAND ONCE (no pictures came)"
     return (
         f"HAND        {state}{fist}",
         f"CLUTCH      n {metrics.clutches}  freeze {_p50(metrics.clutch_latency_ms)}",

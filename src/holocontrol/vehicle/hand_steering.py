@@ -44,7 +44,7 @@ class HandSteering:
             return
         try:
             x, y = float(message["x"]), float(message["y"])
-        except (KeyError, TypeError, ValueError):
+        except (KeyError, TypeError, ValueError, OverflowError):
             x = y = math.nan
         if not (math.isfinite(x) and math.isfinite(y)):
             self._drop()

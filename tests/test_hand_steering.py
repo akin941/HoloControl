@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import ast
 import math
+import threading
 from pathlib import Path
 
 import numpy as np
@@ -143,6 +144,14 @@ def test_nonsense_and_a_lost_connection_stop_it(tmp_path):
         link.wish(0.0)
     door._listeners[0].send(b"\n")
     go()
+    for nonsense in (b"[" * 40_000 + b"\n", b'{"type":"state","pressed":true,"x":1' + b"0" * 400 + b',"y":0}\n'):
+        door._listeners[0].setblocking(True)
+        thread = threading.Thread(target=door._listeners[0].sendall, args=(nonsense,))
+        thread.start()
+        while thread.is_alive():
+            link.wish(0.0)
+        assert link.wish(0.0) == STOP
+        go()
     door.close()
     assert link.wish(0.0) == STOP
 

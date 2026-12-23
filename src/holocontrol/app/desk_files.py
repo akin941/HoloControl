@@ -129,7 +129,7 @@ class DeskFiles:
             with os.scandir(self.folder) as entries:
                 found = [
                     Path(e.path) for e in itertools.islice(entries, _MOST_ENTRIES)
-                    if not e.name.startswith(".") and e.is_file()
+                    if not e.name.startswith(".") and _is_file(e)
                 ]
         except OSError:
             found = []
@@ -164,6 +164,13 @@ class DeskFiles:
             return
         if self._read is None or self._read[:2] != (path, changed):
             self._read = (path, changed, _read(path))
+
+
+def _is_file(entry: os.DirEntry[str]) -> bool:
+    try:
+        return entry.is_file()
+    except OSError:  # a link that points at itself, say
+        return False
 
 
 def _whole(text: str) -> str:

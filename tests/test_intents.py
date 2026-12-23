@@ -86,12 +86,49 @@ def test_a_button_is_never_pressed_without_the_programs_being_told():
         assert ("press" in told) == (frame.button_event == "LEFT_DOWN")
 
 
+@pytest.mark.parametrize("button", [False, True])
+@pytest.mark.parametrize("left_closes_after", [-8, 0, 1, 2, 3, 4, 6, 9])
+def test_when_the_pointing_hand_is_gone_the_other_one_does_not_go_on(button, left_closes_after):
+    """Without a real button nobody else notices. A vehicle would drive on."""
+    stage = Stage()
+    if not button:
+        stage.session._button = stage.session._clicks = None
+    left_shut = 0
+    for i in range(70):
+        gone = i >= 30
+        right = [] if gone else [_hand("RIGHT", SHUT if i >= 14 else OPEN, R)]
+        shut = i >= 30 + left_closes_after
+        left_shut += shut
+        stage.step([*right, _hand("LEFT", SHUT if shut else OPEN, L)])
+    stream, told = IntentStream(), []
+    for i, frame in enumerate(stage.frames):
+        told += [(i, m) for m in stream.messages(frame)]
+    kinds = [(i, m["type"]) for i, m in told if m["type"] in ("press", "release")]
+    assert kinds[0][1] == "press" and kinds[0][0] < 30 and kinds[1][1] == "release" and kinds[1][0] < 40
+    assert [k for _, k in kinds] == ["press", "release"] * (len(kinds) // 2) + ["press"] * (len(kinds) % 2)
+    if left_closes_after <= 0:
+        assert not told[-1][1]["pressed"] and len(kinds) == 2
+
+
+def test_a_grip_that_a_silence_ended_does_not_go_on_by_itself():
+    stage = Stage()
+    stage.run(8, (OPEN, R), (OPEN, L))
+    stage.run(8, (OPEN, R), (SHUT, L))
+    assert stage.frames[-1].grip.holding
+    stage.t += 2.0
+    stage.run(20, (OPEN, R), (SHUT, L))
+    assert not any(f.grip.holding for f in stage.frames[-20:])
+    stage.run(8, (OPEN, R), (OPEN, L))
+    stage.run(8, (OPEN, R), (SHUT, L))
+    assert stage.frames[-1].grip.holding
+
+
 def test_the_document_names_every_message_and_the_code_knows_nothing_private():
     text = Path("docs/PROTOCOL.md").read_text()
     code = Path(intents.__file__).read_text()
     for kind in set(re.findall(r'"type": "(\w+)"', code)):
         assert f"| `{kind}` |" in text
-    assert not re.search(r"\.face|environment|points|landmark(?!s\.)", code.split('"""', 2)[2])
+    assert not re.search(r"\.face|environment|\.points|landmark", code.split('"""', 2)[2])
 
 
 # -- the door ----------------------------------------------------------------------------
@@ -118,6 +155,38 @@ def test_only_this_user_can_open_it_and_everybody_hears_the_same(tmp_path):
         assert one.recv(1000) == b'{"type":"hello"}\n{"type":"state","n":1}\n'
     door.close()
     assert listeners[0].recv(10) == b"" and not path.exists()
+
+
+def test_the_folder_it_makes_can_be_entered(tmp_path):
+    door = IntentSocket(tmp_path / "a" / "b" / "i.sock", {})
+    for folder in (tmp_path / "a", tmp_path / "a" / "b"):
+        assert stat.S_IMODE(folder.stat().st_mode) & 0o700 == 0o700
+    door.close()
+    (tmp_path / "file").write_text("x")
+    with pytest.raises(IntentSocketError):
+        IntentSocket(tmp_path / "file" / "i.sock", {})
+
+
+def test_who_does_not_listen_is_cut_off_within_a_second_or_two(tmp_path):
+    door, stage = IntentSocket(tmp_path / "i.sock", {"type": "hello"}), Stage()
+    _listen_ = _listen(door.path)
+    stage.run(200, (OPEN, R))
+    stream = IntentStream()
+    for heard, frame in enumerate(stage.frames):
+        door.publish(stream.messages(frame))
+        if heard and not door.listeners:
+            break
+    assert heard < 60
+    _listen_.close()
+    door.close()
+
+
+def test_only_its_own_socket_is_taken_away(tmp_path):
+    door = IntentSocket(tmp_path / "i.sock", {})
+    door.path.unlink()
+    door.path.write_text("mine")
+    door.close()
+    assert (tmp_path / "i.sock").read_text() == "mine"
 
 
 def test_a_slow_listener_is_cut_off_and_holds_up_nobody(tmp_path):

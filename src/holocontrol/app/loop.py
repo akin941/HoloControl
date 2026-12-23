@@ -661,6 +661,7 @@ def run_loop(
                 for c in report.applied
             ):
                 real_output.on_capability_revoked(Capability.MOUSE_BUTTONS)
+                session.let_go_of_buttons("mouse_buttons disabled")
             control_bridge.complete(req.id, capability_report_to_dict(report))
             log_event(
                 "capability", "capability change applied",
@@ -1393,6 +1394,7 @@ def run_loop(
         if window_mover is not None:
             window_mover.close()
         if intent_socket is not None:
+            intent_socket.publish(intent_stream.silence(time.monotonic()))
             intent_socket.close()
         if trace_writer is not None:
             trace_writer.close()

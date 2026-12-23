@@ -332,6 +332,7 @@ def test_words_are_broken_to_fit_and_none_is_lost():
 
 
 def test_only_notes_and_pictures_directly_in_the_folder_count(tmp_path):
+    (tmp_path / "loop.txt").symlink_to(tmp_path / "loop.txt")
     (tmp_path / "inner").mkdir()
     (tmp_path / "inner" / "x.txt").write_text("no")
     for name in (".hidden.txt", "a.pdf", "b.HEIC"):

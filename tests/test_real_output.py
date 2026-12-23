@@ -8,7 +8,10 @@ live loop and replay.
 
 from __future__ import annotations
 
+import contextlib
 from dataclasses import dataclass, field
+
+import pytest
 
 from holocontrol.app.outputs import DryRunButtonOutput, DryRunCursorOutput, RealOutput
 from holocontrol.capabilities import Capability
@@ -284,3 +287,80 @@ def test_revoking_and_restoring_mouse_buttons_restores_clicks():
     caps.request({Capability.MOUSE_BUTTONS: True}, confirmed=True)
     real.apply(_FrameStub(button_event="LEFT_DOWN"), real_frame=None)
     assert log.count("down") == 1
+
+
+def _quartz(fails):
+    """``fails``: which calls go wrong, and how: ``None`` for no event, else an error."""
+    posted = []
+
+    def make(source, kind, point, button):
+        return None if fails.get(kind, 0) is None else kind
+
+    def post(tap, event):
+        posted.append(event)
+        if fails.get(event):
+            raise fails[event]
+
+    names = {n: n for n in (
+        "kCGEventLeftMouseDown", "kCGEventLeftMouseUp", "kCGEventRightMouseDown", "kCGEventRightMouseUp",
+        "kCGMouseButtonLeft", "kCGMouseButtonRight", "kCGMouseEventClickState", "kCGHIDEventTap",
+        "kCGEventSourceStateHIDSystemState",
+    )}
+    point = type("P", (), {"x": 1.0, "y": 1.0})()
+    return type("Q", (), {
+        **names, "CGEventSourceCreate": staticmethod(lambda s: s), "CGEventCreate": staticmethod(lambda s: s),
+        "CGEventGetLocation": staticmethod(lambda e: point), "CGPointMake": staticmethod(lambda x, y: (x, y)),
+        "CGEventCreateMouseEvent": staticmethod(make), "CGEventSetIntegerValueField": staticmethod(lambda *a: None),
+        "CGEventPost": staticmethod(post),
+    }), posted
+
+
+@pytest.mark.parametrize("side", ["Left", "Right"])
+def test_a_button_comes_up_although_its_backend_failed(monkeypatch, side):
+    from holocontrol.platform import macos_cursor
+
+    down, up = f"kCGEvent{side}MouseDown", f"kCGEvent{side}MouseUp"
+    for fails, wanted in (
+        ({down: RuntimeError("after it went out")}, [down, up]),  # and yet it comes up
+        ({down: None}, []),  # nothing went out, so nothing is released
+        ({}, [down, up]),
+    ):
+        quartz, posted = _quartz(fails)
+        monkeypatch.setattr(macos_cursor, "is_macos", lambda: True)
+        monkeypatch.setattr(macos_cursor, "_quartz", lambda q=quartz: q)
+        real = RealOutput(enabled=True, dry_run=False, button_enabled=True)
+        backend = getattr(macos_cursor, f"MacOS{side}ButtonOutput")()
+        real.install(
+            real_cursor=None, real_button=backend if side == "Left" else DryRunButtonOutput(),
+            real_right_button=backend if side == "Right" else None, drag_gate=None,
+        )
+        with contextlib.suppress(RuntimeError):
+            real.press(1) if side == "Left" else real.press_right()
+        real.force_release_all()
+        real.close()
+        assert posted == wanted, fails
+
+
+def test_an_up_that_could_not_be_made_is_tried_again_at_the_end(monkeypatch):
+    from holocontrol.platform import macos_cursor
+
+    fails = {"kCGEventLeftMouseUp": None}
+    quartz, posted = _quartz(fails)
+    monkeypatch.setattr(macos_cursor, "is_macos", lambda: True)
+    monkeypatch.setattr(macos_cursor, "_quartz", lambda: quartz)
+    real = RealOutput(enabled=True, dry_run=False, button_enabled=True)
+    real.install(real_cursor=None, real_button=macos_cursor.MacOSLeftButtonOutput(), drag_gate=None)
+    real.press(1)
+    with pytest.raises(RuntimeError):
+        real.release(1)
+    del fails["kCGEventLeftMouseUp"]
+    real.close()
+    assert posted == ["kCGEventLeftMouseDown", "kCGEventLeftMouseUp"]
+
+
+def test_switched_off_and_on_between_two_frames_there_is_one_up():
+    real, log = _build()
+    real.press(1)
+    real.on_capability_revoked(Capability.MOUSE_BUTTONS)
+    real.apply(_FrameStub(button_event="LEFT_UP"), real_frame=None)
+    assert log.count("up") == 1

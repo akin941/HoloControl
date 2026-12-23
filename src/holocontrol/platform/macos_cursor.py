@@ -249,8 +249,8 @@ class MacOSRightButtonOutput:
             raise
 
     def right_up(self, click_state: int = 1) -> None:
-        if self._disabled:
-            return
+        # Also when switched off: a button that is down has to come up, and the caller
+        # asks only for one whose DOWN went out.
         x, y = self.current_position_points()
         point = self._Quartz.CGPointMake(x, y)
         event = self._Quartz.CGEventCreateMouseEvent(
@@ -259,7 +259,7 @@ class MacOSRightButtonOutput:
         )
         if event is None:
             self._disabled = True
-            return
+            raise RuntimeError("macOS made no event to release the button with")
         self._Quartz.CGEventSetIntegerValueField(
             event, self._Quartz.kCGMouseEventClickState, int(click_state)
         )
@@ -411,8 +411,8 @@ class MacOSLeftButtonOutput:
             raise
 
     def left_up(self, click_state: int = 1) -> None:
-        if self._disabled:
-            return
+        # Also when switched off: a button that is down has to come up, and the caller
+        # asks only for one whose DOWN went out.
         x, y = self.current_position_points()
         point = self._Quartz.CGPointMake(x, y)
         event = self._Quartz.CGEventCreateMouseEvent(
@@ -421,7 +421,7 @@ class MacOSLeftButtonOutput:
         )
         if event is None:
             self._disabled = True
-            return
+            raise RuntimeError("macOS made no event to release the button with")
         self._Quartz.CGEventSetIntegerValueField(
             event, self._Quartz.kCGMouseEventClickState, int(click_state)
         )

@@ -19,6 +19,7 @@ from typing import Any
 logger = logging.getLogger(__name__)
 
 _MOST_LISTENERS = 8
+_WAITING_BYTES = 4096
 
 
 class IntentSocketError(RuntimeError):
@@ -30,13 +31,18 @@ class IntentSocket:
         self.path = path
         self._hello = _line(hello)
         self._listeners: list[socket.socket] = []
+        try:
+            # Before the umask below, or nobody could enter the folder.
+            path.parent.mkdir(parents=True, exist_ok=True)
+        except OSError as exc:
+            raise IntentSocketError(f"cannot listen at {path}: {exc}") from exc
         _clear(path)
         self._server = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
         # Only for this user from the first moment on, not only after a chmod.
         before = os.umask(0o177)
         try:
-            path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
             self._server.bind(str(path))
+            self._made = _which(path)
         except OSError as exc:
             self._server.close()
             raise IntentSocketError(f"cannot listen at {path}: {exc}") from exc
@@ -60,12 +66,15 @@ class IntentSocket:
                 self._let_go(one)
 
     def _welcome(self) -> None:
-        while True:
+        for _ in range(_MOST_LISTENERS):  # the others next time
             try:
                 one, _ = self._server.accept()
             except OSError:
                 return  # nobody more is waiting
             one.setblocking(False)
+            with contextlib.suppress(OSError):
+                # Little may wait on the way: what is heard late steers wrongly.
+                one.setsockopt(socket.SOL_SOCKET, socket.SO_SNDBUF, _WAITING_BYTES)
             with contextlib.suppress(OSError):
                 one.shutdown(socket.SHUT_RD)  # whoever tries to talk is told at once
             if len(self._listeners) >= _MOST_LISTENERS or not _sent(one, self._hello):
@@ -85,7 +94,13 @@ class IntentSocket:
         self._listeners.clear()
         self._server.close()
         with contextlib.suppress(OSError):
-            self.path.unlink()
+            if _which(self.path) == self._made:  # and not what somebody put there since
+                self.path.unlink()
+
+
+def _which(path: Path) -> tuple[int, int]:
+    about = path.lstat()
+    return about.st_dev, about.st_ino
 
 
 def _line(message: dict[str, Any]) -> bytes:
@@ -106,6 +121,8 @@ def _clear(path: Path) -> None:
         kind = path.lstat().st_mode
     except FileNotFoundError:
         return
+    except OSError as exc:
+        raise IntentSocketError(f"cannot listen at {path}: {exc}") from exc
     if not stat.S_ISSOCK(kind):
         raise IntentSocketError(f"{path} exists and is no socket; it is left alone")
     with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as probe:
@@ -113,7 +130,10 @@ def _clear(path: Path) -> None:
         try:
             probe.connect(str(path))
         except ConnectionRefusedError:
-            path.unlink()  # nobody is behind it any more
+            try:
+                path.unlink()  # nobody is behind it any more
+            except OSError as exc:
+                raise IntentSocketError(f"cannot listen at {path}: {exc}") from exc
             return
         except OSError as exc:
             raise IntentSocketError(f"{path} is in use or not ours: {exc}") from exc

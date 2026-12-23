@@ -32,8 +32,8 @@ uv run holocontrol-sim examples/sim/room.toml --hand
 **Stop when nothing has been heard for 0.3 seconds, and when the connection ends, in
 whatever way.** The
 camera can freeze, the program can crash, and a listener that is too slow is cut off,
-because old news about a hand are worse than none. Everything that begins also ends with a
-message, but only a message that arrives can be obeyed. This is a way to steer, not an
+because old news about a hand are worse than none. Read everything that waits before
+you act, and act on the last `state`. Everything that begins also ends with a message, but only a message that arrives can be obeyed. This is a way to steer, not an
 emergency stop and not a safety function. A real vehicle needs what
 `docs/superpowers/specs/2026-12-22-vehicle-layer-design.md` says.
 

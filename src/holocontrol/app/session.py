@@ -131,6 +131,9 @@ class SessionFrame:
     """What both hands do together (off unless two hands are enabled)."""
     fist_now: bool = False
     """The control hand reads FIST this frame (smoothed or instantaneous)."""
+    must_open: bool = False
+    """No pinch counts before the control hand was seen open once: there was a gap without
+    pictures."""
 
 
 _HELD_PINCH_STATES = ("PINCHED", "HOLD", "RELEASING")
@@ -208,7 +211,7 @@ class Session:
         """When two hands were last really in view."""
         self._last_t = 0.0
         self._stepped_at: float | None = None
-        self._released_unseen = False
+        self._released_unseen = ""
         self._must_open = False
         """After a gap no pinch presses before the control hand was seen open once: nobody
         knows when the fingers closed, or whose they are."""
@@ -243,6 +246,10 @@ class Session:
 
         ``step`` does the same by itself after such a gap, and reports it as an
         emergency, so that a replay, which knows only the frames, decides alike."""
+        return self.let_go_of_buttons("camera silent")
+
+    def let_go_of_buttons(self, why: str) -> bool:
+        """Between two frames. The next one reports it as an emergency."""
         released = False
         if self._button is not None and self._button.is_down:
             _force_release(self._button, self._clicks)
@@ -251,7 +258,8 @@ class Session:
         if self._right_button is not None and self._right_button.is_down:
             _force_release(self._right_button, None)
             released = True
-        self._released_unseen = self._released_unseen or released
+        if released:
+            self._released_unseen = why
         return released
 
     def _clear_bridge(self) -> None:
@@ -364,7 +372,7 @@ class Session:
                 emergency = emergency or "hand_tracking disabled"
             self._clear_bridge()
             self._clear_pinch_travel()
-            self._stepped_at, self._released_unseen = None, False
+            self._stepped_at, self._released_unseen = None, ""
             if self._two_hands is not None:
                 self._names = HandNames()
                 self._two_hands.reset()
@@ -395,8 +403,9 @@ class Session:
             self._must_open = True
             if self._two_hands is not None:
                 self._two_hands.forget_press()
+                self._two_hands.let_go()  # and what they carried
         if self._released_unseen:
-            unseen, self._released_unseen = "camera silent", False
+            unseen, self._released_unseen = self._released_unseen, ""
         self._stepped_at = t
 
         # The index pinch the previous frame judged a drag keeps drag-grade
@@ -723,6 +732,7 @@ class Session:
             down_age_ms=down_age_ms,
             interaction="GRIP" if grip.holding else self._interaction(cursor, index_held),
             grip=grip,
+            must_open=self._must_open,
             index_dragging=self._index_dragging,
             pinch_travel_points=pinch_travel_points,
             right_button_event=right_button_event,
