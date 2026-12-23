@@ -103,9 +103,23 @@ def test_apply_order_snaps_before_pressing():
 
 def test_apply_releases_exactly_once_on_emergency():
     real, log = _build()
+    real.press(1)
     frame = _FrameStub(emergency="hand lost", click_state=1)
-    real.apply(frame, real_frame=None)
+    for _ in range(3):
+        real.apply(frame, real_frame=None)
+    real.force_release(1)
+    real.close()
     assert log.count("up") == 1
+
+
+def test_a_button_that_is_not_down_is_never_released():
+    """An UP nobody owes would end what the owner is dragging with the trackpad."""
+    real, log = _build()
+    real.apply(_FrameStub(emergency="camera silent"), real_frame=None)
+    real.on_capability_revoked(Capability.MOUSE_BUTTONS)
+    real.force_release(1)
+    real.close()
+    assert "up" not in log
 
 
 def test_movement_is_suppressed_when_cursor_move_is_revoked():
@@ -222,6 +236,7 @@ def test_press_and_release_refuse_when_mouse_buttons_capability_is_off():
 
 def test_on_capability_revoked_force_releases_the_button():
     real, log = _build()
+    real.press(1)
     real.on_capability_revoked(Capability.MOUSE_BUTTONS)
     assert "up" in log
 
@@ -237,6 +252,8 @@ def test_an_emergency_release_leaves_the_button_usable():
     used to disable the real button backend for the rest of the session, so
     the next click after re-activation was silently dropped."""
     real, log = _build()
+    real.press(1)
+    log.clear()
     real.apply(_FrameStub(emergency="hand lost"), real_frame=None)
     assert log.count("up") == 1
     assert real._real_button.disabled is False
@@ -248,6 +265,7 @@ def test_a_failing_backend_is_still_disabled_by_an_emergency_release():
     button = _RaisingButton()
     real = RealOutput(enabled=True, dry_run=True, button_enabled=True)
     real.install(real_cursor=_OrderTrackingCursor(_GEOMETRY, []), real_button=button, drag_gate=None)
+    real._down.add("left")
     real.apply(_FrameStub(emergency="hand lost"), real_frame=None)
     assert button.disabled is True
 

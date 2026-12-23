@@ -75,6 +75,9 @@ this project uses semantic versioning from 0.2.0 onward.
   with the keyboard focus instead of the first one.
 - **A held mouse button is released when the camera stops** delivering pictures for
   0.3 seconds. It stayed down until pictures came again.
+  Afterwards nothing is pressed before your hand was seen open once.
+- HoloControl releases only a button it has pressed itself. It used to send a release to be
+  on the safe side, which could have ended something you were dragging by trackpad.
 - **The mouse button could stay down** when the pinching hand vanished beside another
   open one, or opened, leapt and changed its name in the same frame. It is now released
   whenever no pinch belongs to it.

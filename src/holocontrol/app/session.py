@@ -209,6 +209,9 @@ class Session:
         self._last_t = 0.0
         self._stepped_at: float | None = None
         self._released_unseen = False
+        self._must_open = False
+        """After a gap no pinch presses before the control hand was seen open once: nobody
+        knows when the fingers closed, or whose they are."""
         self._last_display_hands: list[Hand] = []
         # The clickState decided at the most recent LEFT_DOWN.  Persistent
         # instance state, not a per-call local: the LEFT_UP that completes
@@ -361,6 +364,7 @@ class Session:
                 emergency = emergency or "hand_tracking disabled"
             self._clear_bridge()
             self._clear_pinch_travel()
+            self._stepped_at, self._released_unseen = None, False
             if self._two_hands is not None:
                 self._names = HandNames()
                 self._two_hands.reset()
@@ -388,6 +392,9 @@ class Session:
         unseen = ""
         if self._stepped_at is not None and t - self._stepped_at > config.CAMERA_SILENT_SECONDS:
             self.camera_silent()
+            self._must_open = True
+            if self._two_hands is not None:
+                self._two_hands.forget_press()
         if self._released_unseen:
             unseen, self._released_unseen = "camera silent", False
         self._stepped_at = t
@@ -463,6 +470,18 @@ class Session:
             action = grip.lead_action
             if grip.holding:
                 middle_action, scroll_pose_active = Action.NONE, False
+
+        if self._must_open:
+            if action is Action.PINCH_START:
+                action = Action.NONE
+            if middle_action is Action.PINCH_START:
+                middle_action = Action.NONE
+            if (
+                reading is not None and not control_bridged
+                and reading.pinch_state not in (*_HELD_PINCH_STATES, "CLOSING")
+                and reading.middle_pinch_state not in (*_HELD_PINCH_STATES, "CLOSING")
+            ):
+                self._must_open = False
 
         # --- Drag-aware release bookkeeping for the control hand's index
         # pinch (read by the engine on the NEXT frame, see above) ---

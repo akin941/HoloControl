@@ -261,7 +261,7 @@ def run_loop(
     desk_files = None
     if holo:
         folder = desk_folder if desk_folder is not None else default_desk_folder()
-        desk_files = DeskFiles(folder)
+        desk_files = DeskFiles(folder, on_thread=True)
         print(f"HOLOGRAPHIC DESKTOP: notes and pictures from {folder} (only read)")
     renderer = select_renderer(
         headless=headless, profile=profile, holo_desk=holo_desk, desk_files=desk_files
@@ -738,6 +738,8 @@ def run_loop(
             if stop_requested.is_set():
                 print("\nstop requested, shutting down")
                 break
+            # Before asking: a picture that comes meanwhile must not look late.
+            now = time.monotonic()
             frame, t, sequence = source.latest()
             if frame is None or sequence == last_sequence:
                 if source.exhausted:
@@ -755,22 +757,17 @@ def run_loop(
                     pass
                 else:
                     time.sleep(0.002)
-                now = time.monotonic()
-                if (
-                    intent_socket is not None
-                    and prev_frame_t is not None
-                    and now - prev_frame_t > config.CAMERA_SILENT_SECONDS
-                ):
-                    intent_socket.publish(intent_stream.silence(now))
                 if (
                     source_kind == "camera"
                     and prev_frame_t is not None
                     and now - prev_frame_t > config.CAMERA_SILENT_SECONDS
-                    and session.camera_silent()
                 ):
-                    real_output.force_release_all()
-                    log_event("output", "button released: no picture from the camera", level=logging.WARNING)
-                    print("Button released: no picture comes from the camera.", file=sys.stderr)
+                    if intent_socket is not None:
+                        intent_socket.publish(intent_stream.silence(now))
+                    if session.camera_silent():
+                        real_output.force_release_all()
+                        log_event("output", "no picture from the camera: letting go of the button", level=logging.WARNING)
+                        print("No picture comes from the camera: letting go of the button.", file=sys.stderr)
                 if (
                     source_kind == "camera"
                     and prev_frame_t is not None

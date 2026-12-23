@@ -213,7 +213,7 @@ def test_right_button_released_on_shutdown():
         real_right_button=right,
         drag_gate=None,
     )
-    right.right_down()  # simulate a held right button
+    real.press_right()  # held
     real.close()
     assert "right_up" in log
     assert right.disabled

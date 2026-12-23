@@ -396,3 +396,16 @@ def test_a_slow_camera_does_not_end_a_drag(gap):
         t += gap
         frame = session.step([_closed_hand()], t, min(gap, 0.25), 0, cursor_position=(500.0, 500.0))
         assert frame.button_state == "DOWN"
+
+
+def test_switched_off_during_the_silence_nothing_is_left_to_report():
+    from holocontrol.capabilities import Capability, CapabilitySet
+
+    switches = CapabilitySet()
+    session, t = _held()
+    session.camera_silent()
+    session._capabilities = switches
+    switches.request({Capability.HAND_TRACKING: False})
+    session.step([], t + 1.0, 0.03, 0)
+    switches.request({Capability.HAND_TRACKING: True})
+    assert session.step([_far_hand()], t + 60.0, 0.03, 0).emergency == ""

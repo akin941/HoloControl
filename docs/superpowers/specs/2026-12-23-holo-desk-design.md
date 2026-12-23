@@ -23,7 +23,9 @@ gestures, and the seed of an interface that needs no other program's windows.
 5. **Nothing gets lost.** A panel is either in the air or on the shelf.
 6. **The owner's files are only read,** from one folder (`--desk`, or `desk` in
    `~/Library/Application Support/HoloControl`), and only those directly in it. Nothing of
-   them is written, logged, traced or sent.
+   them is written, logged, traced or sent. A thread of its own reads them, so a slow disk
+   or iCloud holds up nobody; notes end after 1000 lines, and pictures over 60 megapixels
+   are not opened, however small the file is.
 
 7. **Where the owner's head is counts only with `--face-tracking`,** which is named at the
    top like everywhere else. Three numbers are used for drawing and are kept nowhere, not

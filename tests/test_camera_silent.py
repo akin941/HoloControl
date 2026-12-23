@@ -14,28 +14,34 @@ from tests.hand_factory import FingerStates, make_hand
 FRAME = np.zeros((120, 160, 3), dtype=np.uint8)
 
 
-def test_the_real_button_is_released_although_no_frame_comes(monkeypatch, tmp_path):
-    began, ups = time.monotonic(), []
-    froze_at = 1.0
+def _run(monkeypatch, tmp_path, *, frozen, ends, closed_from=0.4, opens_at=99.0):
+    """The camera freezes from ``frozen[0]`` to ``frozen[1]``. What the button was told."""
+    began, told = time.monotonic(), []
+
+    def now():
+        return time.monotonic() - began
 
     class Freezes:
         def __init__(self, *args, **kwargs):
             pass
 
         def latest(self):
-            i = int(min(time.monotonic() - began, froze_at) * 30)
+            t = now()
+            if frozen[0] < t < frozen[1]:
+                t = frozen[0]
+            i = int(t * 30)
             return FRAME, began + i / 30, i
 
         @property
         def exhausted(self):
-            return time.monotonic() - began > froze_at + 1.2
+            return now() > ends
 
         def __getattr__(self, name):
             return lambda *args, **kwargs: None
 
     class Tracker:
         def detect(self, frame, t_ms):
-            closed = time.monotonic() - began > 0.4
+            closed = closed_from < now() < opens_at
             fingers = FingerStates(True, False, False, False)
             return [make_hand(fingers, thumb_gap=0.04) if closed else make_hand(thumb_gap=0.7)]
 
@@ -44,10 +50,10 @@ def test_the_real_button_is_released_although_no_frame_comes(monkeypatch, tmp_pa
 
     class Button(outputs.DryRunButtonOutput):
         def left_down(self, click_state=1):
-            ups.append(("down", time.monotonic() - began))
+            told.append(("down", now()))
 
         def left_up(self, click_state=1):
-            ups.append(("up", time.monotonic() - began))
+            told.append(("up", now()))
 
     monkeypatch.setattr(sources, "CameraSource", Freezes)
     monkeypatch.setattr(loop, "Camera", lambda **kwargs: None)
@@ -58,7 +64,21 @@ def test_the_real_button_is_released_although_no_frame_comes(monkeypatch, tmp_pa
         0, mirror_preview=True, gesture_debug=False, headless=True, hud=False,
         real_cursor_dry_run=True, real_left_click=True,
     )
-    assert ups[0][0] == "down" and ups[0][1] < froze_at
-    released = next(t for what, t in ups if what == "up")
+    return told
+
+
+def test_the_real_button_is_released_although_no_frame_comes(monkeypatch, tmp_path):
+    told = _run(monkeypatch, tmp_path, frozen=(1.0, 99.0), ends=2.0)
+    assert [what for what, _ in told] == ["down", "up"] and told[0][1] < 1.0
     # Not only when the program ends.
-    assert froze_at < released < froze_at + config.CAMERA_SILENT_SECONDS + 0.4
+    assert 1.0 < told[1][1] < 1.0 + config.CAMERA_SILENT_SECONDS + 0.4
+
+
+def test_it_is_released_once_and_not_pressed_again_when_the_pictures_return(monkeypatch, tmp_path):
+    told = _run(monkeypatch, tmp_path, frozen=(1.0, 1.8), ends=2.6)
+    assert [what for what, _ in told] == ["down", "up"] and told[1][1] < 1.8
+
+
+def test_after_opening_the_hand_one_can_press_again(monkeypatch, tmp_path):
+    told = _run(monkeypatch, tmp_path, frozen=(0.9, 1.5), ends=2.4, closed_from=1.9)
+    assert [what for what, _ in told] == ["down", "up"] and told[0][1] > 1.9

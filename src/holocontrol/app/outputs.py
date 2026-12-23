@@ -221,6 +221,9 @@ class RealOutput:
         self._real_scroll = None
         self._drag_gate = None
         self._capabilities = capabilities
+        self._down: set[str] = set()
+        """Channels whose DOWN went out and whose UP has not. Only those are ever released:
+        an UP too many could end what the owner is dragging with the trackpad."""
         # Counts visible to the rest of the app; updated when each event is
         # applied.
         self.drag_suppressed: int = 0
@@ -337,6 +340,7 @@ class RealOutput:
             Capability.MOUSE_BUTTONS
         ):
             return
+        self._down.add("left")  # before the call: it may fail after the event went out
         try:
             self._real_button.left_down(click_state=click_state)
         except Exception:
@@ -355,6 +359,7 @@ class RealOutput:
         except Exception:
             self._real_button.disable()
             raise
+        self._down.discard("left")
 
     def press_right(self, click_state: int = 1) -> None:
         """T19: right-button DOWN. Always clickState=1 -- there is no
@@ -365,6 +370,7 @@ class RealOutput:
             Capability.MOUSE_BUTTONS
         ):
             return
+        self._down.add("right")
         try:
             self._real_right_button.right_down(click_state=click_state)
         except Exception:
@@ -383,6 +389,7 @@ class RealOutput:
         except Exception:
             self._real_right_button.disable()
             raise
+        self._down.discard("right")
 
     def scroll(self, lines_y: float, lines_x: float = 0.0) -> None:
         """T20: post one scroll event. No-op without a backend or capability."""
@@ -419,14 +426,16 @@ class RealOutput:
         """
         if self._real_button is None:
             return
-        with contextlib.suppress(Exception):
-            # The dry-run fake's ``left_up`` does not raise; a real backend
-            # is best-effort here.
-            self._real_button.left_up(click_state=click_state)
+        if "left" in self._down:
+            with contextlib.suppress(Exception):
+                # The dry-run fake's ``left_up`` does not raise; a real backend
+                # is best-effort here.
+                self._real_button.left_up(click_state=click_state)
+                self._down.discard("left")
         self._real_button.disable()
 
     def force_release_all(self, click_states: dict[str, int] | None = None) -> None:
-        """Best-effort release of every configured button channel (T19).
+        """Best-effort release of every button channel that is down (T19).
 
         Releases only; it does not disable a healthy backend (see below).
         Iterates ``_button_channels()`` instead of naming the left button,
@@ -438,8 +447,11 @@ class RealOutput:
         """
         click_states = click_states or {}
         for name, backend, _down_name, up_name in self._button_channels():
+            if name not in self._down:
+                continue
             try:
                 getattr(backend, up_name)(click_states.get(name, 1))
+                self._down.discard(name)
             except Exception:
                 # Only a backend that actually failed is switched off. A
                 # healthy one stays usable: an emergency release (hand lost,
@@ -475,9 +487,7 @@ class RealOutput:
             if real_frame is not None and real_frame.emit:
                 self.move(real_frame.delta_points, dragged=dragged)
 
-        # 2. Emergency release. Both channels are released defensively --
-        # harmless if a channel was never down, same as the always-release
-        # pattern close() already uses -- but only the left channel's
+        # 2. Emergency release, of the channels that are down. Only the left channel's
         # clickState matters (it can be mid-double-click); the right
         # channel never carries double-click state. Runs BEFORE scroll (T20
         # safety review): Session already guarantees scroll_lines are zero
@@ -531,10 +541,12 @@ class RealOutput:
         button, so the right button gets the identical release-then-close
         sequence without a second copy of this method.
         """
-        for _name, backend, _down_name, up_name in self._button_channels():
+        for name, backend, _down_name, up_name in self._button_channels():
             if not backend.disabled:
-                with contextlib.suppress(Exception):
-                    getattr(backend, up_name)(1)
+                if name in self._down:
+                    with contextlib.suppress(Exception):
+                        getattr(backend, up_name)(1)
+                        self._down.discard(name)
                 backend.disable()
             with contextlib.suppress(Exception):
                 backend.close()

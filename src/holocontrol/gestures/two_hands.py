@@ -400,6 +400,11 @@ class TwoHands:
         self.__init__()  # type: ignore[misc]
         self._number = number
 
+    def forget_press(self) -> None:
+        """A pinch held back, or a click not yet handed on whole, is not made up for: too
+        much time has passed since it was seen."""
+        self._press = _Press()
+
     def let_go(self) -> None:
         """Drop everything, at once. A pinch still held takes part in nothing more."""
         self._state = IDLE

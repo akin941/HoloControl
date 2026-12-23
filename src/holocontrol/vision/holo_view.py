@@ -205,10 +205,10 @@ class HoloView:
         if found is None:
             self._empty(pane, "Put .jpg or .png files here:")
             return
-        name, picture, at, many = found
+        name, picture, at, many, loading = found
         room = (max(1, w - 16), max(1, h - _TITLE - 34))
         if picture is None:
-            _centred(pane, "this one cannot be read", (_TITLE + h) // 2, w * 0.7, _WARM)
+            _centred(pane, "..." if loading else "this one cannot be read", (_TITLE + h) // 2, w * (0.1 if loading else 0.7), _WARM)
         else:
             share = min(room[0] / picture.shape[1], room[1] / picture.shape[0])
             size = (max(1, int(picture.shape[1] * share)), max(1, int(picture.shape[0] * share)))
@@ -295,7 +295,7 @@ class HoloRenderer:
     """The renderer seam (``vision/renderer.py``) for the holographic desktop."""
 
     def __init__(self, desk: HoloDesk, files: DeskFiles | None = None) -> None:
-        self._view = HoloView(desk, files)
+        self._view, self._files = HoloView(desk, files), files
         self._last: np.ndarray | None = None
         self._open = self._full = False
 
@@ -331,6 +331,8 @@ class HoloRenderer:
         return key
 
     def close(self) -> None:
+        if self._files is not None:
+            self._files.close()
         cv2.destroyAllWindows()
 
 

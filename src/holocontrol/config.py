@@ -276,7 +276,8 @@ HAND_DROPOUT_GRACE_SECONDS: float = 0.15
 
 # No picture for this long: a mouse button that is held is released, as nobody can see
 # whether the fingers still are. Nine pictures at 30 per second; at the 10 per second of a
-# camera in a dark room two may still be missing. CHOICE.
+# camera in a dark room one may still be missing. CHOICE. It holds while the loop waits for
+# pictures: if finding the hands itself takes long, the button is released after that.
 CAMERA_SILENT_SECONDS: float = 0.3
 
 

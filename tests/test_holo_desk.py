@@ -7,6 +7,7 @@ from __future__ import annotations
 import ast
 import math
 import os
+import threading
 import time
 import unicodedata
 from datetime import datetime
@@ -339,7 +340,7 @@ def test_only_notes_and_pictures_directly_in_the_folder_count(tmp_path):
     assert [name for name, _ in files.notes()] == ["note0", "note1"] and files.unreadable == 1
     assert files.notes()[0][1].startswith("# Alışveriş")
     assert [files.picture(i)[0] for i in range(3)] == ["p0", "p1", "p0"]
-    assert files.picture(5)[2:] == (1, 2)
+    assert files.picture(5)[2:4] == (1, 2)
 
 
 def test_names_as_macos_keeps_them_are_put_together(tmp_path):
@@ -354,18 +355,66 @@ def test_changes_are_seen_and_broken_or_missing_files_do_no_harm(tmp_path):
     (tmp_path / "note0.txt").write_bytes(b"\xff\xfe broken")
     (tmp_path / "p0.png").write_bytes(b"no picture")
     os.utime(tmp_path / "p0.png", (1, 1))
-    assert files.picture(0)[1] is None and "broken" in files.notes()[0][1]
-    (tmp_path / "note1.txt").unlink()
     (tmp_path / "p1.png").unlink()
-    assert len(files.notes()) == 1 and files.picture(1)[1] is None
-    (tmp_path / "z.md").write_text("new")
+    assert files.picture(0).image is None and files.picture(1).image is None
     files.look(1.0)
-    assert len(files.notes()) == 1
+    assert len(files.notes()) == 2  # not in every frame
     files.look(3.0)
+    assert "broken" in files.notes()[0][1] and files.picture(1).many == 1
+    (tmp_path / "note1.txt").unlink()
+    (tmp_path / "z.md").write_text("new")
+    files.look(6.0)
     assert [n for n, _ in files.notes()] == ["note0", "z"]
     gone = DeskFiles(tmp_path / "nowhere")
     gone.look(0.0)
     assert gone.notes() == [] and gone.picture(0) is None
+
+
+@pytest.mark.parametrize("text", ["x" * 200_000, "字" * 60_000, "ab " * 60_000, "\n" * 100_000])
+def test_no_note_holds_up_the_picture(tmp_path, text):
+    (tmp_path / "long.txt").write_text(text, encoding="utf-8")
+    files = DeskFiles(tmp_path)
+    files.look(0.0)
+    view = HoloView(HoloDesk(), files)
+    began = time.perf_counter()
+    _draw(view)
+    assert time.perf_counter() - began < 2.0  # seconds or minutes before
+    lines = letters.wrapped(files.notes()[0][1], 14, 200)
+    assert len(lines) == letters.MOST_LINES + 1 and lines[-1] == "..."
+    assert all(letters.width(line, 14) <= 200 for line in lines)
+
+
+def test_a_small_file_with_a_huge_picture_is_not_unpacked(tmp_path):
+    from PIL import Image
+
+    Image.new("1", (12_000, 12_000)).save(tmp_path / "bomb.png")
+    assert (tmp_path / "bomb.png").stat().st_size < 100_000
+    files = DeskFiles(tmp_path)
+    files.look(0.0)
+    began = time.perf_counter()
+    shown = files.picture(0)
+    assert shown.image is None and not shown.loading and time.perf_counter() - began < 0.1
+
+
+def test_a_slow_disk_holds_up_nobody(tmp_path, monkeypatch):
+    go, read = threading.Event(), desk_files._read
+    monkeypatch.setattr(desk_files, "_read", lambda path: (go.wait(5.0), read(path))[1])
+    _folder(tmp_path)
+    files = DeskFiles(tmp_path, on_thread=True)
+    until = time.monotonic() + 5.0
+    while not files.notes() and time.monotonic() < until:
+        time.sleep(0.005)
+    began = time.perf_counter()
+    for i in range(20):
+        assert files.picture(i).loading
+    assert time.perf_counter() - began < 0.1 and len(files.notes()) == 2
+    go.set()
+    while files.picture(0).loading and time.monotonic() < until:
+        time.sleep(0.005)
+    assert files.picture(0).image is not None
+    files.close()
+    files._thread.join(3.0)
+    assert not files._thread.is_alive()
 
 
 def test_a_large_photograph_is_made_smaller(tmp_path):
@@ -512,7 +561,7 @@ def test_the_desk_and_its_picture_know_nothing_of_the_computer():
             for n in ([a.name for a in node.names] if isinstance(node, ast.Import)
                       else [node.module or ""] if isinstance(node, ast.ImportFrom) else [])
         }
-        assert not any("platform" in n or n.split(".")[0] in ("Quartz", "AppKit", "os", "subprocess") for n in names)
+        assert not any("platform" in n or n.split(".")[0] in ("Quartz", "AppKit", "subprocess", "socket") for n in names)
         text = Path(module.__file__).read_text()
         assert not any(w in text for w in ("imwrite", "write_text", "write_bytes", ".unlink", ".tofile", "\"w"))
 

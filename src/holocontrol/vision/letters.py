@@ -13,6 +13,7 @@ import numpy as np
 from PIL import Image, ImageDraw, ImageFont
 
 Color = tuple[int, int, int]
+MOST_LINES = 1000
 
 
 @lru_cache(maxsize=1)
@@ -32,9 +33,13 @@ def _font(size: int) -> ImageFont.FreeTypeFont | ImageFont.ImageFont:
     return ImageFont.truetype(file, size) if file else ImageFont.load_default(size)
 
 
-@lru_cache(maxsize=4096)
 def width(text: str, size: int) -> int:
     """Pixels ``text`` takes across, in letters ``size`` pixels high."""
+    return _width(text, size) if len(text) <= 100 else round(_font(size).getlength(text))
+
+
+@lru_cache(maxsize=4096)
+def _width(text: str, size: int) -> int:
     return round(_font(size).getlength(text))
 
 
@@ -64,9 +69,13 @@ def write(image: np.ndarray, text: str, at: tuple[int, int], size: int, color: C
 
 @lru_cache(maxsize=512)
 def wrapped(text: str, size: int, wide: int) -> tuple[str, ...]:
-    """``text`` in lines of at most ``wide`` pixels, broken between words if possible."""
+    """``text`` in lines of at most ``wide`` pixels, broken between words if possible. After
+    ``MOST_LINES`` it is cut off: a file without any spaces must not hold up the picture."""
     out: list[str] = []
     for paragraph in text.expandtabs(4).splitlines():
+        if len(out) >= MOST_LINES:
+            out.append("...")
+            break
         line = ""
         for word in paragraph.split(" "):
             longer = f"{line} {word}" if line else word
@@ -75,10 +84,28 @@ def wrapped(text: str, size: int, wide: int) -> tuple[str, ...]:
                 continue
             if line:
                 out.append(line)
-            while width(word, size) > wide and len(word) > 1:
-                fits = next(n for n in range(len(word) - 1, 0, -1) if n == 1 or width(word[:n], size) <= wide)
-                out.append(word[:fits])
-                word = word[fits:]
-            line = word
+            start = 0
+            while len(out) < MOST_LINES:
+                rest = word[start : start + wide + 1]  # no letter is narrower than a pixel
+                if len(word) - start <= wide and width(rest, size) <= wide:
+                    break
+                fits = _fitting(rest, size, wide)
+                out.append(rest[:fits])
+                start += fits
+            line = word[start : start + wide]
+            if len(out) >= MOST_LINES:
+                break
         out.append(line)
-    return tuple(out)
+    return (*out[:MOST_LINES], "...") if len(out) > MOST_LINES else tuple(out)
+
+
+def _fitting(text: str, size: int, wide: int) -> int:
+    """How many letters from the first on fit; at least one."""
+    low, high = 1, len(text)
+    while low < high:
+        middle = (low + high + 1) // 2
+        if width(text[:middle], size) <= wide:
+            low = middle
+        else:
+            high = middle - 1
+    return low

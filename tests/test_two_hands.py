@@ -744,3 +744,38 @@ def test_how_a_grip_ended_is_told():
     ):
         told = [f.grip.outcome for f in _swung(**options).frames if f.grip.outcome]
         assert len(told) == 1 and words in told[0], told
+
+
+# -- no pictures for a while ----------------------------------------------------------------
+
+
+@pytest.mark.parametrize("before", range(1, 7))
+@pytest.mark.parametrize("told", [False, True])
+def test_a_click_that_was_held_back_is_not_made_up_for_after_a_gap(before, told):
+    stage = Stage()
+    stage.run(8, (OPEN, R), (OPEN, L))
+    stage.run(before, (SHUT, R), (OPEN, L))
+    pressed = stage.events.count("LEFT_DOWN")
+    stage.t += 5.0
+    if told:
+        stage.session.camera_silent()
+    stage.run(12, (OPEN, R), (OPEN, L))
+    assert stage.events.count("LEFT_DOWN") == pressed
+    stage.run(10, (SHUT, R), (OPEN, L))  # and then clicks work again
+    assert stage.events.count("LEFT_DOWN") == pressed + 1
+
+
+@pytest.mark.parametrize("two_hands", [False, True])
+@pytest.mark.parametrize("x", [R, R + 0.1, R + 0.3])
+def test_a_hand_that_comes_back_closed_presses_nothing(two_hands, x):
+    for name in ("RIGHT", "LEFT"):
+        for closed_before in (0, 1, 2, 14):
+            stage = Stage(two_hands=two_hands)
+            stage.run(8, (OPEN, R), (OPEN, L) if two_hands else None)
+            stage.run(closed_before, (SHUT, R), (OPEN, L) if two_hands else None)
+            downs = stage.events.count("LEFT_DOWN")
+            stage.t += 5.0
+            for _ in range(30):
+                stage.step([_hand(name, SHUT, x)])
+            assert stage.events.count("LEFT_DOWN") == downs, (name, closed_before)
+            assert stage.frames[-1].button_state == "UP"

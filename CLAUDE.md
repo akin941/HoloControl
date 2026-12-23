@@ -172,7 +172,9 @@ first thing to learn when something feels wrong.
    must not warp the cursor. A button that is down without a pinch of the control
    hand is released ("pinch lost", `Session`): the cursor may follow a renamed hand
    whose pinch the gesture engine did not. No picture for `config.CAMERA_SILENT_SECONDS`
-   releases it too (`Session.camera_silent`). Real output starts UNARMED and baselines first.
+   releases it too (`Session.camera_silent`), and after such a gap no pinch presses before
+   the hand was seen open once. `RealOutput` posts an UP only for a DOWN it posted itself:
+   one too many could end what the owner is dragging with the trackpad. Real output starts UNARMED and baselines first.
    "Hand loss" means absent for longer than `config.HAND_DROPOUT_GRACE_SECONDS`
    (0.15 s): a pinch-holding hand that MediaPipe drops for a frame or two is
    bridged with its last landmarks by `Session._bridge_dropouts` (the cursor is
