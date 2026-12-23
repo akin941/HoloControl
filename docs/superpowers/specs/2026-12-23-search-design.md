@@ -56,23 +56,28 @@ without being guessed: nothing is ever concluded about where somebody will go ne
 
 ## Result
 
-The same random furnished worlds with up to three people who look out for nobody, four
-detectors, 60 seconds at most, before and after:
+Random furnished worlds with up to three people who look out for nobody, four detectors,
+60 seconds at most, each world before and after. Whoever did not arrive counts as 60 s.
 
-| | goal reached in time | mean time to the goal | fastest within 1 m of a person |
-|---|---|---|---|
-| rover | 8 / 12 of 24 | 42 / 42 s | 0.24 / 0.22 m/s |
-| car | 12 / 14 of 16 | 26 / 25 s | 0.18 / 0.45 m/s |
-| boat | 4 / 6 of 16 | 45 / 46 s | 0.19 / 0.19 m/s |
+| 60 worlds not used while building it | goal reached in time | seconds saved per journey (95 % range) |
+|---|---|---|
+| rover | 16 / 16 of 40 | 0.8 (-0.6 to 2.2) |
+| car | 11 / 14 of 20 | 5.8 (0.7 to 11.7) |
+| both | 27 / 30 of 60 | 2.4 (0.4 to 4.7) |
 
-- Better, but these are few runs: they show the direction, not by how much.
+- **The gain is small**, and for the rover not proven. In the worlds used while building
+  it, the rover arrived in 8 / 7 of 24, the car in 12 / 13 of 16, the boat in 4 / 5 of 16.
+- Versions before the reviews looked much better (rover 8 / 12 of 24). Part of that came
+  from forgetting people who were there.
+- It was decided beforehand to take this out again if the time saved could not be told
+  from chance.
+- What holds the vehicle up most is still that the camera's distance is wrong by 14 % and
+  that it overlooks people. Better pictures would help more than more rules.
 - `examples/sim/room.toml` takes 64 s instead of 81.
-- Nobody was touched while driving. Some walked into the standing vehicle, 6 before and
-  4 after.
-- The car's 0.45 m/s was reached driving away from someone behind it whom no detector had
-  recognized yet. One step after the first sighting it was held back.
+- Nobody was touched while driving, before or after, and near people it was not faster:
+  0.22 m/s at most within 1 m. Some walked into the standing vehicle.
 - 120 random rover runs, in half of them one person overlooked in 85 % of the pictures: at
-  every moment it could have stopped at least 0.94 m from everyone recognized, even if
+  every moment it could have stopped at least 0.88 m from everyone recognized, even if
   they had turned round and come at it. The promise is 0.5 m.
 - The longest step took 43 ms with one to six people seen five times a second, of 50 ms
   there are, on a shared cloud computer.
