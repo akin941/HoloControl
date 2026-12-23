@@ -27,6 +27,7 @@ from holocontrol.environment import (
 )
 from holocontrol.server.page import PAGE_HTML
 from holocontrol.vision.debug_view import DebugView
+from holocontrol.zones import Zone
 
 DOG = EnvironmentObject(2, "dog", "animal", 0.81, Box(0.05, 0.3, 0.25, 0.7), 4.2)
 SNAPSHOT = EnvironmentSnapshot((DOG,))
@@ -71,6 +72,7 @@ def test_telemetry_is_plain_json_values():
         "error": "",
         "detect_ms": 37.0,
         "counts": {"animal": 1},
+        "zones": {},
         "objects": [{"id": 2, "label": "dog", "group": "animal", "score": 0.81, "seconds": 4.2, "distance": None}],
         "events": [{"text": "dog #2 entered", "seconds_ago": 2.0}],
     }
@@ -177,3 +179,41 @@ def test_a_failure_switches_it_off_and_the_run_continues(monkeypatch, tmp_path, 
         assert _run(monkeypatch, tmp_path, broken, environment=True) == 0
     assert len(attempts) == 1  # not retried on every frame
     assert "no network" in capsys.readouterr().err
+
+
+# -- watched places -----------------------------------------------------------------------
+
+LEFT_HALF = Zone("çöp köşesi", ((0.0, 0.0), (0.5, 0.0), (0.5, 1.0), (0.0, 1.0)))
+
+
+@pytest.mark.parametrize("side", ["left", "right"])
+def test_a_place_is_meant_as_the_preview_shows_it(monkeypatch, tmp_path, caplog, side):
+    box = Box(0.1, 0.2, 0.4, 0.9) if side == "left" else Box(0.6, 0.2, 0.9, 0.9)
+
+    class SeesSomeone(_SeesADog):
+        def detect(self, frame):
+            return [Detection("person", 0.8, box)]
+
+    with caplog.at_level(logging.INFO):
+        _run(monkeypatch, tmp_path, SeesSomeone, environment=True, zones=(LEFT_HALF,))
+    # In a mirrored preview the left half is the camera's right one.
+    assert ("çöp köşesi: person #1 came in" in caplog.text) == (side == "right")
+
+
+def test_the_overlay_draws_the_place_and_the_page_counts():
+    empty, taken = (
+        _draw(environment_active=True, environment_zones=((LEFT_HALF, n),)) for n in (0, 1)
+    )
+    assert (empty != _draw(environment_active=True)).any() and (empty != taken).any()
+    view = EnvironmentView("running", SNAPSHOT, zones={"çöp köşesi": 1})
+    assert environment_telemetry(view, [], 0.0)["zones"] == {"çöp köşesi": 1}
+    assert "e.zones" in PAGE_HTML
+
+
+def test_the_command_line_names_what_is_wrong(tmp_path, capsys):
+    with pytest.raises(SystemExit):
+        main(["--zones", "examples/zones.toml"])
+    assert "--environment" in capsys.readouterr().err
+    with pytest.raises(SystemExit):
+        main(["--environment", "--zones", str(tmp_path / "none.toml")])
+    assert "cannot read" in capsys.readouterr().err

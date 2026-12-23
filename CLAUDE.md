@@ -39,6 +39,7 @@ uv run holocontrol --check   # opens the camera for two seconds; what is missing
 uv run holocontrol-virtual-owner --times 60 --hard 1   # every gesture by a made-up owner; compare versions with it
 uv run holocontrol-hands-eval ~/holo_throws.jsonl --carries 20   # grips and throws in a two-handed recording
 uv run holocontrol --environment --headless --source video --source-path clip.mp4   # environment perception, no camera
+uv run holocontrol --environment --zones examples/zones.toml   # camera; who comes in, goes out, stays
 uv run holocontrol --distance-calibrate [CAMERA] [--rig FILE]   # camera; owner only
 uv run holocontrol --spatial [--rig examples/rig_camera_and_lidar.toml] ...   # distance and obstacles
 uv run holocontrol --fire-watch --headless --source video --source-path clip.mp4   # possible fire or smoke
@@ -70,13 +71,14 @@ src/holocontrol/
   config.py          all tunables as constants; every threshold has a comment with its rationale
   context.py         T30: advisory attention/fatigue/expression from face blendshapes; no clock, no OS
   environment.py     pure tracker: people/animals/vehicles -> objects, entered/left events; no clock, no OS
+  zones.py           pure: places in the picture that are watched (--zones); in, out, still there
   fire.py            pure: when signs of fire or smoke, look after look, deserve a warning
   spatial/           pure, sensor-neutral distance and obstacles: frames, readings, obstacle map, rig file,
                      sensor adapters, camera calibration
   vehicle/           pure: commands, remembered grid, governor (may only slow or stop), planner,
-                     controller, movers, beings (people and animals: may only add caution), search (where a scan leaves room for them), hand_steering (a stick that exists while one pinches), localizer + anchor (GPS) + navigator (goal only: the governor must never import them)
+                     controller, movers, beings (people and animals: may only add caution), search (where a scan leaves room for them), maneuver (back, turn, forth; only asks, like the planner), hand_steering (a stick that exists while one pinches), localizer + anchor (GPS) + navigator (goal only: the governor must never import them)
   sim/               top-down world, sensors and vehicles for the vehicle layer; holocontrol-sim
-  toml_checks.py     shared checks for rig and scenario files
+  toml_checks.py     shared checks for rig, scenario and zone files
   trace.py           numeric session trace recorder (JSONL, numbers only)
   protocol/          pure: what the hands do, as messages for other programs (docs/PROTOCOL.md);
                      app/intent_socket.py hands them out: local, private, nothing is ever read

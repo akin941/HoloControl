@@ -76,3 +76,22 @@ With `--environment` (or the `environment` switch on the control page):
 
 Thresholds are provisional: two sample photos are not a measurement. They live
 in `config.py` and say so.
+
+## Watched places (2026-12-23)
+
+`--environment --zones FILE` watches places in the picture: a door, a sofa, a drive. The
+file (`examples/zones.toml`) gives each a name, its corners as shares of the picture *as the
+preview shows it*, who counts there (people, animals, vehicles) and, if wanted, after how
+long to say that somebody is still there. The log, the preview and the control page then
+say "front door: person #1 came in" and "went out after 12 s".
+
+- `zones.py` is pure and takes only what the tracker found, so the rules above hold: never
+  who, no picture stored, not in the trace, nothing that drives input can import it.
+- It tells the owner, here. It calls nobody and is no burglar alarm: the detector overlooks
+  things, and the page therefore says "empty, as far as the camera sees".
+- Where somebody stands (the middle of the box's lower edge) has to be inside, because a
+  person before a door covers it in the picture without being at it. `at = "middle"` is for
+  what is not on the ground. If the feet are hidden behind furniture, the lower edge is that
+  of the visible part: draw the place accordingly.
+- Three looks inside before somebody counts, one second outside before they have left.
+  Both are guesses until tried.

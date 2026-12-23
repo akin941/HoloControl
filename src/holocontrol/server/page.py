@@ -437,6 +437,9 @@ table.kv td:last-child { font-family: var(--mono); text-align: right; }
         (o.distance == null ? "" : ", ~" + o.distance.toFixed(1) + " m")];
     });
     if (active && !rows.length) rows.push(["in view", "nothing"]);
+    if (active) Object.keys(e.zones || {}).forEach(function (name) {
+      rows.push([name, e.zones[name] ? e.zones[name] + " there" : "empty, as far as the camera sees"]);
+    });
     (e.events || []).slice().reverse().forEach(function (ev) {
       rows.push([Math.round(ev.seconds_ago) + " s ago", ev.text]);
     });

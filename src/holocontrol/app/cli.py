@@ -197,6 +197,14 @@ def main(argv: list[str] | None = None) -> int:
         "downloads a 7 MB model.",
     )
     parser.add_argument(
+        "--zones",
+        metavar="FILE",
+        default=None,
+        help="with --environment: places in the picture to watch, and to say who (a person, "
+        "an animal, a vehicle; never which person) comes in, goes out or stays long. See "
+        "examples/zones.toml. It tells you here; it calls nobody.",
+    )
+    parser.add_argument(
         "--spatial",
         action="store_true",
         help="start with distance and obstacles on: metres to what is around, "
@@ -602,6 +610,16 @@ def main(argv: list[str] | None = None) -> int:
     except RigError as exc:
         print(f"error: {exc}", file=sys.stderr)
         sys.exit(2)
+    from holocontrol.toml_checks import TomlError
+    from holocontrol.zones import load_zones
+
+    if args.zones and not args.environment:
+        parser.error("--zones watches what --environment finds: give both")
+    try:
+        zones = load_zones(Path(args.zones)) if args.zones else ()
+    except TomlError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        sys.exit(2)
     device = args.device
     if rig.cameras and rig.cameras[0].device is not None:
         device = rig.cameras[0].device
@@ -766,6 +784,7 @@ def main(argv: list[str] | None = None) -> int:
             face_tracking=args.face_tracking,
             trace_face=args.trace_face,
             environment=args.environment,
+            zones=zones,
             spatial=args.spatial,
             fire_watch=args.fire_watch,
             two_hands=args.two_hands,

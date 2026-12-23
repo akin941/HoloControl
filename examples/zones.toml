@@ -1,0 +1,18 @@
+# Places in the picture that are watched.
+#
+#   uv run holocontrol --environment --zones examples/zones.toml
+#
+# Corners are shares of the picture AS THE PREVIEW SHOWS IT, from its top left:
+# [0, 0] is the top left corner, [1, 1] the bottom right one.
+
+[[zone]]
+name = "front door"
+corners = [[0.02, 0.35], [0.30, 0.35], [0.30, 1.0], [0.02, 1.0]]
+watch = ["person", "animal"]    # person, animal, vehicle; all of them if left out
+
+[[zone]]
+name = "sofa"
+corners = [[0.60, 0.50], [0.98, 0.50], [0.98, 1.0], [0.60, 1.0]]
+watch = ["animal"]
+stay = 20                       # say so once if somebody is there this many seconds
+at = "middle"                   # what has to be inside: "feet" (usual) or "middle"

@@ -69,6 +69,7 @@ from holocontrol.trace import TraceWriter, build_frame_record
 from holocontrol.vision.camera import Camera, CameraError
 from holocontrol.vision.hand_tracker import HandTracker
 from holocontrol.vision.renderer import select_renderer
+from holocontrol.zones import Zone, ZoneEvent
 
 logger = logging.getLogger(__name__)
 
@@ -100,6 +101,7 @@ def run_loop(
     trace_face: bool = False,
     gesture_bench: bool = False,
     environment: bool = False,
+    zones: tuple[Zone, ...] = (),
     spatial: bool = False,
     fire_watch: bool = False,
     two_hands: bool = False,
@@ -198,10 +200,12 @@ def run_loop(
     env_runtime = EnvironmentRuntime(
         synchronous=run_inline(
             source_kind, real_output=real_cursor and not real_cursor_dry_run
-        )
+        ),
+        # Drawn by the owner on the preview, found in the camera's own picture.
+        zones=tuple(z.mirrored() for z in zones) if mirror_preview else zones,
     )
     env_error = ""  # why it last switched itself off; shown until switched on
-    env_recent: deque[EnvironmentEvent] = deque(maxlen=config.ENVIRONMENT_RECENT_EVENTS)
+    env_recent: deque[EnvironmentEvent | ZoneEvent] = deque(maxlen=config.ENVIRONMENT_RECENT_EVENTS)
 
     # Distance and obstacles, from every sensor in the rig. Same rules as
     # environment perception: beside the loop, never into Session.
@@ -1277,6 +1281,7 @@ def run_loop(
                 ).objects,
                 environment_events=tuple(describe_event(e) for e in env_recent),
                 environment_distances=object_distances,
+                environment_zones=tuple((z, env_view.zones.get(z.name, 0)) for z in zones),
                 fire_active=fire_view.active,
                 fire_error=fire_error,
                 fire_lines=tuple(

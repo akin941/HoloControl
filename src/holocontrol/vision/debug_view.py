@@ -30,6 +30,8 @@ from holocontrol.environment import ANIMAL, PERSON, VEHICLE, Box, EnvironmentObj
 from holocontrol.gestures.geometry import nearest_finger_name
 from holocontrol.gestures.types import Action, Gesture, GestureReading
 from holocontrol.vision.landmarks import HAND_CONNECTIONS, INDEX_FINGER_TIP, Hand
+from holocontrol.vision.letters import write
+from holocontrol.zones import Zone
 
 if TYPE_CHECKING:
     from holocontrol.app.virtual_windows import VirtualWindow
@@ -147,6 +149,7 @@ class DebugView:
         environment_objects: tuple[EnvironmentObject, ...] = (),
         environment_events: tuple[str, ...] = (),
         environment_distances: Mapping[int, float] | None = None,
+        environment_zones: tuple[tuple[Zone, int], ...] = (),
         fire_active: bool = False,
         fire_error: str = "",
         fire_lines: tuple[tuple[str, bool], ...] = (),
@@ -168,7 +171,8 @@ class DebugView:
         self._panel_top = _BANNER_HEIGHT if real_banner else 0
         if environment_active:
             _draw_environment(
-                frame, environment_objects, environment_events, environment_distances or {}
+                frame, environment_objects, environment_events, environment_distances or {},
+                environment_zones,
             )
         elif environment_error:
             height = frame.shape[0]
@@ -800,12 +804,20 @@ def _draw_environment(
     objects: tuple[EnvironmentObject, ...],
     events: tuple[str, ...],
     distances: Mapping[int, float],
+    zones: tuple[tuple[Zone, int], ...],
 ) -> None:
     """Boxes, plus a line that is always there while the detector runs.
 
-    ``objects`` are already in display coordinates (mirrored if the preview is).
+    ``objects`` are already in display coordinates (mirrored if the preview is);
+    ``zones``, with how many are in each, always are.
     """
     height, width = frame.shape[:2]
+    for zone, inside in zones:
+        color = _COLOR_ACTIVE_WARNING if inside else _COLOR_TEXT
+        corners = np.array([(x * width, y * height) for x, y in zone.corners]).round().astype(np.int32)
+        cv2.polylines(frame, [corners], True, color, 2, cv2.LINE_AA)
+        x, y = (int(v) for v in corners[corners.sum(axis=1).argmin()])
+        _written(frame, f"{zone.name}: {inside}", (x + 8, min(height - 8, y + 24)), color)
     for obj in objects:
         color = _ENVIRONMENT_COLORS[obj.group]
         x0, y0 = int(obj.box.x0 * width), int(obj.box.y0 * height)
@@ -820,7 +832,14 @@ def _draw_environment(
     summary = "  ".join(f"{group} {n}" for group, n in sorted(counts.items())) or "nothing"
     lines = [*events[-3:], f"ENV: ON  {summary}"]
     for i, line in enumerate(reversed(lines)):
-        _outlined_text(frame, line, (width // 2 - 110, height - 14 - 22 * i), _COLOR_TEXT)
+        _written(frame, line, (width // 2 - 110, height - 14 - 22 * i), _COLOR_TEXT)
+
+
+def _written(frame: np.ndarray, text: str, at: tuple[int, int], color: tuple[int, int, int]) -> None:
+    """Like ``_outlined_text``, in any language: the owner names the places."""
+    for dx, dy in ((-1, 0), (1, 0), (0, -1), (0, 1)):
+        write(frame, text, (at[0] + dx, at[1] + dy), 17, (0, 0, 0))
+    write(frame, text, at, 17, color)
 
 
 def _draw_spatial(

@@ -164,7 +164,7 @@ def test_environment_holds_no_clock():
 
 
 def test_nothing_that_drives_input_can_import_environment_code():
-    pattern = re.compile(r"\benvironment(_runtime)?\b|object_detector")
+    pattern = re.compile(r"\benvironment(_runtime)?\b|object_detector|\bzones\b")
     root = pathlib.Path("src/holocontrol")
     paths = [p for pkg in ("gestures", "cursor") for p in (root / pkg).rglob("*.py")]
     paths += [root / "app" / "session.py", root / "app" / "outputs.py"]
