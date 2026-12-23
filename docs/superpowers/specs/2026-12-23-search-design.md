@@ -2,7 +2,8 @@
 
 Status: asked for by the owner ("use the direction people walk in") on 2026-12-23; the
 way it is done was chosen by the builder. Extends
-`2026-12-22-mindful-driving-design.md`, whose rules stay as they are.
+`2026-12-22-mindful-driving-design.md`, whose rules stay as they are
+except for rule 6 below.
 
 ## Intent
 
@@ -30,13 +31,15 @@ without being guessed: nothing is ever concluded about where somebody will go ne
    the old rule or the new one allows. Each is enough by itself, so the vehicle is never
    slower than it was.
 2. **Only for people the camera shows upright:** all of them in the picture, twice as
-   tall as wide and at least 1.2 m. A scan passes over someone who lies there, and the
-   wall behind them would pass for them.
+   tall as wide, at least 1.2 m, and reaching the height of the camera. A scan passes
+   over someone who lies there, and the wall behind them would pass for them.
 3. **Only level scans** no higher than 0.45 m above the ground, and none on a vehicle that
    flies: how high it is, is not known.
 4. What one scan sees free does not count where another sensor knows of something, and two
    scans in a row have to agree.
-5. Someone whom no scan finds where the camera saw them is minded for one second instead
+5. The sighting that a new one replaced keeps counting, and earlier ones that cannot have
+   come to the same place. The new one may be of nobody.
+6. Someone whom no scan finds where the camera saw them is minded for one second instead
    of three, unless seen again. Mostly the detector made them up.
 
 ## Approaches
@@ -45,22 +48,49 @@ without being guessed: nothing is ever concluded about where somebody will go ne
    is who.
 2. **Following each thing that moves and foretelling where it goes.** Built first and
    thrown away. To be safe it had to allow for people turning round at any moment, which
-   left little to gain: 23 instead of 21 of 48 journeys. It also believed swinging legs,
-   and furniture passed with a wrong count of the own motion.
+   left little to gain: it reached the goal in 23 instead of 21 of 48 journeys. It also
+   believed swinging legs, and furniture passed with a wrong count of the own motion.
 3. **Only a better distance from the camera.** Would help most, but needs other hardware.
 
 ## Result
 
-Still being measured, and to be reviewed once more before anybody relies on it. The room
-example (`examples/sim/room.toml`) now takes 44 s instead of 81 s.
+The same random furnished worlds with up to three people who look out for nobody, four
+detectors, 60 seconds at most, before and after:
+
+| | goal reached in time | mean time to the goal | fastest within 1 m of a person |
+|---|---|---|---|
+| rover | 8 / 12 of 24 | 42 / 42 s | 0.24 / 0.22 m/s |
+| car | 12 / 14 of 16 | 26 / 25 s | 0.18 / 0.45 m/s |
+| boat | 4 / 6 of 16 | 45 / 46 s | 0.19 / 0.19 m/s |
+
+- Better, but these are few runs: they show the direction, not by how much.
+- `examples/sim/room.toml` takes 64 s instead of 81.
+- Nobody was touched while driving. Some walked into the standing vehicle, 6 before and
+  4 after.
+- The car's 0.45 m/s was reached driving away from someone behind it whom no detector had
+  recognized yet. One step after the first sighting it was held back.
+- 120 random rover runs, in half of them one person overlooked in 85 % of the pictures: at
+  every moment it could have stopped at least 0.94 m from everyone recognized, even if
+  they had turned round and come at it. The promise is 0.5 m.
+- The longest step took 44 ms with twelve people around, of 50 ms there are, on a shared
+  cloud computer.
+
+An independent review stopped this twice. The first version drove into someone lying in
+front of a wall; the second forgot a real person when the detector made somebody up. Both
+are tests now.
 
 ## Limits
 
-- Rule 2 rests on the box of the detector. Someone seated on a tall stool, say, whose
-  feet the scan misses may pass for upright.
-- The rule that people walk at up to 1.6 m/s is as before. A cell of 0.1 m is added at
-  every scan, which covers about 2.6 m/s; a sprinter is not covered.
+- Someone standing on a table or a tall stool, whose feet the scan misses, passes for
+  upright.
+- A scanner that reports nothing in range when dark trousers give no echo would hide the
+  person. So a scan counts only if its adapter vouches for that (`open_is_sure`), and
+  recordings do not. **Has to be tried with every real scanner first.**
+- People walk at up to 1.6 m/s, as before. One cell more is allowed at every scan, which
+  covers 2 m/s. Runners are not covered. Legs as thin as a small child's (3.5 cm radius)
+  were lost in 1 of 40 walks.
+- If the detector points at the wrong place twice in a row, and something stands there, a
+  real person nearby who is not seen again can be forgotten.
+- Only the four nearest people are searched for; for the others the old rule holds.
 - A drone gains nothing until its height is known.
-- Only tried in the simulator. Its lidar never takes dark trousers for free space; a real
-  one that does so twice in a row would lose the person for as long as the camera does
-  not see them again.
+- Only tried in the simulator.
