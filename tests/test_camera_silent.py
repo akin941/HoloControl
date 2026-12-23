@@ -7,7 +7,7 @@ import time
 import numpy as np
 
 from holocontrol import config
-from holocontrol.app import loop, outputs, paths
+from holocontrol.app import loop, output_setup, outputs, paths
 from holocontrol.vision import sources
 from tests.hand_factory import FingerStates, make_hand
 
@@ -58,7 +58,7 @@ def _run(monkeypatch, tmp_path, *, frozen, ends, closed_from=0.4, opens_at=99.0)
     monkeypatch.setattr(sources, "CameraSource", Freezes)
     monkeypatch.setattr(loop, "Camera", lambda **kwargs: None)
     monkeypatch.setattr(loop, "HandTracker", Tracker)
-    monkeypatch.setattr(loop, "DryRunButtonOutput", Button)
+    monkeypatch.setattr(output_setup, "DryRunButtonOutput", Button)
     monkeypatch.setattr(paths, "support_dir", lambda: tmp_path)
     loop.run_loop(
         0, mirror_preview=True, gesture_debug=False, headless=True, hud=False,

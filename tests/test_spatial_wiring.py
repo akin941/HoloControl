@@ -15,6 +15,7 @@ from holocontrol.app import distance_calibration_cli as calibration_cli
 from holocontrol.app import loop, spatial_runtime
 from holocontrol.app.cli import main
 from holocontrol.app.headless import format_status_line
+from holocontrol.app.paths import distance_calibration_path
 from holocontrol.app.spatial_runtime import (
     SensorHealth,
     SpatialView,
@@ -22,6 +23,7 @@ from holocontrol.app.spatial_runtime import (
     describe_sector,
     spatial_telemetry,
 )
+from holocontrol.app.surroundings import Surroundings
 from holocontrol.capabilities import Capability, CapabilitySet
 from holocontrol.environment import Box, Detection, EnvironmentObject
 from holocontrol.server.page import PAGE_HTML
@@ -145,7 +147,7 @@ def _messages(caplog):
 
 
 def test_a_calibrated_run_reports_the_obstacle(monkeypatch, tmp_path, caplog):
-    save_calibration(loop.distance_calibration_path(), "main", CameraCalibration(0.5, 0))
+    save_calibration(distance_calibration_path(), "main", CameraCalibration(0.5, 0))
     with caplog.at_level(logging.INFO):
         assert _run(monkeypatch, tmp_path, _Wall, spatial=True) == 0
     assert any(m.startswith("sensor main: ok") for m in _messages(caplog))
@@ -161,7 +163,7 @@ def test_an_uncalibrated_run_says_what_to_do_once(monkeypatch, tmp_path, caplog)
 
 
 def test_a_damaged_calibration_is_treated_as_missing(monkeypatch, tmp_path, capsys):
-    path = loop.distance_calibration_path()
+    path = distance_calibration_path()
     path.parent.mkdir(parents=True)
     path.write_text("{")
     assert _run(monkeypatch, tmp_path, _Wall, frames=3, spatial=True) == 0
@@ -176,7 +178,7 @@ def test_the_example_rig_reports_the_recorded_lidar(monkeypatch, tmp_path, caplo
 
 
 def test_a_failure_switches_it_off_and_the_run_continues(monkeypatch, tmp_path, capsys):
-    save_calibration(loop.distance_calibration_path(), "main", CameraCalibration(0.5, 0))
+    save_calibration(distance_calibration_path(), "main", CameraCalibration(0.5, 0))
     attempts = []
 
     def broken():
@@ -219,7 +221,7 @@ def test_when_the_main_camera_freezes_the_other_sensors_go_on(monkeypatch, tmp_p
         '[[sensor]]\nname="main"\ntype="camera"\nz=1\n'
         '[[sensor]]\nname="late"\ntype="replay"\npath="late.jsonl"\nrange=10\nz=0.5\nyaw_deg=180\n'
     )
-    save_calibration(loop.distance_calibration_path(), "main", CameraCalibration(0.5, 0))
+    save_calibration(distance_calibration_path(), "main", CameraCalibration(0.5, 0))
     monkeypatch.setattr(loop, "Camera", FreezingCamera)
     monkeypatch.setattr(loop, "HandTracker", _NoHands)
     monkeypatch.setattr(spatial_runtime, "_fetch_default_model", lambda: None)
@@ -234,10 +236,24 @@ def test_when_the_main_camera_freezes_the_other_sensors_go_on(monkeypatch, tmp_p
     assert "sensor main: stale" in messages
 
 
-def test_the_switches_work_while_the_main_camera_is_silent():
+def test_the_switches_work_while_the_main_camera_is_silent(monkeypatch):
+    monkeypatch.setattr(spatial_runtime, "_fetch_default_model", lambda: None)
+    monkeypatch.setattr(spatial_runtime, "_load_default_estimator", _Wall)
+    capabilities = CapabilitySet()
+    capabilities.request({Capability.SPATIAL: True, Capability.ENVIRONMENT: False}, confirmed=True)
+    around = Surroundings(
+        capabilities, rig=None, zones=(), mirror=True, source_kind="frames", real_output=False
+    )
+    around.look(np.zeros((48, 64, 3), dtype=np.uint8), 0.0)
+    assert around.spatial.active
+    capabilities.request({Capability.SPATIAL: False})
+    page = around.look_without_camera(1.0)
+    assert page["spatial"]["status"] == "off" and page["environment"]["error"] == "main camera silent"
+    around.close()
+    # And the loop asks for it then, after it has carried out what the page wants.
     text = Path("src/holocontrol/app/loop.py").read_text()
     silent = text.split("The main camera stopped delivering")[1].split("key = renderer.poll_key()")[0]
-    assert "apply_capability_requests()" in silent and "spatial_runtime.set_enabled(" in silent
+    assert silent.index("carry_out_requests(") < silent.index("look_without_camera(")
 
 
 def test_the_old_picture_is_marked(monkeypatch):
@@ -252,7 +268,7 @@ def test_the_old_picture_is_marked(monkeypatch):
 
 
 def test_without_the_flag_nothing_is_loaded(monkeypatch, tmp_path):
-    save_calibration(loop.distance_calibration_path(), "main", CameraCalibration(0.5, 0))
+    save_calibration(distance_calibration_path(), "main", CameraCalibration(0.5, 0))
 
     def forbidden():
         raise AssertionError("must not load")

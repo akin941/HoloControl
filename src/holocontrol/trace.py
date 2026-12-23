@@ -17,6 +17,9 @@ import time
 from pathlib import Path
 from typing import Any
 
+from holocontrol import config
+from holocontrol.gestures.types import CalibrationProfile
+
 TRACE_VERSION = 1
 
 # Values are rounded before writing: five decimals is far below landmark
@@ -244,3 +247,44 @@ def build_frame_record(
         }
 
     return record
+
+
+_CONFIG_IN_HEADER = (
+    "CURSOR_BASE_GAIN",
+    "CURSOR_MIN_GAIN",
+    "CURSOR_MAX_GAIN",
+    "CURSOR_RELATIVE_SCALE",
+    "CURSOR_DEAD_ZONE",
+    "CURSOR_REAL_POINTS_PER_UNIT",
+    "CURSOR_ANCHOR_MODE",
+    "PINCH_ACTION_CONFIRM_FRAMES",
+    "PINCH_HOLD_EXIT_CONFIRM_FRAMES",
+    "PINCH_INDEX_ARM_FRAMES",
+    "PINCH_INDEX_CONFIRM_FRAMES",
+    "PINCH_INDEX_CLICK_EXIT_FRAMES",
+    "PINCH_INDEX_CLICK_RELEASE_FRAMES",
+    "CURSOR_FIST_CLUTCH_CONFIRM_FRAMES",
+    "CURSOR_FIST_FAST_CONFIRM_FRAMES",
+    "CURSOR_FIST_CLOSING_WINDOW_FRAMES",
+    "CURSOR_DOUBLE_CLICK_WINDOW_SECONDS",
+    "CURSOR_DOUBLE_CLICK_MAX_DISTANCE_POINTS",
+    "CURSOR_CLICK_CLEAN_MAX_DISTANCE_POINTS",
+)
+
+
+def trace_header(profile: CalibrationProfile | None, **flags: bool) -> dict[str, Any]:
+    """What a replay has to know about the session: how the hand was read, and with which
+    ``flags`` (``mirror``, ``two_hands``, ``real_cursor``, ...)."""
+    return {
+        **{name: bool(value) for name, value in flags.items()},
+        "profile": None if profile is None else {
+            "contact_enter_2d": profile.contact_enter_2d,
+            "contact_exit_2d": profile.contact_exit_2d,
+            "local_gap_enter": profile.local_gap_enter,
+            # The pose thresholds decide FIST (the clutch) and pinch blocking, so replay
+            # needs them to match.
+            "min_pose_score": profile.min_pose_score,
+            "pose_min_margin": profile.pose_min_margin,
+        },
+        "config": {name: getattr(config, name) for name in _CONFIG_IN_HEADER},
+    }

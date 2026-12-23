@@ -96,6 +96,9 @@ src/holocontrol/
     background.py    worker thread shared by the three runtimes below; the loop never waits for it
     environment_runtime.py, spatial_runtime.py, fire_runtime.py  object detection; depth + every rig sensor;
                      fire watch
+    output_setup.py  builds what the loop may drive, each a separate opt-in
+    surroundings.py  environment, distance and fire for the loop: switches, telemetry, overlay
+    control_link.py, face_switch.py, button_panel.py  the loop's other parts: control page, face model, what is said about the buttons
     outputs.py       RealOutput: dry-run / real cursor / left+right button / scroll; emergency-up guards
     virtual_windows.py, holo_desk.py  pure: windows and the holographic desktop that exist only in the preview
     check.py         --check: permissions, models, camera, light, folders
@@ -221,7 +224,7 @@ first thing to learn when something feels wrong.
   (e.g. `docs/reports/PHASE_2_6_REPORT.md`). User-facing changes go in
   `CHANGELOG.md`.
 - New per-frame logic goes in `app/session.py`, new OS wiring in
-  `app/outputs.py`, and `app/loop.py` stays I/O only.
+  `app/output_setup.py` (building) and `app/outputs.py` (posting), and `app/loop.py` stays I/O only.
 - Debug overlay strings are the user's main diagnostic tool; when adding a
   state machine, expose its state and last transition reason in the panel.
 

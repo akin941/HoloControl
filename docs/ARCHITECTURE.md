@@ -224,8 +224,11 @@ the debug view. Design: `docs/superpowers/specs/2026-12-23-holo-desk-design.md`.
 T16 moved the button, click, emergency and snap decisions into `Session.step`,
 so the live loop and replay no longer duplicate them.  What remains:
 
-- `app/loop.py` is still one long function (~480 lines), mostly overlay
-  argument plumbing and trace assembly.
+- `app/loop.py` is still one long function, but mostly a list of steps: open the source,
+  build the parts, then for every picture look, decide, act and show. The parts are
+  `app/output_setup.py` (what may really be driven), `app/surroundings.py` (environment,
+  distance and fire, with everything they show), `app/control_link.py` (the control page),
+  `app/face_switch.py` and `app/button_panel.py` (what is said about the buttons).
 - No capability can be turned on or off at runtime; everything is a startup
   flag.  The control plane (T26-T28) changes that.
 - Perception is hard-wired to hands.  A second modality (face) needs the
