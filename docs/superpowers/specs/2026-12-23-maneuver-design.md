@@ -39,8 +39,7 @@ Simulator, lidar all round, the same seeds:
   so. A car with only a nose scanner still ends as `blocked`.
 - What nothing recognizes behind it is an obstacle, not a person: it keeps its margin, not
   the half metre it keeps from people. Look backwards with a detector too, as the examples do.
-- It remembers 12 m around it. Backing out of a longer dead end it forgets the end, and may
-  drive in once more.
+- What it does not allow once is not tried again at once: another beginning is.
 - Boats and drones turn on the spot in the simulator, so they back out like the rover; a
   drone does not use that it could go sideways.
 - Someone who walks is taken to stand where they are while the way is looked for.

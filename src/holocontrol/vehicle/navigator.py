@@ -6,14 +6,19 @@ corrected position (docs/superpowers/specs/2026-12-22-localization-design.md).
 
 from __future__ import annotations
 
+import math
 from collections.abc import Sequence
 
 from holocontrol.spatial.readings import RangeReading
 from holocontrol.vehicle.anchor import Anchor, PositionFix
 from holocontrol.vehicle.commands import STOP, DriveCommand, Odometry
 from holocontrol.vehicle.controller import VehicleController
+from holocontrol.vehicle.grid import CELL
 from holocontrol.vehicle.localizer import Localizer
+from holocontrol.vehicle.memory import Memory
 from holocontrol.vehicle.planner import Planner
+
+_LEARN_SECONDS = 0.5
 
 
 class Navigator:
@@ -29,6 +34,8 @@ class Navigator:
         self.localizer = Localizer() if scanner is not None else None
         self.anchor: Anchor | None = None
         """There from the first satellite position on."""
+        self.memory: Memory | None = Memory(controller.profile)
+        self._learned_at = -math.inf
         self._controller, self._scanner = controller, scanner
 
     def on_map(self, here: Odometry) -> Odometry:
@@ -54,9 +61,30 @@ class Navigator:
                         self.anchor.fix(fix, self.on_map(at))
                 x, y = self.anchor.from_earth(x, y)
             self.planner.goal = self.localizer.from_map(x, y) if self.localizer else (x, y)
+            if self.memory is not None and here is not None:
+                self._remember(self.memory, here, (x, y), t)
         except Exception:
             self._controller.halt()
             raise
+
+    def _remember(
+        self, memory: Memory, here: Odometry, goal: tuple[float, float], t: float
+    ) -> None:
+        grid, at = self._controller.governor.grid, self.on_map(here)
+        if not 0.0 <= t - self._learned_at < _LEARN_SECONDS:
+            self._learned_at = t
+            memory.learn(grid, here, at, t)
+        else:
+            memory.think(at.x, at.y, goal)
+        # Well inside the grid, which the vehicle is seldom exactly in the middle of.
+        way = memory.towards(at.x, at.y, 0.3 * grid.cells * CELL)
+        if self.localizer is not None:
+            way = [self.localizer.from_map(*p) for p in way]
+        self.planner.by_way_of = way
+        c, s = math.cos(at.yaw - here.yaw), math.sin(at.yaw - here.yaw)
+        self.planner.remembered = lambda x, y: memory.wall_at(
+            at.x + c * (x - here.x) - s * (y - here.y), at.y + s * (x - here.x) + c * (y - here.y)
+        )
 
     def _recognize(self, readings: list[RangeReading], t: float) -> None:
         if self.localizer is None:

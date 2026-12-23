@@ -8,6 +8,7 @@ from dataclasses import dataclass, field, fields
 from pathlib import Path
 from typing import Any
 
+from holocontrol import config
 from holocontrol.sim.world import Drift, Obstacle, SimDetector, SimGps, SimSensor
 from holocontrol.spatial.frames import Mount
 from holocontrol.toml_checks import TomlError, number, reject_unknown, table
@@ -42,6 +43,8 @@ class Scenario:
     drift: Drift = field(default_factory=Drift)
     gps: SimGps | None = None
     detectors: tuple[SimDetector, ...] = ()
+    follow: float | None = None
+    """Instead of a goal: go after whoever is in front, and keep this distance."""
     localize: bool = True
     """Correct the position by what the lidar recognizes."""
 
@@ -54,7 +57,7 @@ def load_scenario(path: Path, *, vehicle: str | None = None, seed: int = 0) -> S
         raise TomlError(f"cannot read scenario {path}: {exc.strerror}") from exc
     except (tomllib.TOMLDecodeError, UnicodeDecodeError) as exc:
         raise TomlError(f"{path} is not valid TOML: {exc}") from exc
-    reject_unknown(data, ("vehicle", "goal", "run", "gps", "sensor", "detector", "obstacle", "command"), str(path))
+    reject_unknown(data, ("vehicle", "goal", "run", "gps", "sensor", "detector", "obstacle", "command", "follow"), str(path))
 
     where = f"{path}: [vehicle]"
     about = table(data.get("vehicle", {}), where)
@@ -79,8 +82,15 @@ def load_scenario(path: Path, *, vehicle: str | None = None, seed: int = 0) -> S
         reject_unknown(spot, ("x", "y"), f"{path}: [goal]")
         goal = (number(spot, "x", 0.0, f"{path}: [goal]"), number(spot, "y", 0.0, f"{path}: [goal]"))
     commands = [_command(raw, w) for raw, w in _blocks(data, "command", path)]
-    if (goal is None) == (not commands):
-        raise TomlError(f"{path} needs either a [goal] or [[command]] blocks")
+    follow = None
+    if "follow" in data:
+        how = table(data["follow"], f"{path}: [follow]")
+        reject_unknown(how, ("distance",), f"{path}: [follow]")
+        follow = number(how, "distance", 2.5, f"{path}: [follow]")
+        if not config.BEING_KEEP_METRES <= follow <= 10.0:
+            raise TomlError(f"{path}: [follow]: distance must be within {config.BEING_KEEP_METRES:g} to 10")
+    if (goal is not None) + bool(commands) + (follow is not None) != 1:
+        raise TomlError(f"{path} needs either a [goal] or [[command]] blocks or [follow]")
     sensors = [
         _sensor(raw, w, seed * 100 + i) for i, (raw, w) in enumerate(_blocks(data, "sensor", path))
     ]
@@ -96,6 +106,7 @@ def load_scenario(path: Path, *, vehicle: str | None = None, seed: int = 0) -> S
             _detector(raw, w, seed * 100 + 50 + i)
             for i, (raw, w) in enumerate(_blocks(data, "detector", path))
         ),
+        follow,
     )
 
 

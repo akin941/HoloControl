@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import heapq
 import math
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 
 import numpy as np
 
@@ -27,12 +27,15 @@ _COARSE = 2  # planning cells are this many grid cells wide
 _STEP = CELL * _COARSE
 _UNSEEN_COST = 1.0
 _NEAR_COST = 3.0
+_TIGHT_COST = 6.0
 _DOUBT_COST = 8.0  # in directions where a sensor keeps failing: it will be held up
 _TOO_NEAR_COST = 15.0  # where the governor would stop for a person or an animal
 _SLOW_COST = 4.0  # around that, falling to nothing over _BERTH_METRES
 _BERTH_METRES = 1.5
 _SWITCH_COST = 1.0
+_REMEMBERED_COST = 100.0  # a wall seen before: any way round it is better
 _WALKED_ON_SECONDS = 3.0
+_REFUSED_SECONDS = 20.0
 _MEET_COST = 10.0  # where something will be when the vehicle gets there
 
 
@@ -40,6 +43,11 @@ class Planner:
     def __init__(self, profile: VehicleProfile, goal: tuple[float, float]) -> None:
         self._profile = profile
         self.goal = goal
+        self.by_way_of: list[tuple[float, float]] = []
+        """The first part of the way to a goal out of the grid's sight, if one is known."""
+        self.remembered: Callable[[np.ndarray, np.ndarray], np.ndarray] | None = None
+        """Whether a wall is remembered at places (x, y) of which the grid may know nothing
+        any more."""
         self._near = max(0.3, profile.footprint.length / 4.0)
         self.path: list[tuple[float, float]] = []
         """World points from the vehicle to the goal; empty when there is no way."""
@@ -49,6 +57,8 @@ class Planner:
         self._search: Search | None = None
         self._maneuver: Maneuver | None = None
         self._again_at = -math.inf
+        self._refused: dict[tuple[int, int], float] = {}
+        """What the governor did not allow, and when: something else is tried next."""
         self._stuck_since: float | None = None
         """Not even turning, unlike ``_still_since``."""
 
@@ -60,6 +70,7 @@ class Planner:
     ) -> DriveCommand:
         if self.arrived(now):
             self._search = self._maneuver = None
+            self._still_since = self._stuck_since = None  # it stands because it is there
             return STOP
         moving = math.hypot(now.velocity.forward, now.velocity.left) > 0.02
         if moving or self._still_since is None or t < self._still_since:
@@ -95,9 +106,14 @@ class Planner:
                 self.path = self._maneuver.points
                 return wish
             # Done, off the way, or not allowed to go on.
-            self._again_at = t if self._maneuver.lost else t + config.VEHICLE_MANEUVER_AGAIN_SECONDS
-            self._maneuver, self._planned_at = None, -math.inf
+            if self._maneuver.over:
+                self._refused.clear()
+            elif not self._maneuver.lost:
+                self._refused[self._maneuver.first] = t
+            over, self._maneuver, self._planned_at = self._maneuver.over, None, -math.inf
             self._still_since = self._stuck_since = t
+            if not over:  # look for another one at once
+                self._stuck_since = t - config.VEHICLE_MANEUVER_AFTER_SECONDS
             return STOP
         if self._search is not None:
             self._search.work(config.VEHICLE_MANEUVER_PLACES_A_STEP)
@@ -108,6 +124,7 @@ class Planner:
                 self._maneuver, self._stuck_since = Maneuver(self._profile, legs), t
             else:
                 self._again_at = t + config.VEHICLE_MANEUVER_AGAIN_SECONDS
+                self._refused.clear()
             return STOP
         if 0.0 < self._again_at - t < 60.0:
             return None
@@ -115,7 +132,9 @@ class Planner:
         if circling and (abs(now.velocity.forward) > 0.02 or abs(now.velocity.turn) > 0.05):
             return STOP  # first stand, then think
         if circling or stood >= config.VEHICLE_MANEUVER_AFTER_SECONDS:
-            self._search = Search(self._profile, grid, now, t, self.goal, beings)
+            self._search = Search(self._profile, grid, now, t, self.by_way_of[-1] if self.by_way_of else self.goal, beings,
+                [move for move, at in self._refused.items() if 0.0 <= t - at < _REFUSED_SECONDS],
+            )
             return STOP
         return None
 
@@ -145,7 +164,9 @@ class Planner:
             :size, :size
         ].reshape(blocks).any(axis=(1, 3))
         half = self._profile.footprint.width / 2.0 + self._profile.margin + CELL
-        walls = _grown(occupied, half)
+        # Half a cell more or less decides about a door 0.9 m wide, so what is only just
+        # too narrow is dear, not closed. The governor measures it exactly.
+        walls, tight = _grown(occupied, half - CELL), _grown(occupied, half)
         close = _grown(occupied, half + 0.4 + self._profile.footprint.length / 10.0)
 
         def cell(x: float, y: float) -> tuple[int, int]:
@@ -154,17 +175,27 @@ class Planner:
             return max(0, min(n - 1, i)), max(0, min(n - 1, j))
 
         start = cell(now.x, now.y)
-        # A goal beyond the grid is approached through the edge nearest to it.
+        # A goal beyond the grid is approached through the edge nearest to it, unless the
+        # way there is known.
         goal = cell(*self.goal)
+        known = [c for c in (cell(*p) for p in self.by_way_of) if not walls[c]]
+        if known:
+            goal = known[-1]
         if walls[goal]:
             open_cells = np.argwhere(~walls)
             if not len(open_cells):
                 return []
             goal = tuple(open_cells[np.abs(open_cells - np.array(goal)).sum(axis=1).argmin()])
-        cost = 1.0 + _UNSEEN_COST * unseen + _NEAR_COST * close
+        cost = 1.0 + _UNSEEN_COST * unseen + _NEAR_COST * close + _TIGHT_COST * tight
         cost += _DOUBT_COST * _grown(doubt, half)
         cost += _MEET_COST * self._meets(grid, now, t, n, half)
         cost += self._regard(grid, now, beings, n)
+        if self.remembered is not None:
+            # Dear, not closed: whoever stood there may have gone.
+            x = (np.arange(n)[:, None] + 0.5) * _STEP + grid.corner[0] * CELL
+            y = (np.arange(n)[None, :] + 0.5) * _STEP + grid.corner[1] * CELL
+            old = self.remembered(np.broadcast_to(x, (n, n)), np.broadcast_to(y, (n, n)))
+            cost += _REMEMBERED_COST * _grown(old & ~occupied, half - _STEP)
         if self.path and beings and not self._is_held_up(t):
             # Stay with the way chosen unless another one is clearly better. Someone
             # walking about would otherwise make it turn round again and again. But

@@ -13,6 +13,7 @@ from holocontrol.sim.scenario import Scenario
 from holocontrol.sim.world import SimVehicle, World
 from holocontrol.vehicle.commands import STOP, DriveCommand
 from holocontrol.vehicle.controller import VehicleController
+from holocontrol.vehicle.follower import Follower
 from holocontrol.vehicle.governor import Decision
 from holocontrol.vehicle.navigator import Navigator
 
@@ -91,7 +92,12 @@ class Simulation:
             Navigator(self.controller, scenario.goal, _scanner(scenario))
             if scenario.goal and driver is None else None
         )
-        self.planner = self.navigator.planner if self.navigator else None
+        self.follower = (
+            Follower(self.controller, scenario.follow)
+            if scenario.follow is not None and driver is None else None
+        )
+        guide = self.navigator or self.follower
+        self.planner = guide.planner if guide else None
         self.report = Report()
 
     def __iter__(self) -> Iterator[Decision]:
@@ -124,6 +130,8 @@ class Simulation:
             return self._driver(t)
         if self.navigator is not None:
             return self.navigator.wish(t)
+        if self.follower is not None:
+            return self.follower.wish(t)
         due = [c.command for c in self.scenario.commands if c.t <= t]
         return due[-1] if due else STOP
 
@@ -154,7 +162,10 @@ class Simulation:
         if self.scenario.goal is not None:
             off = r.goal_error = math.dist(self.scenario.goal, (now.x, now.y))
         still = math.hypot(now.velocity.forward, now.velocity.left) < 0.02
-        if self.planner is not None and self.planner.arrived(self.vehicle.odometry()) and still:
+        if self.follower is not None:
+            # Standing is right while the other one stands.
+            r.outcome = FINISHED if now.t >= self.scenario.seconds else ""
+        elif self.planner is not None and self.planner.arrived(self.vehicle.odometry()) and still:
             r.outcome = ARRIVED if off <= _FOUND_METRES * max(
                 1.0, self.scenario.profile.footprint.length
             ) else MISSED

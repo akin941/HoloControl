@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import heapq
 import math
-from collections.abc import Sequence
+from collections.abc import Collection, Sequence
 from dataclasses import dataclass
 
 import numpy as np
@@ -21,6 +21,7 @@ from holocontrol.vehicle.commands import STOP, DriveCommand, Odometry, VehiclePr
 from holocontrol.vehicle.grid import CELL, LocalGrid
 
 FORWARD, BACK, TURN = 1, -1, 0
+_START = 9  # no gear yet
 
 _HEADINGS = 36
 _ANGLE = 2.0 * math.pi / _HEADINGS
@@ -52,9 +53,12 @@ class Search:
     def __init__(
         self, profile: VehicleProfile, grid: LocalGrid, now: Odometry, t: float,
         goal: tuple[float, float], beings: Sequence[Being] = (),
+        refused: Collection[tuple[int, int]] = (),
     ) -> None:
+        """``refused``: ways to begin (``Maneuver.first``) that were not allowed just now."""
         self.legs: list[Leg] = []
         self.done = False
+        self._refused = frozenset(refused)
         foot = profile.footprint
         self._corner = (int(grid.corner[0]), int(grid.corner[1]))
         self._size = grid.cells
@@ -83,7 +87,7 @@ class Search:
         self._first = start
         rest = self._to_go(now.x, now.y)
         if math.isfinite(rest):
-            self._queue.append((rest, 0, 0.0, *start, 9))
+            self._queue.append((rest, 0, 0.0, *start, _START))
         else:
             self.done = True
 
@@ -229,6 +233,8 @@ class Search:
                 self.legs, self.done = self._way(key), True
                 return
             for next_gear, bend in moves:
+                if gear == _START and (next_gear, bend if next_gear == TURN else 0) in self._refused:
+                    continue
                 poses, body, wide = self._movement(heading, next_gear, bend)
                 to = (x + float(poses[-1, 0]), y + float(poses[-1, 1]), (heading + bend) % _HEADINGS)
                 there = self._key(*to)
@@ -242,7 +248,7 @@ class Search:
                     continue
                 length = self._radius * _ANGLE if next_gear == TURN else self._step
                 price = cost + length * _PRICE[level] * (_BACK_PRICE if next_gear == BACK else 1.0)
-                if next_gear != gear and gear != 9:
+                if next_gear != gear and gear != _START:
                     price += self._change
                 if price >= self._best.get(there, math.inf):
                     continue
@@ -297,6 +303,13 @@ class Maneuver:
     @property
     def over(self) -> bool:
         return not self._legs
+
+    @property
+    def first(self) -> tuple[int, int]:
+        """What it is doing: the gear, and for a turn on the spot which way round."""
+        leg = self._legs[0]
+        turn = leg.poses[-1][2] - leg.poses[0][2] if leg.gear == TURN else 0.0
+        return leg.gear, (turn > 0.0) - (turn < 0.0)
 
     @property
     def points(self) -> list[tuple[float, float]]:

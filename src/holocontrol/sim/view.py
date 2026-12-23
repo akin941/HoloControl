@@ -88,7 +88,8 @@ def draw(sim: Simulation, decision: Decision) -> np.ndarray:
     lines = (
         f"{sim.scenario.profile.name}   t {t:5.1f} s   {decision.limit.upper()}"
         + (f": {decision.reason}" if decision.reason else "")
-        + ("   (finding a way out)" if sim.planner is not None and sim.planner.maneuvering else ""),
+        + ("   (finding a way out)" if sim.planner is not None and sim.planner.maneuvering else "")
+        + (f"   {sim.follower.state}" if sim.follower is not None else ""),
         f"asked    {_speeds(decision.wanted)}",
         f"allowed  {_speeds(decision.command)}",
         _position(sim),

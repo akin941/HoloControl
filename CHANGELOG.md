@@ -6,6 +6,8 @@ this project uses semantic versioning from 0.2.0 onward.
 ## [Unreleased]
 
 ### Added
+- **Vehicles remember the house** to choose their way, and **follow somebody** (never which
+  person) at a distance: `examples/sim/follow.toml`. Simulator only.
 - **`--holo` remembers** where you left things; `--tidy-desk` puts them back. Only places,
   sizes and page numbers are kept, no names of files.
 - Stopping dead and letting go in the same moment no longer throws a window. Names of

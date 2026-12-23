@@ -39,8 +39,8 @@ Third round, chosen the same day:
 | # | What | Why here | State |
 |---|---|---|---|
 | 18 | A guided trial for two hands: the preview says what to do, the recording knows what was asked | when the owner tries everything at once, it must cost minutes and answer with numbers | done: `--gesture-bench --two-hands` |
-| 19 | Vehicles that remember more than 12 m | they forget the end of a long dead end and drive in once more | next |
-| 20 | A vehicle that follows somebody (a person with a number, never who) | the first thing one wants of a robot at home; the parts are there | |
+| 19 | Vehicles that remember more than 12 m | they forget the end of a long dead end and drive in once more | done: `vehicle/memory.py` |
+| 20 | A vehicle that follows somebody (a person with a number, never who) | the first thing one wants of a robot at home; the parts are there | done in the simulator: `[follow]` |
 | 21 | The holographic desktop remembers where things were put | it begins anew every time | done; `--tidy-desk` puts everything back |
 
 ## Waits for the owner

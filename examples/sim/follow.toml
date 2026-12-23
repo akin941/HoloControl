@@ -1,0 +1,47 @@
+# A rover goes after somebody who walks through a flat and round a table.
+#
+#   uv run holocontrol-sim examples/sim/follow.toml
+
+[vehicle]
+type = "rover"
+
+[follow]
+distance = 1.5        # metres it stays away
+
+[run]
+seconds = 60
+
+[[sensor]]
+name = "roof"
+type = "lidar"
+z = 0.4
+
+[[detector]]          # recognizes that it is a person, never which
+name = "front eye"
+z = 0.5
+fov_deg = 95
+[[detector]]
+name = "rear eye"
+z = 0.5
+yaw_deg = 180
+fov_deg = 95
+
+[[obstacle]]          # the one it follows
+x = 2.0
+y = 0.0
+radius = 0.25
+being = "person"
+attentive = true
+path = [[6.0, 0.0], [6.0, 4.0], [1.0, 4.0], [1.0, 7.0]]
+speed = 0.3            # it cannot keep up with much more: near people it goes slowly
+
+[[obstacle]]          # a table
+x = 4.0
+y = 2.0
+length = 1.6
+width = 1.0
+[[obstacle]]          # a wall with a passage at the left
+x = 5.0
+y = 5.4
+length = 6.0
+width = 0.2

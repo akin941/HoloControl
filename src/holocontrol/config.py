@@ -981,8 +981,8 @@ VEHICLE_MANEUVER_SPEED: float = 1.0
 # container: 100 take 15 to 30 ms of the 50 there are.
 VEHICLE_MANEUVER_PLACES_A_STEP: int = 100
 VEHICLE_MANEUVER_PLACES: int = 6000
-# After a search that found nothing, or a way that was refused, it waits this long: the
-# surroundings must have a chance to change.
+# A way that is not allowed for this long is given up for another one. After a search that
+# found nothing it waits as long: the surroundings must have a chance to change.
 VEHICLE_MANEUVER_AGAIN_SECONDS: float = 2.0
 
 # ------------------------------------------------------------------ #

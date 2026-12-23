@@ -167,3 +167,32 @@ def test_with_someone_close_in_front_it_backs_away():
     eyes = tuple(SimDetector(f"d{a}", Mount(z=1.0, yaw_deg=a), 95.0, seed=a) for a in (0, 90, 180, 270))
     run = Simulation(Scenario(ROVER, (0, 0, 0), (_lidar(),), (person, *walls), (-4.0, 0.0), (), 40.0, detectors=eyes))
     assert run.run().outcome == ARRIVED
+
+
+def test_what_was_refused_is_not_tried_again_at_once():
+    grid, goal = _grid(), (-6.0, 0.3)
+    first = Maneuver(ROVER, _find(ROVER, grid, goal)).first
+    search = Search(ROVER, grid, HERE, 0.0, goal, refused=[first])
+    while not search.done:
+        search.work(100)
+    assert search.legs and Maneuver(ROVER, search.legs).first != first
+
+
+def test_a_planner_whose_turn_is_refused_does_something_else():
+    """The governor lets it do nothing: the vehicle never moves."""
+    planner, grid, seen = Planner(ROVER, (-6.0, 0.3)), _grid(), set()
+    for i in range(400):
+        t = i * 0.05
+        grid.free_at[:] = t
+        planner.command(grid, dataclasses.replace(HERE, t=t), t)
+        if planner._maneuver is not None:
+            seen.add(planner._maneuver.first)
+    assert len(seen) >= 3
+
+
+def test_a_door_of_the_usual_width_is_no_wall():
+    for y in (0.0, 0.05, 0.1, 0.15):
+        door = (_wall(3.0, y + 2.45, 0.1, 4.0), _wall(3.0, y - 2.45, 0.1, 4.0))  # 0.9 m wide
+        planner = Planner(ROVER, (6.0, 0.0))
+        planner.command(_grid(*door), HERE, 0.0)
+        assert max(abs(py) for _, py in planner.path) < 1.5, y
