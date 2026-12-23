@@ -71,8 +71,10 @@ Random furnished worlds with up to three people who look out for nobody, four de
   from forgetting people who were there.
 - It was decided beforehand to take this out again if the time saved could not be told
   from chance.
-- What holds the vehicle up most is still that the camera's distance is wrong by 14 % and
-  that it overlooks people. Better pictures would help more than more rules.
+- What holds the vehicle up most is that the camera's distance is wrong by 14 %. In the
+  same 60 worlds an error of 5 % would save another 5.8 s per journey (3.2 to 8.5), one of
+  8 to 10 %, as the place of the feet in the picture could give, 2.6 s (1.4 to 4.0).
+  Overlooking people in 10 instead of 30 % of the pictures would save nothing (-2.7 to 1.8).
 - `examples/sim/room.toml` takes 64 s instead of 81.
 - Nobody was touched while driving, before or after, and near people it was not faster:
   0.22 m/s at most within 1 m. Some walked into the standing vehicle.

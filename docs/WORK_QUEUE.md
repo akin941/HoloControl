@@ -13,7 +13,7 @@ more, then what they asked for, then the rest.
 | 2 | Limits of the real cursor from the first display, not the one with the focus | wrong with several displays | done |
 | 3 | A report on a two-handed recording: grips, throws, near misses, thresholds | one recording by the owner is then enough to tune | done |
 | 4 | Holographic desktop: notes and pictures of the owner's, Turkish letters | turns a show into something to use | done |
-| 5 | How far away a person is, from where their feet are in the picture | 14 % error of the depth model holds the vehicle up most | next |
+| 5 | How far away a person is, from where their feet are in the picture | 14 % error of the depth model holds the vehicle up most | waits for real pictures. Measured in 60 worlds: 2.6 s saved per journey (1.4 to 4.0), so worth it. But behind a low table the edge of the table passes for the feet, and somebody 3 m away is taken to be 4.5 m away. Whether hidden feet can be told from visible ones cannot be tested without pictures from the camera that will do it |
 | 6 | A flying vehicle that knows its height may use its scan to find people | the drone gains nothing so far | dropped: a drone that speeds up tilts by 10 degrees and more, so its scan is a metre too high or low 5 m away. Knowing the height is not enough; it needs a drone that reports its tilt |
 | 7 | Holographic desktop with real depth | after the owner has something of their own on it | done |
 | 8 | Tell other programs what the hands do (`--intents`) | the first step from the desktop to the owner's own robots; in the roadmap from the start | done |
