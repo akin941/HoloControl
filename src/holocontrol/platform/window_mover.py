@@ -9,8 +9,9 @@ from __future__ import annotations
 
 import contextlib
 import logging
+import math
 import threading
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass, replace
 from typing import Any, Protocol
 
@@ -44,7 +45,8 @@ class WindowBackend(Protocol):
         ...
 
     def areas(self) -> list[Frame]:
-        """The part of each display that windows may fill."""
+        """The part of each display that windows may fill, now. Called by ``update``, on
+        the caller's thread."""
         ...
 
 
@@ -57,8 +59,20 @@ class _Wish:
     dy: float = 0.0
     scale: float = 1.0
     thrown: str = ""
+    areas: tuple[Frame, ...] = ()
+    """The displays at that moment."""
 
 
+@dataclass(frozen=True)
+class _Thrown:
+    window: Any
+    before: Frame
+    """Where it was before it was first thrown."""
+    size: tuple[float, float]
+    """The size it got. If it has another one now, somebody else changed it."""
+
+
+_NO_ANSWER = "that window does not answer"
 _MOST_REMEMBERED = 20
 """Thrown windows whose earlier place is known."""
 
@@ -87,8 +101,7 @@ class WindowMover:
         self._start: Frame | None = None
         self._now: Frame | None = None
         self._number = 0
-        self._before: list[tuple[Any, Frame]] = []
-        """Thrown windows, and where they were before."""
+        self._before: list[_Thrown] = []
         self.note = ""
         """Why nothing moves, for the overlay."""
         self.moved = 0
@@ -99,15 +112,18 @@ class WindowMover:
             self._thread.start()
 
     def update(self, grip: GripFrame, cursor: tuple[float, float] | None) -> None:
+        areas = self._displays() if grip.thrown else ()
         with self._lock:
             if self._closed:
                 return
             wish = self._wish
-            if not grip.holding:
+            if not grip.allowed:
+                self._end()  # at once, also what was thrown
+            elif not grip.holding:
                 if wish is None or wish.thrown:
                     pass  # on its way: that ends by itself
                 elif grip.thrown and grip.number == wish.number:
-                    self._wish = replace(wish, thrown=grip.thrown)
+                    self._wish = replace(wish, thrown=grip.thrown, areas=areas)
                 else:
                     self._end()
             elif wish is None or wish.number != grip.number:
@@ -139,6 +155,13 @@ class WindowMover:
         with self._lock:
             self._end()
             self._lock.notify()
+
+    def _displays(self) -> tuple[Frame, ...]:
+        try:
+            return tuple(self._backend.areas())
+        except Exception as exc:
+            logger.warning("the displays are not known: %s", exc)
+            return ()
 
     def _end(self) -> None:
         if self._wish is not None:
@@ -177,7 +200,7 @@ class WindowMover:
         except Exception as exc:
             # The app is gone or refuses. Nothing is held that would need releasing.
             logger.warning("window could not be moved: %s", exc)
-            self._window, self.note = None, "that window does not answer"
+            self._window, self.note = None, _NO_ANSWER
         if wish is not None and wish.thrown:
             self._window = None
             with self._lock:
@@ -187,7 +210,8 @@ class WindowMover:
     def _place(self, wish: _Wish | None) -> None:
         if wish is None:
             self._window = None
-            self.note = ""
+            if self.note != _NO_ANSWER:  # that one is to be seen until the next grip
+                self.note = ""
             return
         if wish.number != self._number:
             self._number, self._window = wish.number, None
@@ -199,6 +223,11 @@ class WindowMover:
                 return
             self._window, self._start = found
             self._now, self.note = self._start, ""
+            size = (self._start.w, self._start.h)
+            if any(
+                math.dist(size, b.size) > 2.0 for b in self._before if b.window == self._window
+            ):
+                self._forget(self._window)
             self._scales = scales(self._start, self._geometry)
             self.moved += 1
             self._backend.raise_window(self._window)
@@ -206,12 +235,11 @@ class WindowMover:
             return
         if not self._still_wanted(wish):
             return
-        if wish.thrown:
-            self._throw(wish)
-            return
+        target = placed(self._start, wish.dx, wish.dy, wish.scale, self._geometry)
         if wish.scale != 1.0:
             self._forget(self._window)  # it has a new size of its own
-        target = placed(self._start, wish.dx, wish.dy, wish.scale, self._geometry)
+        if wish.thrown and self._throw(wish, target):
+            return
         if abs(target.w - self._now.w) >= 1.0 or abs(target.h - self._now.h) >= 1.0:
             w, h = self._backend.resize(self._window, target.w, target.h)
             if not self._still_wanted(wish):
@@ -225,46 +253,67 @@ class WindowMover:
             self._backend.move(self._window, target.x, target.y)
         self._now = target
 
-    def _throw(self, wish: _Wish) -> None:
-        assert self._start is not None and self._now is not None
-        earlier = next((f for w, f in self._before if w == self._window), None)
+    def _throw(self, wish: _Wish, carried: Frame) -> bool:
+        """``carried``: where it was let go, which it may not have reached yet. False:
+        there is nowhere to throw it to, so it belongs there."""
+        assert self._start is not None
+        earlier = next((b.before for b in self._before if b.window == self._window), None)
+        if not wish.areas or (wish.thrown == DOWN and earlier is None):
+            return False
         if wish.thrown == DOWN:
-            if earlier is None:
-                return  # was never thrown: it stays where it was let go
-            target = earlier
-            self._forget(self._window)
+            assert earlier is not None
+            target = on_a_display(earlier, wish.areas)
         else:
-            areas = self._backend.areas()
-            if not areas:
-                return
-            if earlier is None:
-                self._before = [*self._before, (self._window, self._start)][-_MOST_REMEMBERED:]
-            target = thrown_to(wish.thrown, self._now, areas)
+            target = thrown_to(wish.thrown, carried, wish.areas)
         # Its size, its place, and its size again: at the old place it may not have been
         # allowed to become so large.
+        before = earlier or (self._start if wish.scale == 1.0 else carried)
         w, h = self._backend.resize(self._window, target.w, target.h)
+        self._forget(self._window)
+        if wish.thrown != DOWN:
+            self._remember(before, (w, h))
         for again in (abs(w - target.w) >= 1.0 or abs(h - target.h) >= 1.0, False):
             if not self._still_wanted(wish):
-                return
+                return True
             # Larger than asked for: against the edge it was thrown to.
             x = target.x + target.w - w if wish.thrown == RIGHT else target.x
             self._backend.move(self._window, x, target.y)
             if not again or not self._still_wanted(wish):
-                return
+                return True
             w, h = self._backend.resize(self._window, target.w, target.h)
+            if wish.thrown != DOWN:
+                self._forget(self._window)
+                self._remember(before, (w, h))
+        return True
+
+    def _remember(self, before: Frame, size: tuple[float, float]) -> None:
+        self._before = [*self._before, _Thrown(self._window, before, size)][-_MOST_REMEMBERED:]
 
     def _forget(self, window: Any) -> None:
-        self._before = [(w, f) for w, f in self._before if w != window]
+        self._before = [b for b in self._before if b.window != window]
 
 
-def thrown_to(where: str, now: Frame, areas: list[Frame]) -> Frame:
+def _nearest(frame: Frame, areas: Sequence[Frame]) -> Frame:
+    """The display its middle is on, or nearest to."""
+    x, y = frame.x + frame.w / 2.0, frame.y + frame.h / 2.0
+    return min(areas, key=lambda a: (
+        max(a.x - x, x - a.x - a.w, 0.0) + max(a.y - y, y - a.y - a.h, 0.0)
+    ))
+
+
+def on_a_display(frame: Frame, areas: Sequence[Frame]) -> Frame:
+    """Moved so far that its title bar can be reached. Its display may be gone."""
+    area, keep = _nearest(frame, areas), min(config.WINDOW_KEEP_POINTS, frame.w)
+    return replace(
+        frame,
+        x=min(area.x + area.w - keep, max(area.x + keep - frame.w, frame.x)),
+        y=min(area.y + area.h - config.WINDOW_KEEP_POINTS, max(area.y, frame.y)),
+    )
+
+
+def thrown_to(where: str, now: Frame, areas: Sequence[Frame]) -> Frame:
     """Half of the display the window is on, or all of it."""
-    x, y = now.x + now.w / 2.0, now.y + now.h / 2.0
-
-    def away(a: Frame) -> float:
-        return max(a.x - x, x - a.x - a.w, 0.0) + max(a.y - y, y - a.y - a.h, 0.0)
-
-    area = min(areas, key=away)
+    area = _nearest(now, areas)
     if where == LEFT:
         return replace(area, w=area.w / 2.0)
     if where == RIGHT:

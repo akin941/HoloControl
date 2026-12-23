@@ -41,7 +41,10 @@ The other one, the **helper**, had none until now:
 7. **Only a real throw is one.** The helper has to be seen opening its fingers while the
    lead swings, 0.7 m/s or more, clearly in one of four directions. Nothing is thrown when
    a hand is lost, a fist takes the hand back, both hands hold the window, the lead
-   stopped first, or the switch is turned off. A throw is no click: no button is involved.
+   stopped first, the helper closes into a fist, or a single frame shows a hand in the
+   wrong place. A throw is no click: no button is involved.
+8. **Switched off means at once,** also for a window that is on its way: only the call to
+   the app that is just running still ends.
 
 The speed is that of the hand, in hand sizes, not of the cursor: the cursor stops at the
 edge of the screen, and is slower or faster than the hand on purpose.
@@ -75,6 +78,10 @@ edge of the screen, and is slower or faster than the hand on purpose.
 - With drawn hands a swing of 1 m/s or more was understood every time, also with trembling
   landmarks; with 5 % of the frames missed 35 times in 40. A quick hand is blurred, so a
   real camera may miss more. The recording will show it.
+- Whoever carries a window quickly (30 cm in half a second) and opens the other hand
+  before arriving, throws it. That is the same motion.
+- The displays are asked for at every throw. Whether macOS tells of a display that was just
+  connected without delay has not been tried.
 - After a throw the size of a window comes back with a throw downwards only, and not once
   it was stretched.
 - The macOS part has been tested against a stand-in only. Displays connected while it runs

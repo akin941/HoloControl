@@ -1095,6 +1095,8 @@ TWO_HANDS_LABEL_MARGIN: float = 0.1
 TWO_HANDS_THROW_SPEED: float = 4.5
 # ... on average over this long, so that one badly placed frame is no throw,
 TWO_HANDS_THROW_SECONDS: float = 0.06
+# ... with two steps running of at least this share of it,
+TWO_HANDS_THROW_STEP_SHARE: float = 0.6
 # ... and no longer than this before the helper's fingers began to open.
 TWO_HANDS_THROW_LOOK_BACK: float = 0.12
 # So many times further along than across, or it is not clear where to.

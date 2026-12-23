@@ -286,13 +286,71 @@ def test_a_throw_is_carried_out_although_the_hand_is_gone_but_not_after_switchin
         mover = WindowMover(windows, SCREEN, 1000.0)
         _throw(mover, LEFT, 1)
         if off:
-            mover.let_go()
+            mover.update(GripFrame(allowed=False), None)
         go.set()
         if not off:
             _until(lambda windows=windows: windows.frame.w == 750.0)
             _until(lambda mover=mover: mover._wish is None)
         mover.close()
         assert ("raise",) not in windows.calls if off else windows.frame.x == 0.0
+
+
+def test_with_a_slow_app_it_flies_from_where_it_was_let_go():
+    """Carried to the other display before the app has moved it there even once."""
+    for where, there in ((LEFT, Frame(-500.0, 0.0, 250.0, 900.0)), (DOWN, Frame(-400.0, 100.0, 400.0, 300.0))):
+        windows, go = FakeWindows(), threading.Event()
+        real = windows.find
+        windows.find = lambda *a, real=real, go=go: (real(*a), go.wait(5.0))[0]
+        mover = WindowMover(windows, SCREEN, 1000.0)
+        mover.update(GripFrame(MOVE, 1), (150.0, 120.0))
+        mover.update(GripFrame(MOVE, 1), (-350.0, 120.0))
+        mover.update(GripFrame(IDLE, 1, thrown=where), (-350.0, 120.0))
+        go.set()
+        _until(lambda windows=windows, there=there: windows.frame == there)
+        mover.close()
+
+
+def test_back_to_a_display_that_is_gone_ends_within_reach():
+    windows = FakeWindows(Frame(-450.0, 50.0, 300.0, 200.0))
+    mover = _mover(windows)
+    _throw(mover, UP, 1, (-400.0, 60.0))
+    windows.areas = lambda: [Frame(0.0, 25.0, 1500.0, 800.0)]
+    _throw(mover, DOWN, 2, (-400.0, 60.0))
+    assert (windows.frame.w, windows.frame.h) == (300.0, 200.0)
+    assert windows.frame.x + windows.frame.w >= config.WINDOW_KEEP_POINTS
+
+
+@pytest.mark.parametrize("areas", [lambda: [], lambda: 1 / 0])
+def test_without_a_display_to_throw_to_it_stays_where_it_was_let_go(areas):
+    windows = FakeWindows()
+    windows.areas = areas
+    _throw(_mover(windows), LEFT, 1)
+    assert windows.frame == Frame(100.0, 100.0, 400.0, 300.0)
+
+
+def test_resized_by_somebody_else_it_goes_back_to_that_size():
+    windows = FakeWindows()
+    mover = _mover(windows)
+    _throw(mover, LEFT, 1)
+    windows.frame = Frame(120.0, 110.0, 500.0, 350.0)
+    _throw(mover, RIGHT, 2)
+    _throw(mover, DOWN, 3, (800.0, 100.0))
+    assert windows.frame == Frame(120.0, 110.0, 500.0, 350.0)
+
+
+def test_a_throw_that_failed_says_so_until_the_next_grip():
+    windows = FakeWindows()
+    real = windows.resize
+    windows.resize = lambda *a: 1 / 0
+    mover = WindowMover(windows, SCREEN, 1000.0)
+    _throw(mover, LEFT, 1)
+    _until(lambda: mover._wish is None)
+    time.sleep(0.05)
+    assert "does not answer" in mover.note
+    windows.resize = real
+    mover.update(GripFrame(MOVE, 2), (150.0, 120.0))
+    _until(lambda: mover.moved == 2 and mover.note == "")
+    mover.close()
 
 
 def test_the_next_window_can_be_taken_while_one_still_flies():
@@ -384,7 +442,7 @@ def test_finding_moving_and_resizing_a_window(role):
     assert ("timeout", "window", config.WINDOW_CALL_SECONDS) in services.done
 
 
-def test_the_displays_are_asked_for_once(monkeypatch):
+def test_where_the_displays_are(monkeypatch):
     def screen(x, y, w, h, full):
         def rect(x, y, w, h):
             return SimpleNamespace(origin=SimpleNamespace(x=x, y=y), size=SimpleNamespace(width=w, height=h))

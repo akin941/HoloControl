@@ -58,7 +58,6 @@ class MacOSWindows:
     """A ``WindowBackend``."""
 
     def __init__(self, services: Any = None, areas: list[Frame] | None = None) -> None:
-        """On the main thread: AppKit is asked for the displays here, once."""
         self._ax = services if services is not None else _services()
         if not self._ax.AXIsProcessTrusted():
             raise WindowPermissionError(
@@ -66,9 +65,7 @@ class MacOSWindows:
                 "System Settings > Privacy & Security > Accessibility"
             )
         self._system = self._ax.AXUIElementCreateSystemWide()
-        if areas is None:
-            areas = _screens() if services is None else []
-        self._areas = areas
+        self._areas = areas if services is None or areas is not None else []
         # An app that hangs must not hold us up for the usual six seconds.
         self._ax.AXUIElementSetMessagingTimeout(self._system, config.WINDOW_CALL_SECONDS)
 
@@ -92,7 +89,8 @@ class MacOSWindows:
         return window, Frame(*place, *size)
 
     def areas(self) -> list[Frame]:
-        return self._areas
+        """On the main thread only: AppKit is asked for the displays."""
+        return _screens() if self._areas is None else self._areas
 
     def raise_window(self, window: Any) -> None:
         with contextlib.suppress(Exception):

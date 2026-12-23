@@ -11,6 +11,7 @@ from __future__ import annotations
 import math
 from collections.abc import Mapping
 from dataclasses import dataclass, replace
+from itertools import pairwise
 
 from holocontrol import config
 from holocontrol.cursor.anchor import get_anchor
@@ -52,6 +53,8 @@ class GripFrame:
     """Why a pinch of the helper took nothing."""
     thrown: str = ""
     """Only on the frame in which the grip ends: the lead was swinging that way."""
+    allowed: bool = True
+    """False: windows may not be touched at all. What is still under way has to stop."""
 
     @property
     def holding(self) -> bool:
@@ -275,6 +278,8 @@ class _Swing:
             self._opening_since = None
         elif self._opening_since is None:
             self._opening_since = t
+        if self._trail and t <= self._trail[-1][0]:
+            self._trail.clear()  # the clock was set back
         anchor, size = get_anchor(lead.points, config.CURSOR_ANCHOR_MODE), _size(lead)
         if anchor is None or size <= 0.0:
             self._trail.clear()
@@ -308,6 +313,15 @@ class _Swing:
                     best, dx, dy = speed, x1 - x0, y1 - y0
                 break
         if best < config.TWO_HANDS_THROW_SPEED:
+            return ""
+        # A single hand found in the wrong place looks fast as well, once there or once
+        # back. A swing is fast twice running, the same way.
+        steps = [
+            ((b[1] - a[1]) * dx + (b[2] - a[2]) * dy) / math.hypot(dx, dy) / (b[0] - a[0])
+            for a, b in pairwise(recent)
+        ]
+        least = config.TWO_HANDS_THROW_STEP_SHARE * config.TWO_HANDS_THROW_SPEED
+        if not any(a >= least and b >= least for a, b in pairwise(steps)):
             return ""
         along, across = max(abs(dx), abs(dy)), min(abs(dx), abs(dy))
         if along < config.TWO_HANDS_THROW_STRAIGHT * across:
@@ -397,6 +411,7 @@ class TwoHands:
                 self._state == MOVE and not helper_held and both and lead_active
                 and lead == self._lead and not bridged and not disputed
                 and helper_reading is not None and helper_reading.action is Action.PINCH_RELEASE
+                and not helper_reading.fist_now
             ):
                 # Really let go, by a hand in view. Losing sight of one throws nothing.
                 assert lead_hand is not None

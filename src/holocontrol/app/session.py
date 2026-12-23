@@ -14,7 +14,7 @@ the press.
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 
 from holocontrol import config
 from holocontrol.capabilities import Capability, CapabilitySet
@@ -361,6 +361,7 @@ class Session:
                 ),
                 emergency=emergency,
                 interaction="TRACKING_OFF",
+                grip=GripFrame(allowed=self._two_hands is None),
                 face=face,
             )
 
@@ -430,6 +431,8 @@ class Session:
                 bridged=dropout_bridged,
                 disputed=self._names.disputed,
             )
+            if not allowed or output_disabled:
+                grip = replace(grip, allowed=False, thrown="")
             action = grip.lead_action
             if grip.holding:
                 middle_action, scroll_pose_active = Action.NONE, False

@@ -51,7 +51,7 @@ class Stage:
     def __init__(self, **options):
         options.setdefault("two_hands", True)
         self.session = Session(button_enabled=True, right_button_enabled=False, **options)
-        self.t, self.frames = 0.0, []
+        self.t, self.dt, self.frames = 0.0, DT, []
         self.at = (500.0, 500.0)
 
     def run(self, frames, right=None, left=None, *, move_right=(0.0, 0.0), move_left=(0.0, 0.0), size=0.5):
@@ -67,8 +67,8 @@ class Stage:
         return out
 
     def step(self, hands):
-        self.t += DT
-        frame = self.session.step(hands, self.t, DT, len(self.frames), cursor_position=self.at)
+        self.t += self.dt
+        frame = self.session.step(hands, self.t, self.dt, len(self.frames), cursor_position=self.at)
         self.frames.append(frame)
         return frame
 
@@ -619,15 +619,47 @@ def test_a_missed_frame_of_the_helper_does_not_spoil_a_throw():
     assert _thrown(_swung((FAST, 0.0), helper=(None, OPEN))) == [RIGHT]
 
 
-def test_one_frame_in_the_wrong_place_throws_nothing():
-    for far in (0.05, 0.1, 0.2):
-        stage = Stage()
-        _taken(stage)
-        for i in range(12):
-            stage.step([
-                _hand("RIGHT", OPEN, R + (far if i == 4 else 0.0)), _hand("LEFT", SHUT if i < 3 else OPEN, L)
-            ])
-        assert _thrown(stage) == [], far
+@pytest.mark.parametrize("fps", [15, 24, 30, 60])
+@pytest.mark.parametrize("carry", [0.0, 0.25])
+def test_one_frame_in_the_wrong_place_throws_nothing(fps, carry):
+    """Wherever that frame is, before or while the helper lets go."""
+    for far in (0.06, 0.12, -0.06, -0.12):
+        for bad in range(9):
+            stage = Stage()
+            stage.dt = 1.0 / fps
+            _taken(stage)
+            for i in range(14):
+                x = R + carry / fps * i + (far if i == bad else 0.0)
+                stage.step([_hand("RIGHT", OPEN, x), _hand("LEFT", SHUT if i < 5 else OPEN, L)])
+            assert _thrown(stage) == [], (far, bad)
+
+
+@pytest.mark.parametrize("fps", [15, 24, 30, 60])
+def test_a_swing_is_one_at_every_frame_rate(fps):
+    stage = Stage(mirror=False)
+    stage.dt, x = 1.0 / fps, 0.1
+    stage.run(8, (OPEN, x), (OPEN, L))
+    stage.run(8, (OPEN, x), (SHUT, L))
+    for i in range(round(0.4 * fps)):
+        x += 1.2 / fps
+        stage.step([_hand("RIGHT", OPEN, x), _hand("LEFT", SHUT if i < 0.2 * fps else OPEN, L)])
+    assert _thrown(stage) == [RIGHT]
+
+
+def test_a_helper_that_makes_a_fist_throws_nothing():
+    assert _thrown(_swung((FAST, 0.0), helper=(FIST,))) == []
+
+
+@pytest.mark.parametrize("off", [Capability.WINDOW_CONTROL, Capability.HAND_TRACKING])
+def test_switching_off_is_told_to_whoever_moves_windows(off):
+    switches = CapabilitySet()
+    switches.request({Capability.WINDOW_CONTROL: True}, confirmed=True)
+    stage = Stage(capabilities=switches)
+    _taken(stage)
+    assert stage.frames[-1].grip.holding and stage.frames[-1].grip.allowed
+    switches.request({off: False})
+    stage.run(1, (OPEN, R), (SHUT, L))
+    assert not stage.frames[-1].grip.allowed and not stage.frames[-1].grip.holding
 
 
 def test_a_throw_needs_a_grip_and_happens_once():
