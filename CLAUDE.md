@@ -133,7 +133,8 @@ first thing to learn when something feels wrong.
    `--trace-face` is given on top of `--trace`, visible on every surface
    (overlay/HUD/status line/web page) whenever the model is running, and
    never read by `Session` for anything but display (`SessionFrame.face`,
-   proven by a test that decisions are byte-identical with or without it).
+   proven by a test that decisions are byte-identical with or without it). Where the
+   head is (`FaceReading.head_at`) moves the holographic desktop's scene and is in no trace.
    `context.py` (T30, attention/fatigue/expression) is advisory only and
    structurally unimportable by `gestures/`, `cursor/` or `platform/`.
    Environment perception (`environment.py`, `Capability.ENVIRONMENT`) follows

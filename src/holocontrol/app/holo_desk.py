@@ -55,6 +55,48 @@ class Stopwatch:
             self.started_at = t
 
 
+class Eye:
+    """Where the owner looks from. Makes the screen a window: what lies behind it moves
+    along with the head, by the more the deeper it is."""
+
+    def __init__(self) -> None:
+        self.x = self.y = 0.0
+        """Centimetres to the right of and below where they usually are, as they see it."""
+        self.away = 60.0
+        """Centimetres from the screen."""
+        self._rest: tuple[float, float] | None = None
+
+    def step(self, head: tuple[float, float, float] | None, dt: float) -> None:
+        """``head``: right and up as the owner sees it, and distance. ``None``: not seen;
+        then everything slowly goes back to its place."""
+        if head is None:
+            share = 1.0 - math.exp(-dt / (10.0 * config.HOLO_HEAD_SECONDS))
+            self.x -= share * self.x
+            self.y -= share * self.y
+            return
+        if self._rest is None:
+            self._rest = head[:2]
+        slowly = 1.0 - math.exp(-dt / config.HOLO_REST_SECONDS)
+        self._rest = (
+            self._rest[0] + slowly * (head[0] - self._rest[0]),
+            self._rest[1] + slowly * (head[1] - self._rest[1]),
+        )
+        share = 1.0 - math.exp(-dt / config.HOLO_HEAD_SECONDS)
+        self.x += share * (head[0] - self._rest[0] - self.x)
+        self.y += share * (self._rest[1] - head[1] - self.y)
+        self.away += share * (max(25.0, head[2]) - self.away)
+
+    def shift(self, deep: float) -> tuple[float, float]:
+        """Of something ``deep`` centimetres behind the screen, in screen widths and heights."""
+        share = deep / (self.away + deep) / config.HOLO_SCREEN_CM
+        most = 0.25
+        width, height = config.HOLO_SIZE
+        return (
+            max(-most, min(most, self.x * share)),
+            max(-most, min(most, self.y * share * width / height)),
+        )
+
+
 class HoloDesk(VirtualDesk):
     """Call ``step`` once per frame."""
 
@@ -80,6 +122,9 @@ class HoloDesk(VirtualDesk):
         self._leaving: dict[str, Rect] = {}
         """Panels on their way to the shelf, and where they were."""
         self.solid, self.stopwatch = Solid(), Stopwatch()
+        self.eye = Eye()
+        self.deep: dict[str, float] = {}
+        """Centimetres behind the screen, by panel."""
         self._t: float | None = None
 
     @property
@@ -92,13 +137,34 @@ class HoloDesk(VirtualDesk):
         left = 0.5 - (n * _SHELF_W + (n - 1) * _SHELF_GAP) / 2.0
         return left + self.names.index(name) * (_SHELF_W + _SHELF_GAP), _SHELF_Y, _SHELF_W, _SHELF_H
 
+    def seen_at(self, one: VirtualWindow) -> Rect:
+        """Where a panel appears from where the owner looks."""
+        dx, dy = self.eye.shift(self.deep.get(one.name, 0.0))
+        return one.x + dx, one.y + dy, one.w, one.h
+
+    def _is_at(self, one: VirtualWindow, at: tuple[float, float]) -> bool:
+        x, y, w, h = self.seen_at(one)
+        return x <= at[0] <= x + w and y <= at[1] <= y + h
+
+    def _settle(self, dt: float) -> None:
+        """The front panel lies in the screen, the others behind it, one after the other."""
+        share = 1.0 - math.exp(-dt / 0.15)
+        for i, one in enumerate(reversed(self.windows)):
+            goal = config.HOLO_PANEL_STEP_CM * min(i, config.HOLO_PANEL_STEPS)
+            now = self.deep.get(one.name, goal)
+            self.deep[one.name] = now + share * (goal - now)
+
     def step(
-        self, grip: GripFrame, cursor: tuple[float, float] | None, action: Action, t: float
+        self, grip: GripFrame, cursor: tuple[float, float] | None, action: Action, t: float,
+        head: tuple[float, float, float] | None = None,
     ) -> None:
-        """``action``: the pinch of the hand that moves the cursor, as a button sees it."""
+        """``action``: the pinch of the hand that moves the cursor, as a button sees it.
+        ``head``: see ``Eye.step``."""
         dt = 0.0 if self._t is None else min(max(0.0, t - self._t), 0.2)
         self._t = t
         self.solid.step(dt)
+        self.eye.step(head, dt)
+        self._settle(dt)
         self.update(grip, cursor)
         if self.held is not None:
             self._leaving.pop(self.held.name, None)  # caught on its way
@@ -129,7 +195,7 @@ class HoloDesk(VirtualDesk):
             if x <= at[0] <= x + w and y <= at[1] <= y + h:
                 self._press_shelf(name)
                 return
-        top = next((w for w in reversed(self.windows) if w.contains(*at)), None)
+        top = next((w for w in reversed(self.windows) if self._is_at(w, at)), None)
         if top is None:
             return
         self.windows.remove(top)
@@ -140,7 +206,7 @@ class HoloDesk(VirtualDesk):
             self.stopwatch.press(t)
         elif top.name in self.pages:
             # Its left third goes back.
-            back = at[0] < top.x + top.w / 3.0
+            back = at[0] < self.seen_at(top)[0] + top.w / 3.0
             self.pages[top.name] = max(0, self.pages[top.name] - 1) if back else self.pages[top.name] + 1
 
     def _press_shelf(self, name: str) -> None:

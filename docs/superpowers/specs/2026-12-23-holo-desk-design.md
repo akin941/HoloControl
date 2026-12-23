@@ -25,6 +25,20 @@ gestures, and the seed of an interface that needs no other program's windows.
    `~/Library/Application Support/HoloControl`), and only those directly in it. Nothing of
    them is written, logged, traced or sent.
 
+7. **Where the owner's head is counts only with `--face-tracking`,** which is named at the
+   top like everywhere else. Three numbers are used for drawing and are kept nowhere, not
+   even with `--trace-face`.
+
+## Depth
+
+With `--face-tracking` the screen is a window. The front panel lies in the screen, each
+further one 5 cm behind the one before it, the end of the room 60 cm. What lies deeper
+moves along with the head, by the geometry of a window 31 cm wide, and one can look at the
+model from the side, from above and from below. A press or a grip counts for what is seen
+at that place. How one usually sits is learnt within 20 seconds and is where nothing is
+shifted, so without a face the desktop is as flat as before. Both eyes see the same
+picture: it is depth by moving, not by looking.
+
 ## What is on it
 
 | Panel | shows | pressed | thrown to the side | thrown down |
@@ -51,7 +65,7 @@ and puts it away if it was in front.
 ## Approaches
 
 1. **Drawn with OpenCV (chosen).** Already there, no new dependency, about 20 ms a picture
-   on a shared cloud computer. The depth is a trick: panels at the sides lean towards you.
+   on a shared cloud computer.
 2. **A 3D engine or the browser.** Real light and depth, but a new dependency, and the
    hands would have to travel to another process. The next step if the owner likes it.
 
@@ -60,9 +74,11 @@ and puts it away if it was in front.
 - Only tried with drawn hands. The numbers for turning are guesses.
 - HEIC pictures, as an iPhone makes them, cannot be read; the panel says so.
 - Notes cannot be written with the hands.
+- Where MediaPipe says the head is has not been checked with a real face; if the scene
+  moves the wrong way, a sign is wrong.
 - The RADAR knows left and right only as wide as the picture is, and near and far only
   after `--distance-calibrate`.
 
 ## Not yet
 
-Real depth, moving with the head, music, several desks.
+Music, several desks, two pictures for two eyes.

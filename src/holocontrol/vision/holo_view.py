@@ -29,6 +29,7 @@ _DIM: Color = (150, 118, 62)
 _WARM: Color = (90, 180, 255)
 _ALARM: Color = (70, 70, 255)
 _GLASS: Color = (46, 32, 14)
+_LINE: Color = (70, 48, 20)
 _SMALL_BLUR = 4
 """The glow is worked out in a picture this many times smaller."""
 _TITLE = 30
@@ -59,6 +60,7 @@ class HoloView:
     ) -> np.ndarray:
         """Takes what the debug view takes and draws what of it belongs here."""
         out = self._room.copy()
+        _floor(out, *self._desk.eye.shift(config.HOLO_ROOM_CM))
         if self.show_camera:
             picture = cv2.resize(frame, (self.width, self.height), interpolation=cv2.INTER_LINEAR)
             grey = cv2.cvtColor(picture, cv2.COLOR_BGR2GRAY)
@@ -84,9 +86,10 @@ class HoloView:
         self, out: np.ndarray, light: np.ndarray, one: VirtualWindow, content: np.ndarray, held: bool
     ) -> None:
         """Panels at the sides turn towards whoever sits in front of them."""
-        x0, y0 = one.x * self.width, one.y * self.height
-        x1, y1 = x0 + one.w * self.width, y0 + one.h * self.height
-        lean = 0.10 * (one.x + one.w / 2.0 - 0.5) * 2.0 * (y1 - y0) / 2.0
+        x, y, wide, high_ = self._desk.seen_at(one)
+        x0, y0 = x * self.width, y * self.height
+        x1, y1 = x0 + wide * self.width, y0 + high_ * self.height
+        lean = 0.10 * (x + wide / 2.0 - 0.5) * 2.0 * (y1 - y0) / 2.0
         quad = np.array(
             [[x0, y0 + lean], [x1, y0 - lean], [x1, y1 + lean], [x0, y1 - lean]], dtype=np.float32
         )
@@ -152,9 +155,12 @@ class HoloView:
         h, w = pane.shape[:2]
         solid = self._desk.solid
         points, lines = _SHAPES[SHAPES[solid.shape]]
-        c, s = math.cos(solid.yaw), math.sin(solid.yaw)
+        # One can look at it from the side, from above and from below.
+        eye = self._desk.eye
+        yaw = solid.yaw + math.atan2(eye.x, eye.away)
+        c, s = math.cos(yaw), math.sin(yaw)
         turned = points @ np.array([[c, 0, -s], [0, 1, 0], [s, 0, c]])
-        tip = 0.42  # seen a little from above
+        tip = 0.42 - math.atan2(eye.y, eye.away)  # seen a little from above
         c, s = math.cos(tip), math.sin(tip)
         turned = turned @ np.array([[1, 0, 0], [0, c, s], [0, -s, c]])
         c, s = math.cos(solid.roll), math.sin(solid.roll)
@@ -415,24 +421,38 @@ def _glow(out: np.ndarray, light: np.ndarray) -> None:
     cv2.addWeighted(out, 1.0, soft, 1.6, 0.0, dst=out)
 
 
+_HORIZON = 0.62
+
+
 def _room(width: int, height: int) -> np.ndarray:
-    """A dark room with a floor of lines that run to the horizon."""
+    """A dark room with a shine at the horizon."""
     down = np.linspace(0.0, 1.0, height)[:, None]
     across = np.linspace(-1.0, 1.0, width)[None, :]
-    shine = np.exp(-(((down - 0.62) / 0.35) ** 2) - (across / 0.9) ** 2)
+    shine = np.exp(-(((down - _HORIZON) / 0.35) ** 2) - (across / 0.9) ** 2)
     room = shine[:, :, None] * np.array([34.0, 22.0, 9.0]) + np.array([10.0, 6.0, 3.0])
-    out = room.astype(np.uint8)
-    horizon, lines = round(height * 0.62), np.zeros((height, width, 3), dtype=np.uint8)
+    return np.asarray(np.clip(room, 0, 255), dtype=np.uint8)
+
+
+def _floor(out: np.ndarray, dx: float, dy: float) -> None:
+    """Lines that run to the horizon, which moves with the head by ``dx, dy``."""
+    height, width = out.shape[:2]
+    horizon, middle = round((_HORIZON + dy) * height), width * (0.5 + dx)
+    if not 0 <= horizon < height - 10:
+        return
+    part = out[horizon:]
+    high = height - horizon
+    lines = np.zeros_like(part)
     for i in range(1, 14):
-        y = round(horizon + (height - horizon) * (i / 13.0) ** 2.2)
-        cv2.line(lines, (0, y), (width, y), (70, 48, 20), 1, cv2.LINE_AA)
-    for i in range(-16, 17):
+        y = round(high * (i / 13.0) ** 2.2)
+        cv2.line(lines, (0, y), (width, y), _LINE, 1, cv2.LINE_AA)
+    for i in range(-20, 21):
         cv2.line(
-            lines, (round(width / 2 + i * width * 0.012), horizon), (round(width / 2 + i * width * 0.16), height),
-            (70, 48, 20), 1, cv2.LINE_AA,
+            lines, (round(middle + i * width * 0.012), 0), (round(width / 2 + i * width * 0.16), high),
+            _LINE, 1, cv2.LINE_AA,
         )
-    fade = np.clip((down - 0.62) / 0.38, 0.0, 1.0)[:, :, None]
-    return np.clip(out + lines * fade, 0, 255).astype(np.uint8)
+    fade = np.linspace(0, 255, high).astype(np.uint8)[:, None]
+    faded = cv2.multiply(lines, cv2.merge([np.repeat(fade, width, axis=1)] * 3), scale=1.0 / 255.0)
+    cv2.add(part, faded, dst=part)
 
 
 def _at(point: Any) -> tuple[int, int]:

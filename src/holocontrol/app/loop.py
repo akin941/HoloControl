@@ -805,7 +805,10 @@ def run_loop(
                 try:
                     from holocontrol.vision.face_tracker import FaceTracker
 
-                    face_tracker = FaceTracker()
+                    face_tracker = (
+                        FaceTracker(detect_every_n_frames=config.HOLO_FACE_EVERY_N_FRAMES) if holo
+                        else FaceTracker()
+                    )
                     print("Face model loaded.")
                     log_event("output", "face tracker ready")
                 except Exception as exc:
@@ -957,7 +960,10 @@ def run_loop(
                 at = cursor_snapshot.position
                 place = (at.x, at.y) if at is not None else None
                 if holo_desk is not None:
-                    holo_desk.step(sf.grip, place, sf.action, t)
+                    head = face_reading.head_at if face_reading is not None and face_reading.present else None
+                    if head is not None and mirror_preview:
+                        head = (-head[0], head[1], head[2])
+                    holo_desk.step(sf.grip, place, sf.action, t, head)
                 else:
                     desk.update(sf.grip, place)
 

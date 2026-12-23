@@ -1155,3 +1155,16 @@ HOLO_WINDOW_NAME: str = "HOLOCONTROL"
 HOLO_IDLE_SPIN: float = 0.35
 HOLO_SPIN: float = 9.0
 HOLO_SPIN_SECONDS: float = 1.2
+# Depth, with --face-tracking: the scene moves as if the screen were a window.
+# The screen is taken to be this wide, centimetres: a MacBook's.
+HOLO_SCREEN_CM: float = 31.0
+# Centimetres behind the screen: each panel behind the one in front of it, at most this
+# many of them, and the far end of the room. CHOICES.
+HOLO_PANEL_STEP_CM: float = 5.0
+HOLO_PANEL_STEPS: int = 4
+HOLO_ROOM_CM: float = 60.0
+# How one usually sits is learnt over this long, and is where nothing is shifted; and
+# where the head is follows within this long: it is looked for 15 times a second.
+HOLO_REST_SECONDS: float = 20.0
+HOLO_HEAD_SECONDS: float = 0.08
+HOLO_FACE_EVERY_N_FRAMES: int = 2

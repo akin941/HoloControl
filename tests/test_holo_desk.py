@@ -414,6 +414,87 @@ def test_a_wrong_folder_is_told_at_once(flags, capsys):
     assert stop.value.code == 2 and "--desk" in capsys.readouterr().err
 
 
+# -- depth ----------------------------------------------------------------------------------
+
+
+def _looked(x, y=0.0, away=60.0, seconds=0.6):
+    """Sat still for a second, then moved the head there."""
+    desk, t = HoloDesk(), 0.0
+    for i in range(round((1.0 + seconds) / DT)):
+        t += DT
+        desk.step(GripFrame(), None, Action.NONE, t, (x, y, away) if i >= 30 else (0.0, 0.0, 60.0))
+    return desk
+
+
+def test_what_lies_behind_moves_along_with_the_head_and_the_front_stays():
+    right = _looked(10.0)
+    front, *others = reversed(right.windows)
+    assert right.seen_at(front)[:2] == (front.x, front.y)
+    shifts = [right.seen_at(w)[0] - w.x for w in others]
+    assert shifts == sorted(shifts) and 0.01 < shifts[0] < shifts[-1] < 0.15
+    left, up = _looked(-10.0), _looked(0.0, 10.0)
+    back = left.windows[0]
+    assert left.seen_at(back)[0] < back.x and up.seen_at(back)[1] < up.windows[0].y
+    # As geometry has it: 20 cm behind the screen, seen from 60 cm, head 10 cm aside.
+    assert right.eye.shift(20.0)[0] == pytest.approx(right.eye.x * 20.0 / 80.0 / config.HOLO_SCREEN_CM)
+
+
+def test_one_presses_and_takes_what_one_sees():
+    desk = _looked(18.0)
+    one = desk.windows[0]
+    x, y, _, h = desk.seen_at(one)
+    assert x > one.x + 0.03
+    at = (x + 0.005, y + h - 0.01)  # its left edge as it is seen, and not where it would be flat
+    assert desk._is_at(one, at) and not desk._is_at(one, (one.x + 0.005, at[1]))
+
+
+def test_without_a_face_and_in_a_new_seat_it_comes_to_rest():
+    desk = _looked(10.0)
+    for i in range(150):
+        desk.step(GripFrame(), None, Action.NONE, 2.0 + i * DT, None)
+    assert abs(desk.eye.x) < 0.2
+    desk = _looked(10.0, seconds=90.0)
+    assert abs(desk.eye.x) < 0.3
+    for head in ((1e6, -1e6, 0.0), (-1e6, 1e6, 300.0)):
+        desk = _looked(*head[:2], away=head[2])
+        assert all(abs(v) <= 0.25 for v in desk.eye.shift(60.0))
+        assert _draw(HoloView(desk)).any()
+
+
+def test_a_panel_brought_to_the_front_comes_forward():
+    air = Air()
+    air.step(frames=30)
+    name = air.desk.windows[0].name
+    assert air.desk.deep[name] == pytest.approx(config.HOLO_PANEL_STEP_CM * 3, abs=0.1)
+    air.press(air.shelf(name))
+    assert air.desk.deep[name] == pytest.approx(0.0, abs=0.1)
+
+
+def test_from_the_right_one_sees_the_right_side_of_the_model(monkeypatch):
+    dots = np.array([[1.0, 0.0, 0.0], [-1.0, 0.0, 0.0]])
+    monkeypatch.setitem(holo_view._SHAPES, "REACTOR", (dots, np.array([[0, 1]])))
+    drawn = []
+    monkeypatch.setattr(cv2, "line", lambda image, a, b, *rest: drawn.append((a, b)))
+    for x in (12.0, -12.0):
+        desk = _looked(x)
+        desk.solid.yaw = 0.0
+        HoloView(desk)._solid(np.zeros((400, 400, 3), dtype=np.uint8))
+        right, left = (abs(p[0] - 200) for p in drawn[-1])
+        assert (right > left) == (x > 0.0)  # the nearer end reaches further out
+
+
+def test_where_the_head_is_comes_from_the_face_model_and_is_never_recorded():
+    from holocontrol import trace
+    from holocontrol.vision.face_tracker import _matrix_to_place
+
+    matrix = np.eye(4)
+    matrix[:3, 3] = (4.0, -3.0, -55.0)
+    assert _matrix_to_place(matrix) == (4.0, -3.0, 55.0)
+    for wrong in (np.eye(4), np.eye(3), np.full((4, 4), np.nan)):
+        assert _matrix_to_place(wrong) is None
+    assert "head_at" not in Path(trace.__file__).read_text()
+
+
 # -- what it must not do --------------------------------------------------------------------
 
 

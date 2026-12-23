@@ -89,13 +89,16 @@ class VirtualDesk:
         if cursor is None:
             return None
         for one in reversed(self.windows):
-            if one.contains(*cursor):
+            if self._is_at(one, cursor):
                 self.windows.remove(one)
                 self.windows.append(one)
                 one.target = None
                 self._taken_at = (one.x, one.y, one.w, one.h)
                 return one
         return None
+
+    def _is_at(self, one: VirtualWindow, at: tuple[float, float]) -> bool:
+        return one.contains(*at)
 
     def _throw(self, one: VirtualWindow, where: str) -> None:
         if where == DOWN:

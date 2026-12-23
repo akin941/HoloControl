@@ -82,6 +82,8 @@ uv run holocontrol --holo --environment --trace ~/holo_desk.jsonl
 - [ ] Put a `.txt` and a `.jpg` into a folder and add `--desk FOLDER`: both are there, with
       Turkish letters; pressing turns the pages.
 - [ ] The radar shows you as `person`, on the side where you are.
+- [ ] Add `--face-tracking` and move your head to the right: the panels behind move to the
+      right too, and you see more of the model's right side. Sit still: nothing trembles.
 - [ ] It runs smoothly: HANDS says 25 pictures a second or more.
 
 ## 2. People, animals, vehicles

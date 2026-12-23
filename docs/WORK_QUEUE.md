@@ -14,8 +14,8 @@ more, then what they asked for, then the rest.
 | 3 | A report on a two-handed recording: grips, throws, near misses, thresholds | one recording by the owner is then enough to tune | done |
 | 4 | Holographic desktop: notes and pictures of the owner's, Turkish letters | turns a show into something to use | done |
 | 5 | How far away a person is, from where their feet are in the picture | 14 % error of the depth model holds the vehicle up most | next |
-| 6 | A flying vehicle that knows its height may use its scan to find people | the drone gains nothing so far | |
-| 7 | Holographic desktop with real depth | after the owner has something of their own on it | |
+| 6 | A flying vehicle that knows its height may use its scan to find people | the drone gains nothing so far | dropped: a drone that speeds up tilts by 10 degrees and more, so its scan is a metre too high or low 5 m away. Knowing the height is not enough; it needs a drone that reports its tilt |
+| 7 | Holographic desktop with real depth | after the owner has something of their own on it | done |
 
 ## Waits for the owner
 

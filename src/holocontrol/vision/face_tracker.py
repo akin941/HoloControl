@@ -64,6 +64,10 @@ class FaceReading:
     stale_frames: int
     """0 on a frame with a fresh detection; increments on frames the face
     model was skipped (rate limiting) or briefly lost the face."""
+    head_at: tuple[float, float, float] | None = None
+    """Where the head is, centimetres from the camera: right in the unmirrored picture,
+    up, and away from it. Only for drawing (the holographic desktop); not in the trace.
+    From MediaPipe's face geometry, which assumes a usual camera: about right, no more."""
 
 
 _EMPTY_READING = FaceReading(
@@ -147,6 +151,16 @@ def _matrix_to_euler_degrees(matrix: np.ndarray) -> tuple[float, float, float]:
     return pitch, yaw, roll
 
 
+def _matrix_to_place(matrix: np.ndarray) -> tuple[float, float, float] | None:
+    """MediaPipe's metric space is right-handed, in centimetres, with the camera at the
+    origin looking along -z. ``None`` for what cannot be somebody at a desk."""
+    m = np.asarray(matrix, dtype=float)
+    if m.shape != (4, 4) or not np.isfinite(m[:3, 3]).all():
+        return None
+    x, y, z = (float(v) for v in m[:3, 3])
+    return (x, y, -z) if 15.0 <= -z <= 300.0 else None
+
+
 class FaceTracker:
     """Optional face-landmark/expression tracker.
 
@@ -216,10 +230,12 @@ class FaceTracker:
                 blendshapes[category.category_name] = float(category.score)
 
         head_yaw = head_pitch = head_roll = 0.0
+        head_at = None
         if result.facial_transformation_matrixes:
             head_pitch, head_yaw, head_roll = _matrix_to_euler_degrees(
                 result.facial_transformation_matrixes[0]
             )
+            head_at = _matrix_to_place(result.facial_transformation_matrixes[0])
 
         eye_openness_left = 1.0 - blendshapes.get("eyeBlinkLeft", 0.0)
         eye_openness_right = 1.0 - blendshapes.get("eyeBlinkRight", 0.0)
@@ -234,6 +250,7 @@ class FaceTracker:
             eye_openness_right=eye_openness_right,
             detection_score=1.0,
             stale_frames=0,
+            head_at=head_at,
         )
         return self._limiter.record_reading(reading)
 
