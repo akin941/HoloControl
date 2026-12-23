@@ -35,6 +35,7 @@ uv run holocontrol --gesture-bench --cursor-debug --real-cursor-dry-run --real-l
 uv run holocontrol-bench-eval ~/holo_bench.jsonl [--sweep NAME=V1,V2]   # labelled scorecard
 uv run holocontrol --cursor-debug --two-hands   # camera; virtual windows only
 uv run holocontrol --holo   # camera; holographic desktop, touches nothing
+uv run holocontrol --check   # opens the camera for two seconds; what is missing for a session
 uv run holocontrol-hands-eval ~/holo_throws.jsonl --carries 20   # grips and throws in a two-handed recording
 uv run holocontrol --environment --headless --source video --source-path clip.mp4   # environment perception, no camera
 uv run holocontrol --distance-calibrate [CAMERA] [--rig FILE]   # camera; owner only
@@ -93,6 +94,7 @@ src/holocontrol/
                      fire watch
     outputs.py       RealOutput: dry-run / real cursor / left+right button / scroll; emergency-up guards
     virtual_windows.py, holo_desk.py  pure: windows and the holographic desktop that exist only in the preview
+    check.py         --check: permissions, models, camera, light, folders
     desk_files.py    the owner's notes and pictures for it: one folder, only read
     headless.py      T21: pure status-line formatting + the stop-signal handler
     calibration_cli.py  pinch, pose & cursor calibration CLIs
@@ -163,7 +165,8 @@ first thing to learn when something feels wrong.
    `CGEventCreateScrollWheelEvent` (line units, capped per frame in both the
    pure controller and the backend). Since 2026-12-23, asked for by the owner,
    `platform/macos_windows.py` alone may use the Accessibility interface, only
-   behind `--real-windows` (`Capability.WINDOW_CONTROL`), and only to find a
+   behind `--real-windows` (`Capability.WINDOW_CONTROL`; `--check` asks only whether the
+   permission is there), and only to find a
    window at a point and read and set its place and size: never titles, content
    or other elements. (It asks AppKit how large the
    displays are, when a window is thrown.) No keyboard, global event taps or `pyautogui` without an explicit roadmap step and a safety review.

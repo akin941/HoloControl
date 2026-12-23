@@ -31,7 +31,12 @@ def _services() -> Any:
     return ApplicationServices
 
 
-def _screens() -> list[Frame]:
+def accessibility_granted() -> bool:
+    """Whether this program may click and move windows. Only asks; no prompt."""
+    return bool(_services().AXIsProcessTrusted())
+
+
+def displays() -> list[Frame]:
     """Every display without its menu bar and Dock, y down from the top of the first."""
     import AppKit
 
@@ -90,7 +95,7 @@ class MacOSWindows:
 
     def areas(self) -> list[Frame]:
         """On the main thread only: AppKit is asked for the displays."""
-        return _screens() if self._areas is None else self._areas
+        return displays() if self._areas is None else self._areas
 
     def raise_window(self, window: Any) -> None:
         with contextlib.suppress(Exception):

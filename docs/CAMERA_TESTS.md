@@ -8,6 +8,16 @@ note what was different.
 git pull && uv sync --extra dev --extra spatial
 ```
 
+Then see whether everything is there. This opens the camera for two seconds, keeps no
+picture and downloads the models (about 130 MB):
+
+```bash
+uv run holocontrol --check fetch
+```
+
+- [ ] It ends with `Ready`. Whatever it calls `MISSING` first has to be put right; after
+      each `->` it says how.
+
 ## 1. Simulator (2 minutes, no camera)
 
 ```bash

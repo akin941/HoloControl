@@ -206,6 +206,16 @@ def main(argv: list[str] | None = None) -> int:
         "on its own to stop a vehicle. The first use downloads a 99 MB model.",
     )
     parser.add_argument(
+        "--check",
+        nargs="?",
+        choices=("look", "fetch"),
+        const="look",
+        default=None,
+        help="see whether everything is there: permissions, models, camera, light, "
+        "displays, folders. Says what to do about what is missing. Changes nothing; "
+        "'--check fetch' also downloads the models now, about 130 MB.",
+    )
+    parser.add_argument(
         "--intents",
         nargs="?",
         const="",
@@ -507,6 +517,11 @@ def main(argv: list[str] | None = None) -> int:
                 source = "config.py default"
             print(f"  {key} = {val}  [{source}]")
         return 0
+
+    if args.check is not None:
+        from holocontrol.app.check import run_check
+
+        return run_check(args.device, fetch=args.check == "fetch")
 
     if args.list_profiles:
         profiles = list_profiles()

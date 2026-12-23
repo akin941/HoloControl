@@ -18,6 +18,7 @@ because MediaPipe does not yet publish wheels for newer CPython versions.
 
 ```bash
 uv sync --extra dev     # creates .venv from uv.lock, installs exact locked versions
+uv run holocontrol --check   # permissions, models, camera, light: what is missing?
 uv run pytest           # run unit tests (no camera needed)
 ```
 

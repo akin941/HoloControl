@@ -6,6 +6,9 @@ this project uses semantic versioning from 0.2.0 onward.
 ## [Unreleased]
 
 ### Added
+- **`--check`** sees whether everything is there before you begin: permissions, models,
+  camera, light, displays, folders, and says what helps. `--check fetch` also downloads the
+  models.
 - **Steer the simulated vehicle with your hand** (`holocontrol-sim FILE.toml --hand`, with
   `holocontrol --cursor-debug --intents` running): pinch and hold, up is forwards. Open the
   hand and it stops; the safety code still decides.
