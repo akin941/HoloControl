@@ -35,6 +35,7 @@ uv run holocontrol --gesture-bench --cursor-debug --real-cursor-dry-run --real-l
 uv run holocontrol-bench-eval ~/holo_bench.jsonl [--sweep NAME=V1,V2]   # labelled scorecard
 uv run holocontrol --cursor-debug --two-hands   # camera; virtual windows only
 uv run holocontrol --holo   # camera; holographic desktop, touches nothing
+uv run holocontrol-hands-eval ~/holo_throws.jsonl --carries 20   # grips and throws in a two-handed recording
 uv run holocontrol --environment --headless --source video --source-path clip.mp4   # environment perception, no camera
 uv run holocontrol --distance-calibrate [CAMERA] [--rig FILE]   # camera; owner only
 uv run holocontrol --spatial [--rig examples/rig_camera_and_lidar.toml] ...   # distance and obstacles
@@ -76,6 +77,7 @@ src/holocontrol/
   trace.py           numeric session trace recorder (JSONL, numbers only)
   replay.py          offline trace replay driving the same Session as the live loop
   pose_eval.py       replay a recorded pose calibration through the pose classifier (holocontrol-pose-eval)
+  two_hands_eval.py  what a two-handed recording says about grips and throws (holocontrol-hands-eval)
   stage_collector.py shared warm-up/counting base for the pinch, pose and cursor-motion
                      calibration collectors (the only thing they had in common)
   app/               the per-frame pipeline and OS wiring

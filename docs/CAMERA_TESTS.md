@@ -38,11 +38,23 @@ Sit so that both hands are in the picture. Ten times each, and count how often i
 - [ ] Let the hands cross or touch: nothing jumps.
 - [ ] Hold a window, swing the right hand to the side and open the left one meanwhile: it
       flies there and fills that half. The same to the other side, up (all of it) and down
-      (back to where it was). The preview says `THROWN ...`.
+      (back to where it was). The preview says `THROWN ...`, or how fast it was if it was no throw.
 - [ ] Carry a window at your usual speed and let go, twenty times: it is never thrown.
 
-Keep the trace: the numbers in `config.py` under "Two hands" are guesses until it has been
-looked at. Only when this feels right:
+Then one recording to set the numbers by, about two minutes. Start again with another file
+(`--trace ~/holo_throws.jsonl`), and:
+
+1. **20 careful carries:** take a window, carry it somewhere, put it down.
+2. **20 throws:** five each to the left, right, up and down.
+
+If a grip goes wrong, just go on. This then says how well the two can be told apart, and
+from which speed on; send its text, or the file:
+
+```bash
+uv run holocontrol-hands-eval ~/holo_throws.jsonl --carries 20
+```
+
+Only when this feels right:
 
 ```bash
 uv run holocontrol --cursor-debug --real-cursor --real-left-button --two-hands --real-windows --pinch-profile pinch_profile_v3.json

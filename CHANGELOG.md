@@ -6,6 +6,9 @@ this project uses semantic versioning from 0.2.0 onward.
 ## [Unreleased]
 
 ### Added
+- **`holocontrol-hands-eval FILE --carries N`** lists the grips and throws in a two-handed
+  recording and says which throwing speed fits you. The preview shows the speed of every
+  release.
 - **Holographic desktop** (`--holo`): panels of light in a dark room (clock with
   stopwatch, a turning model, a radar of what the camera recognizes, the state of your
   hands), taken, carried, stretched, turned and thrown with two hands. Drawn by this

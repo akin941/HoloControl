@@ -34,6 +34,30 @@ _OTHER = {"LEFT": "RIGHT", "RIGHT": "LEFT"}
 
 
 @dataclass(frozen=True)
+class Swing:
+    """How the lead moved when the helper let go."""
+
+    speed: float = 0.0
+    """Hand sizes per second (see ``config.TWO_HANDS_THROW_SPEED``)."""
+    where: str = ""
+    """The direction it was mostly in, if it moved at all."""
+    straight: float = math.inf
+    """So many times further along than across."""
+    steady: float = 0.0
+    """The slower of its two best neighbouring steps, in the same unit as ``speed``."""
+
+    @property
+    def thrown(self) -> str:
+        if (
+            self.speed < config.TWO_HANDS_THROW_SPEED
+            or self.steady < config.TWO_HANDS_THROW_STEP_SHARE * config.TWO_HANDS_THROW_SPEED
+            or self.straight < config.TWO_HANDS_THROW_STRAIGHT
+        ):
+            return ""
+        return self.where
+
+
+@dataclass(frozen=True)
 class GripFrame:
     """What the two hands did in one frame."""
 
@@ -55,12 +79,26 @@ class GripFrame:
     """Why a pinch of the helper took nothing."""
     thrown: str = ""
     """Only on the frame in which the grip ends: the lead was swinging that way."""
+    ended: str = ""
+    """Only on that frame too: why it ended."""
+    swing: Swing | None = None
+    """And how the lead moved, if the helper was seen to let go."""
     allowed: bool = True
     """False: windows may not be touched at all. What is still under way has to stop."""
 
     @property
     def holding(self) -> bool:
         return self.state != IDLE
+
+    @property
+    def outcome(self) -> str:
+        """For the preview, on the frame in which the grip ends: what became of it."""
+        if self.thrown and self.swing is not None:
+            return f"THROWN {self.thrown}, speed {self.swing.speed:.1f}"
+        if self.swing is not None:
+            why = ", slanting" if self.swing.straight < config.TWO_HANDS_THROW_STRAIGHT else ""
+            return f"LET GO, speed {self.swing.speed:.1f} (thrown from {config.TWO_HANDS_THROW_SPEED:g}){why}"
+        return f"GRIP ENDED: {self.ended}" if self.ended else ""
 
 
 class HandNames:
@@ -301,8 +339,7 @@ class _Swing:
         self._trail.append((t, sum_x + x, sum_y + y * config.TWO_HANDS_UPRIGHT_SHARE))
         self._trail = [p for p in self._trail if t - p[0] <= 1.0]
 
-    def direction(self, t: float) -> str:
-        """Where to, or nothing if it was no throw."""
+    def judge(self, t: float) -> Swing:
         opened = self._opening_since if self._opening_since is not None else t
         recent = [p for p in self._trail if p[0] >= opened - config.TWO_HANDS_THROW_LOOK_BACK]
         best, dx, dy = 0.0, 0.0, 0.0
@@ -314,23 +351,21 @@ class _Swing:
                 if speed > best:
                     best, dx, dy = speed, x1 - x0, y1 - y0
                 break
-        if best < config.TWO_HANDS_THROW_SPEED:
-            return ""
+        if best <= 0.0:
+            return Swing()
         # A single hand found in the wrong place looks fast as well, once there or once
         # back. A swing is fast twice running, the same way.
         steps = [
             ((b[1] - a[1]) * dx + (b[2] - a[2]) * dy) / math.hypot(dx, dy) / (b[0] - a[0])
             for a, b in pairwise(recent)
         ]
-        least = config.TWO_HANDS_THROW_STEP_SHARE * config.TWO_HANDS_THROW_SPEED
-        if not any(a >= least and b >= least for a, b in pairwise(steps)):
-            return ""
-        along, across = max(abs(dx), abs(dy)), min(abs(dx), abs(dy))
-        if along < config.TWO_HANDS_THROW_STRAIGHT * across:
-            return ""  # slanting: not clear which was meant
+        steady = max((min(a, b) for a, b in pairwise(steps)), default=0.0)
         if abs(dx) > abs(dy):
-            return LEFT if dx < 0.0 else RIGHT
-        return UP if dy < 0.0 else DOWN
+            where = LEFT if dx < 0.0 else RIGHT
+        else:
+            where = UP if dy < 0.0 else DOWN
+        along, across = max(abs(dx), abs(dy)), min(abs(dx), abs(dy))
+        return Swing(best, where, along / across if across > 0.0 else math.inf, max(0.0, steady))
 
 
 class TwoHands:
@@ -409,10 +444,15 @@ class TwoHands:
             # moment. Its pinch was meant to take a window, not to click.
             self._press.swallow()
             lead_reading = replace(lead_reading, action=Action.PINCH_HOLD)
-        thrown = ""
+        thrown, ended, swing = "", "", None
         if self.holding and (
             not helper_held or lead_hand is None or not lead_active or lead != self._lead
         ):
+            ended = (
+                "helper lost" if helper_hand is None else "lead lost" if lead_hand is None
+                else "the other hand leads now" if lead != self._lead
+                else "output is off" if not lead_active else "let go"
+            )
             if (
                 self._state == MOVE and not helper_held and both and lead_active
                 and lead == self._lead and not bridged and not disputed
@@ -422,7 +462,8 @@ class TwoHands:
                 # Really let go, by a hand in view. Losing sight of one throws nothing.
                 assert lead_hand is not None
                 self._swing.update(lead_hand, cursor_delta != (0.0, 0.0), True, t, dt)
-                thrown = self._swing.direction(t)
+                swing = self._swing.judge(t)
+                thrown = swing.thrown
             self.let_go()
         if taken and not self.holding:
             if lead_hand is None or not lead_active:
@@ -448,7 +489,7 @@ class TwoHands:
             return GripFrame(
                 number=self._number, lead_action=lead_action,
                 lead_pressing=self._press.passed or self._press.owes_release, note=note,
-                thrown=thrown,
+                thrown=thrown, ended=ended, swing=swing,
             )
 
         state = STRETCH if lead_held else MOVE

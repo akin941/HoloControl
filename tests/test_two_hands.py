@@ -734,3 +734,13 @@ def test_carrying_and_stretching_a_little_askew_turns_nothing():
     assert _wheel(0.0, grow=0.005)[0] == 0.0
     turned, stage = _wheel(0.03)
     assert all(f.grip.turn == 0.0 for f in stage.frames if f.grip.state != STRETCH) and turned
+
+
+def test_how_a_grip_ended_is_told():
+    assert _swung((FAST, 0.0)).frames[-1].grip.outcome == ""
+    for options, words in (
+        ({"move": (FAST, 0.0)}, "THROWN RIGHT, speed"), ({"move": (0.008, 0.0)}, "LET GO, speed 1."),
+        ({"move": (FAST, 1.8 * FAST)}, "slanting"), ({"move": (0.0, 0.0), "helper": (None,)}, "ENDED: helper lost"),
+    ):
+        told = [f.grip.outcome for f in _swung(**options).frames if f.grip.outcome]
+        assert len(told) == 1 and words in told[0], told

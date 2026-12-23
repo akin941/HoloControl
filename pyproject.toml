@@ -35,6 +35,7 @@ holocontrol-replay = "holocontrol.replay:main"
 holocontrol-scenario = "holocontrol.scenario_cli:main"
 holocontrol-pose-eval = "holocontrol.pose_eval:main"
 holocontrol-bench-eval = "holocontrol.bench_eval:main"
+holocontrol-hands-eval = "holocontrol.two_hands_eval:main"
 holocontrol-sim = "holocontrol.sim.cli:main"
 
 [build-system]

@@ -32,7 +32,7 @@ _GLASS: Color = (46, 32, 14)
 _SMALL_BLUR = 4
 """The glow is worked out in a picture this many times smaller."""
 _TITLE = 30
-_THROWN_SHOWN_FRAMES = 25
+_OUTCOME_SHOWN_FRAMES = 25
 
 
 class HoloView:
@@ -41,7 +41,7 @@ class HoloView:
         self.width, self.height = config.HOLO_SIZE
         self._room = _room(self.width, self.height)
         self.show_camera = False
-        self._thrown, self._thrown_frames = "", 0
+        self._outcome, self._outcome_frames = "", 0
 
     def draw(
         self,
@@ -208,12 +208,12 @@ class HoloView:
         for i, (text, warning) in enumerate(more.get("fire_lines") or ()):
             if warning:
                 _centred(out, f"{text}  (a hint, not an alarm)", 60 + 34 * i, self.width * 0.6, _ALARM, 2)
-        if grip is not None and grip.thrown:
-            self._thrown, self._thrown_frames = grip.thrown, _THROWN_SHOWN_FRAMES
+        if grip is not None and grip.outcome:
+            self._outcome, self._outcome_frames = grip.outcome, _OUTCOME_SHOWN_FRAMES
         note = str(more.get("grip_note") or "")
-        if self._thrown_frames > 0:
-            self._thrown_frames -= 1
-            note = note or f"THROWN {self._thrown}"
+        if self._outcome_frames > 0:
+            self._outcome_frames -= 1
+            note = note or self._outcome
         if not note:
             if grip is not None and grip.state == STRETCH:
                 note = "both hands: pull apart, push together, turn like a wheel"

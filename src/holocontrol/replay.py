@@ -22,6 +22,7 @@ from typing import Any
 
 from holocontrol import config
 from holocontrol.app.metrics import SessionMetrics
+from holocontrol.app.session import Session
 from holocontrol.gestures.types import Action, CalibrationProfile
 from holocontrol.vision.landmarks import Hand, Point3D
 
@@ -111,13 +112,8 @@ def hands_from_record(record: dict[str, Any]) -> list[Hand]:
     return hands
 
 
-def replay(
-    header: dict[str, Any],
-    frames: list[dict[str, Any]],
-    *,
-    verify: bool = False,
-) -> tuple[ReplayResult, SessionMetrics]:
-    """Run the recorded frames through the live pipeline."""
+def session_from_header(header: dict[str, Any]) -> Session:
+    """A session set up as the recorded one was."""
     profile_data = header.get("profile")
     profile = (
         CalibrationProfile(
@@ -134,11 +130,20 @@ def replay(
     )
     mirror = bool(header.get("mirror", True))
 
-    from holocontrol.app.session import Session
-    session = Session(
+    return Session(
         profile=profile, mirror=mirror, button_enabled=True,
         two_hands=bool(header.get("two_hands", False)),
     )
+
+
+def replay(
+    header: dict[str, Any],
+    frames: list[dict[str, Any]],
+    *,
+    verify: bool = False,
+) -> tuple[ReplayResult, SessionMetrics]:
+    """Run the recorded frames through the live pipeline."""
+    session = session_from_header(header)
     cursor = FakeCursor()
     points_per_unit = float(
         header.get("config", {}).get(
