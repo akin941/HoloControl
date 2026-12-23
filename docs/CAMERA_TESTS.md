@@ -36,6 +36,10 @@ Sit so that both hands are in the picture. Ten times each, and count how often i
 - [ ] Pinch both at the same moment: it is taken; `ACTION` never shows a click.
 - [ ] Take the left hand out of view: one hand feels exactly as before.
 - [ ] Let the hands cross or touch: nothing jumps.
+- [ ] Hold a window, swing the right hand to the side and open the left one meanwhile: it
+      flies there and fills that half. The same to the other side, up (all of it) and down
+      (back to where it was). The preview says `THROWN ...`.
+- [ ] Carry a window at your usual speed and let go, twenty times: it is never thrown.
 
 Keep the trace: the numbers in `config.py` under "Two hands" are guesses until it has been
 looked at. Only when this feels right:
@@ -46,6 +50,8 @@ uv run holocontrol --cursor-debug --real-cursor --real-left-button --two-hands -
 
 - [ ] A Finder and a browser window can be taken, carried and stretched; they follow without
       stutter.
+- [ ] Thrown left, right, up and down they fill the half or the whole display without
+      going under the menu bar or the Dock, also on a second display, and come back.
 - [ ] The first run explains it if the Accessibility permission is missing.
 - [ ] Over the desktop or a full-screen app nothing is taken, and the preview says why.
 

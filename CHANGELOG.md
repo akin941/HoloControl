@@ -6,6 +6,9 @@ this project uses semantic versioning from 0.2.0 onward.
 ## [Unreleased]
 
 ### Added
+- **Throwing windows** (part of `--two-hands`): let go of a window while the other hand
+  swings. Left or right: it fills that half of the display. Up: all of it. Down: back to
+  where it was.
 - **Two hands** (`--two-hands`): pinch the hand that does not move the cursor to take
   the window under it, carry it with the other one, pinch both and pull apart to enlarge
   it. By default on virtual windows in the preview; `--real-windows` (with

@@ -245,7 +245,7 @@ that stays low until its rolling window has filled. It greys out and reads
 "face tracking off" rather than disappearing, so the feature stays
 discoverable.
 
-### Two hands: take, carry and stretch windows
+### Two hands: take, carry, stretch and throw windows
 
 ```bash
 uv run holocontrol --cursor-debug --two-hands            # virtual windows, nothing else is touched
@@ -260,6 +260,8 @@ Your right hand moves the cursor as always. The left one takes hold:
 | fist with the right hand | it waits while you bring the hand back |
 | **pinch right too** | both hands hold it: move both to carry it, pull apart to enlarge, push together to shrink |
 | open the left hand | it stays there |
+| **swing** the right hand left or right and open the left one meanwhile | it flies there and fills that half |
+| the same upwards / downwards | it fills the whole screen / goes back to where it was |
 
 With only one hand in view nothing changes. While both are, a click comes up to 0.1 s
 later, so that pinching both at once never clicks. If a hand goes out of view, the window
@@ -273,7 +275,8 @@ uv run holocontrol --cursor-debug --real-cursor --real-left-button --two-hands -
 ```
 
 It needs the same Accessibility permission as clicking. It asks macOS which window is
-under the cursor, and for its place and size; no title and no content. Full-screen
+under the cursor, for its place and size, and how large the displays are; no title and no
+content. Full-screen
 windows cannot be moved, and part of a window always stays on the screen. This has been
 tested against a stand-in for macOS, not yet on a Mac.
 

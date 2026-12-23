@@ -78,6 +78,7 @@ class DebugView:
     """Stateful renderer; one instance for the lifetime of the window."""
 
     def __init__(self, profile=None) -> None:
+        self._thrown, self._thrown_frames = "", 0
         self._last_gesture: Gesture | None = None
         self._last_change_t: float | None = None
         self._enter = (profile.contact_enter_2d
@@ -174,6 +175,11 @@ class DebugView:
             _outlined_text(frame, f"ENV: OFF  {environment_error}"[:90], (20, height - 14),
                            _COLOR_ACTIVE_WARNING)
         if two_hands:
+            if grip is not None and grip.thrown:
+                self._thrown, self._thrown_frames = grip.thrown, _THROWN_SHOWN_FRAMES
+            if self._thrown_frames > 0:
+                self._thrown_frames -= 1
+                grip_note = grip_note or f"THROWN {self._thrown}"
             _draw_two_hands(frame, hands, grip, grip_note, virtual_windows, virtual_held)
         annotated = self._draw_hands(frame, hands, readings)
         if real_banner:
@@ -897,7 +903,7 @@ def _draw_two_hands(
         ]
         cv2.line(frame, ends[0], ends[1], _COLOR_GLASS_HELD, 2, cv2.LINE_AA)
     text = {
-        "MOVE": "GRIP: carry it with the other hand; pinch both to stretch",
+        "MOVE": "GRIP: carry it with the other hand; swing and let go to throw; pinch both to stretch",
         "STRETCH": "GRIP: both hands hold it",
     }.get(state, "TWO HANDS: point at a window, pinch the other hand to take it")
     _outlined_text(frame, note or text, (20, height - 40), _COLOR_GLASS_HELD if state != "IDLE" else _COLOR_TEXT)
@@ -926,6 +932,7 @@ def _display_canvas(frame: np.ndarray) -> np.ndarray:
     return cv2.resize(frame, (round(width * scale), target_h), interpolation=cv2.INTER_LINEAR)
 
 
+_THROWN_SHOWN_FRAMES = 30
 _COLOR_GLASS = (200, 170, 90)
 _COLOR_GLASS_HELD = (255, 230, 120)
 

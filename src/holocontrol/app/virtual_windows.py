@@ -8,11 +8,16 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-from holocontrol.gestures.two_hands import MOVE, GripFrame
+from holocontrol.gestures.two_hands import DOWN, LEFT, MOVE, RIGHT, UP, GripFrame
 
 _SMALLEST, _LARGEST = 0.12, 0.95
 _KEEP = 0.06
 """So much of a window always stays in the picture."""
+_THROWN_TO = {
+    LEFT: (0.01, 0.02, 0.485, 0.96), RIGHT: (0.505, 0.02, 0.485, 0.96), UP: (0.01, 0.02, 0.98, 0.96),
+}
+_GLIDE = 0.35
+"""Share of the way that a thrown window covers in one frame."""
 
 
 @dataclass
@@ -22,6 +27,10 @@ class VirtualWindow:
     y: float
     w: float
     h: float
+    target: tuple[float, float, float, float] | None = None
+    """Where it is flying to."""
+    before: tuple[float, float, float, float] | None = None
+    """Place and size before it was first thrown."""
 
     def contains(self, x: float, y: float) -> bool:
         return self.x <= x <= self.x + self.w and self.y <= y <= self.y + self.h
@@ -38,11 +47,16 @@ class VirtualDesk:
         ]
         self.held: VirtualWindow | None = None
         self._number = 0
+        self._taken_at = (0.0, 0.0, 0.0, 0.0)
         self._cursor: tuple[float, float] | None = None
 
     def update(self, grip: GripFrame, cursor: tuple[float, float] | None) -> None:
         before, self._cursor = self._cursor, cursor
+        for window in self.windows:
+            _glide(window)
         if not grip.holding:
+            if grip.thrown and self.held is not None:
+                self._throw(self.held, grip.thrown)
             self.held, self._number = None, grip.number
             return
         if grip.number != self._number:
@@ -51,6 +65,8 @@ class VirtualDesk:
         one = self.held
         if one is None:
             return
+        if grip.scale != 1.0:
+            one.before = None  # it has a new size of its own
         scale = max(grip.scale, _SMALLEST / min(one.w, one.h))
         scale = min(scale, _LARGEST / max(one.w, one.h))
         w, h = one.w * scale, one.h * scale
@@ -73,5 +89,27 @@ class VirtualDesk:
             if one.contains(*cursor):
                 self.windows.remove(one)
                 self.windows.append(one)
+                one.target = None
+                self._taken_at = (one.x, one.y, one.w, one.h)
                 return one
         return None
+
+    def _throw(self, one: VirtualWindow, where: str) -> None:
+        if where == DOWN:
+            one.target, one.before = one.before, None
+            return
+        one.before = one.before or self._taken_at
+        one.target = _THROWN_TO[where]
+
+
+def _glide(one: VirtualWindow) -> None:
+    if one.target is None:
+        return
+    now = (one.x, one.y, one.w, one.h)
+    if max(abs(b - a) for a, b in zip(now, one.target, strict=True)) < 0.003:
+        one.x, one.y, one.w, one.h = one.target
+        one.target = None
+        return
+    one.x, one.y, one.w, one.h = (
+        a + _GLIDE * (b - a) for a, b in zip(now, one.target, strict=True)
+    )

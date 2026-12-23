@@ -31,6 +31,22 @@ def _services() -> Any:
     return ApplicationServices
 
 
+def _screens() -> list[Frame]:
+    """Every display without its menu bar and Dock, y down from the top of the first."""
+    import AppKit
+
+    screens = list(AppKit.NSScreen.screens() or ())
+    if not screens:
+        return []
+    top = float(screens[0].frame().size.height)
+    out = []
+    for screen in screens:
+        f = screen.visibleFrame()
+        w, h = float(f.size.width), float(f.size.height)
+        out.append(Frame(float(f.origin.x), top - float(f.origin.y) - h, w, h))
+    return out
+
+
 def memory_pool() -> Any:
     """A context for each round on a thread that is not the main one."""
     import objc
@@ -41,7 +57,8 @@ def memory_pool() -> Any:
 class MacOSWindows:
     """A ``WindowBackend``."""
 
-    def __init__(self, services: Any = None) -> None:
+    def __init__(self, services: Any = None, areas: list[Frame] | None = None) -> None:
+        """On the main thread: AppKit is asked for the displays here, once."""
         self._ax = services if services is not None else _services()
         if not self._ax.AXIsProcessTrusted():
             raise WindowPermissionError(
@@ -49,6 +66,9 @@ class MacOSWindows:
                 "System Settings > Privacy & Security > Accessibility"
             )
         self._system = self._ax.AXUIElementCreateSystemWide()
+        if areas is None:
+            areas = _screens() if services is None else []
+        self._areas = areas
         # An app that hangs must not hold us up for the usual six seconds.
         self._ax.AXUIElementSetMessagingTimeout(self._system, config.WINDOW_CALL_SECONDS)
 
@@ -70,6 +90,9 @@ class MacOSWindows:
         if place is None or size is None or min(size) < 1.0:
             return None
         return window, Frame(*place, *size)
+
+    def areas(self) -> list[Frame]:
+        return self._areas
 
     def raise_window(self, window: Any) -> None:
         with contextlib.suppress(Exception):

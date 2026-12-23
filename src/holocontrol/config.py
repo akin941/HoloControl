@@ -1087,6 +1087,21 @@ TWO_HANDS_MEMORY_SECONDS: float = 0.5
 # picture widths. Less: they are crossing, and the detector's names count.
 TWO_HANDS_LABEL_MARGIN: float = 0.1
 
+# Throwing: the helper lets go while the lead swings. CHOICES, no recording of a throw
+# exists yet.
+# The lead has to swing this fast. In hand sizes per second, wrist to knuckles, about 9 cm;
+# but sizes are measured up the picture and this across, so 4.5 is 8 sizes, 0.7 m/s.
+# Carrying something with care is a third of that.
+TWO_HANDS_THROW_SPEED: float = 4.5
+# ... on average over this long, so that one badly placed frame is no throw,
+TWO_HANDS_THROW_SECONDS: float = 0.06
+# ... and no longer than this before the helper's fingers began to open.
+TWO_HANDS_THROW_LOOK_BACK: float = 0.12
+# So many times further along than across, or it is not clear where to.
+TWO_HANDS_THROW_STRAIGHT: float = 1.5
+# The picture is wider than tall (16:9), so the same motion counts for more upwards.
+TWO_HANDS_UPRIGHT_SHARE: float = 0.5625
+
 # Real windows (--real-windows).
 
 # Longest one call to another program's window may take. macOS waits six seconds.

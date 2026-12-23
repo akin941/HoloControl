@@ -1,4 +1,4 @@
-# Two hands: take a window, carry it, stretch it
+# Two hands: take a window, carry it, stretch it, throw it
 
 Status: asked for by the owner on 2026-12-23 ("control with two hands, carry and use
 windows like Tony Stark"). The gestures below are the builder's proposal; they are off
@@ -16,6 +16,9 @@ The other one, the **helper**, had none until now:
 | ... lead makes a fist | the usual clutch: the window waits, the hand goes back |
 | ... lead pinches too | both hands hold it: moving both carries it, pulling them apart enlarges it, together shrinks it |
 | Helper lets go | the window stays where it is |
+| ... while the lead swings to the left or right | the window flies there and fills that half of its display |
+| ... upwards | it fills the whole display (not macOS full screen: menu bar and Dock stay) |
+| ... downwards | it goes back to the place and size it had before it was thrown |
 
 ## Rules
 
@@ -34,6 +37,14 @@ The other one, the **helper**, had none until now:
    would become a click. Hands keep the name of the place they were last seen at. If the
    detector insists for ten frames it is believed; until then nothing is pressed. If the
    other hand has only just gone out of view, a pinch of the helper presses nothing.
+
+7. **Only a real throw is one.** The helper has to be seen opening its fingers while the
+   lead swings, 0.7 m/s or more, clearly in one of four directions. Nothing is thrown when
+   a hand is lost, a fist takes the hand back, both hands hold the window, the lead
+   stopped first, or the switch is turned off. A throw is no click: no button is involved.
+
+The speed is that of the hand, in hand sizes, not of the cursor: the cursor stops at the
+edge of the screen, and is slower or faster than the hand on purpose.
 
 ## Two outputs
 
@@ -61,10 +72,16 @@ The other one, the **helper**, had none until now:
 - If the detector is wrong about the names for a third of a second or longer, the helper
   becomes the lead until it is right again, and its pinch clicks.
 - After pinching with both, the left hand alone clicks again half a second later.
+- With drawn hands a swing of 1 m/s or more was understood every time, also with trembling
+  landmarks; with 5 % of the frames missed 35 times in 40. A quick hand is blurred, so a
+  real camera may miss more. The recording will show it.
+- After a throw the size of a window comes back with a throw downwards only, and not once
+  it was stretched.
 - The macOS part has been tested against a stand-in only. Displays connected while it runs
   are not noticed.
 
 ## Not yet
 
-Throwing a window to a screen edge, turning, several windows at once, three dimensions.
+Throwing into corners or to another display, turning, several windows at once, three
+dimensions.
 First the owner has to like how taking and stretching feels.

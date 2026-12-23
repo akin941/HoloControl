@@ -1,4 +1,4 @@
-"""Moves the window that two hands hold. The pure part and its thread.
+"""Moves the window that two hands hold or throw. The pure part and its thread.
 
 The calls to other programs' windows can take long (an app that hangs), so they are
 made on a thread of their own; the frame loop only leaves the newest wish. Which calls
@@ -15,7 +15,7 @@ from dataclasses import dataclass, replace
 from typing import Any, Protocol
 
 from holocontrol import config
-from holocontrol.gestures.two_hands import MOVE, GripFrame
+from holocontrol.gestures.two_hands import DOWN, LEFT, MOVE, RIGHT, GripFrame
 from holocontrol.platform.base import ScreenGeometry
 
 logger = logging.getLogger(__name__)
@@ -43,6 +43,10 @@ class WindowBackend(Protocol):
         """Returns the size it really got: apps have limits of their own."""
         ...
 
+    def areas(self) -> list[Frame]:
+        """The part of each display that windows may fill."""
+        ...
+
 
 @dataclass(frozen=True)
 class _Wish:
@@ -52,6 +56,11 @@ class _Wish:
     dx: float = 0.0
     dy: float = 0.0
     scale: float = 1.0
+    thrown: str = ""
+
+
+_MOST_REMEMBERED = 20
+"""Thrown windows whose earlier place is known."""
 
 
 class WindowMover:
@@ -78,6 +87,8 @@ class WindowMover:
         self._start: Frame | None = None
         self._now: Frame | None = None
         self._number = 0
+        self._before: list[tuple[Any, Frame]] = []
+        """Thrown windows, and where they were before."""
         self.note = ""
         """Why nothing moves, for the overlay."""
         self.moved = 0
@@ -93,7 +104,12 @@ class WindowMover:
                 return
             wish = self._wish
             if not grip.holding:
-                self._end()
+                if wish is None or wish.thrown:
+                    pass  # on its way: that ends by itself
+                elif grip.thrown and grip.number == wish.number:
+                    self._wish = replace(wish, thrown=grip.thrown)
+                else:
+                    self._end()
             elif wish is None or wish.number != grip.number:
                 if cursor is not None and grip.number > self._ended:
                     self._end()
@@ -162,6 +178,11 @@ class WindowMover:
             # The app is gone or refuses. Nothing is held that would need releasing.
             logger.warning("window could not be moved: %s", exc)
             self._window, self.note = None, "that window does not answer"
+        if wish is not None and wish.thrown:
+            self._window = None
+            with self._lock:
+                if self._wish == wish:
+                    self._end()
 
     def _place(self, wish: _Wish | None) -> None:
         if wish is None:
@@ -185,6 +206,11 @@ class WindowMover:
             return
         if not self._still_wanted(wish):
             return
+        if wish.thrown:
+            self._throw(wish)
+            return
+        if wish.scale != 1.0:
+            self._forget(self._window)  # it has a new size of its own
         target = placed(self._start, wish.dx, wish.dy, wish.scale, self._geometry)
         if abs(target.w - self._now.w) >= 1.0 or abs(target.h - self._now.h) >= 1.0:
             w, h = self._backend.resize(self._window, target.w, target.h)
@@ -198,6 +224,52 @@ class WindowMover:
         if abs(target.x - self._now.x) >= 0.5 or abs(target.y - self._now.y) >= 0.5:
             self._backend.move(self._window, target.x, target.y)
         self._now = target
+
+    def _throw(self, wish: _Wish) -> None:
+        assert self._start is not None and self._now is not None
+        earlier = next((f for w, f in self._before if w == self._window), None)
+        if wish.thrown == DOWN:
+            if earlier is None:
+                return  # was never thrown: it stays where it was let go
+            target = earlier
+            self._forget(self._window)
+        else:
+            areas = self._backend.areas()
+            if not areas:
+                return
+            if earlier is None:
+                self._before = [*self._before, (self._window, self._start)][-_MOST_REMEMBERED:]
+            target = thrown_to(wish.thrown, self._now, areas)
+        # Its size, its place, and its size again: at the old place it may not have been
+        # allowed to become so large.
+        w, h = self._backend.resize(self._window, target.w, target.h)
+        for again in (abs(w - target.w) >= 1.0 or abs(h - target.h) >= 1.0, False):
+            if not self._still_wanted(wish):
+                return
+            # Larger than asked for: against the edge it was thrown to.
+            x = target.x + target.w - w if wish.thrown == RIGHT else target.x
+            self._backend.move(self._window, x, target.y)
+            if not again or not self._still_wanted(wish):
+                return
+            w, h = self._backend.resize(self._window, target.w, target.h)
+
+    def _forget(self, window: Any) -> None:
+        self._before = [(w, f) for w, f in self._before if w != window]
+
+
+def thrown_to(where: str, now: Frame, areas: list[Frame]) -> Frame:
+    """Half of the display the window is on, or all of it."""
+    x, y = now.x + now.w / 2.0, now.y + now.h / 2.0
+
+    def away(a: Frame) -> float:
+        return max(a.x - x, x - a.x - a.w, 0.0) + max(a.y - y, y - a.y - a.h, 0.0)
+
+    area = min(areas, key=away)
+    if where == LEFT:
+        return replace(area, w=area.w / 2.0)
+    if where == RIGHT:
+        return replace(area, x=area.x + area.w / 2.0, w=area.w / 2.0)
+    return area
 
 
 def placed(start: Frame, dx: float, dy: float, scale: float, screen: ScreenGeometry) -> Frame:

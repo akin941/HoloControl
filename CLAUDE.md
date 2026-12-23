@@ -155,8 +155,8 @@ first thing to learn when something feels wrong.
    `platform/macos_windows.py` alone may use the Accessibility interface, only
    behind `--real-windows` (`Capability.WINDOW_CONTROL`), and only to find a
    window at a point and read and set its place and size: never titles, content
-   or other elements. No keyboard, global event taps or
-   `pyautogui` without an explicit roadmap step and a safety review.
+   or other elements. (It asks AppKit once how large the
+   displays are, for thrown windows.) No keyboard, global event taps or `pyautogui` without an explicit roadmap step and a safety review.
 3. **Never a stuck button / never a jump**: every hand-loss, ownership switch,
    mapping guard, backend failure and shutdown path must release the button and
    must not warp the cursor. A button that is down without a pinch of the control

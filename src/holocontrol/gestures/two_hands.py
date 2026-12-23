@@ -1,4 +1,4 @@
-"""Two hands: the helper takes a window, the lead carries it, both stretch it.
+"""Two hands: the helper takes a window, the lead carries or throws it, both stretch it.
 
 What the gestures mean and why: docs/superpowers/specs/2026-12-23-two-hands-design.md.
 
@@ -25,6 +25,9 @@ MOVE = "MOVE"
 STRETCH = "STRETCH"
 """Both hold it."""
 
+LEFT, RIGHT, UP, DOWN = "LEFT", "RIGHT", "UP", "DOWN"
+"""Where a window is thrown."""
+
 _HELD = ("PINCHED", "HOLD", "RELEASING")
 _OTHER = {"LEFT": "RIGHT", "RIGHT": "LEFT"}
 
@@ -47,6 +50,8 @@ class GripFrame:
     """The button has been told of the pinch the lead holds."""
     note: str = ""
     """Why a pinch of the helper took nothing."""
+    thrown: str = ""
+    """Only on the frame in which the grip ends: the lead was swinging that way."""
 
     @property
     def holding(self) -> bool:
@@ -250,6 +255,68 @@ class _Track:
         return (0.0, 0.0) if math.hypot(dx, dy) < config.CURSOR_DEAD_ZONE else (dx, dy)
 
 
+class _Swing:
+    """How fast the lead swings, and where to. By the hand itself: the cursor stops at the
+    edge of the screen. In hand sizes, so that it does not matter how far away one sits."""
+
+    def __init__(self) -> None:
+        self._trail: list[tuple[float, float, float]] = []
+        self._raw: tuple[float, float] | None = None
+        self._opening_since: float | None = None
+
+    def reset(self) -> None:
+        self._trail.clear()
+        self._raw = self._opening_since = None
+
+    def update(self, lead: Hand, moved: bool, opening: bool, t: float, dt: float) -> None:
+        """``moved``: the cursor went along. It does not while a fist takes the hand back.
+        ``opening``: the helper's fingers have begun to let go."""
+        if not opening:
+            self._opening_since = None
+        elif self._opening_since is None:
+            self._opening_since = t
+        anchor, size = get_anchor(lead.points, config.CURSOR_ANCHOR_MODE), _size(lead)
+        if anchor is None or size <= 0.0:
+            self._trail.clear()
+            return
+        raw, before = (anchor.x, anchor.y), self._raw
+        self._raw = raw
+        if before is None:
+            return
+        far = min(config.CURSOR_OUTLIER_MAX_JUMP, config.TWO_HANDS_MAX_SPEED * max(dt, 1e-3))
+        if not moved or math.dist(raw, before) > far:
+            self._trail.clear()  # frozen, still, or found in another place
+            return
+        x, y = (raw[0] - before[0]) / size, (raw[1] - before[1]) / size
+        if not self._trail:
+            self._trail.append((t - dt, 0.0, 0.0))
+        _, sum_x, sum_y = self._trail[-1]
+        self._trail.append((t, sum_x + x, sum_y + y * config.TWO_HANDS_UPRIGHT_SHARE))
+        self._trail = [p for p in self._trail if t - p[0] <= 1.0]
+
+    def direction(self, t: float) -> str:
+        """Where to, or nothing if it was no throw."""
+        opened = self._opening_since if self._opening_since is not None else t
+        recent = [p for p in self._trail if p[0] >= opened - config.TWO_HANDS_THROW_LOOK_BACK]
+        best, dx, dy = 0.0, 0.0, 0.0
+        for i, (t0, x0, y0) in enumerate(recent):
+            for t1, x1, y1 in recent[i + 1 :]:
+                if t1 - t0 < config.TWO_HANDS_THROW_SECONDS - 1e-6:
+                    continue
+                speed = math.hypot(x1 - x0, y1 - y0) / (t1 - t0)
+                if speed > best:
+                    best, dx, dy = speed, x1 - x0, y1 - y0
+                break
+        if best < config.TWO_HANDS_THROW_SPEED:
+            return ""
+        along, across = max(abs(dx), abs(dy)), min(abs(dx), abs(dy))
+        if along < config.TWO_HANDS_THROW_STRAIGHT * across:
+            return ""  # slanting: not clear which was meant
+        if abs(dx) > abs(dy):
+            return LEFT if dx < 0.0 else RIGHT
+        return UP if dy < 0.0 else DOWN
+
+
 class TwoHands:
     """Call ``update`` once per frame, after the cursor's own update."""
 
@@ -266,6 +333,7 @@ class TwoHands:
         """Distance between the hands on the last frame, in hand sizes."""
         self._apart_first: float | None = None
         self._stretching = False
+        self._swing = _Swing()
 
     @property
     def holding(self) -> bool:
@@ -321,9 +389,19 @@ class TwoHands:
             # moment. Its pinch was meant to take a window, not to click.
             self._press.swallow()
             lead_reading = replace(lead_reading, action=Action.PINCH_HOLD)
+        thrown = ""
         if self.holding and (
             not helper_held or lead_hand is None or not lead_active or lead != self._lead
         ):
+            if (
+                self._state == MOVE and not helper_held and both and lead_active
+                and lead == self._lead and not bridged and not disputed
+                and helper_reading is not None and helper_reading.action is Action.PINCH_RELEASE
+            ):
+                # Really let go, by a hand in view. Losing sight of one throws nothing.
+                assert lead_hand is not None
+                self._swing.update(lead_hand, cursor_delta != (0.0, 0.0), True, t, dt)
+                thrown = self._swing.direction(t)
             self.let_go()
         if taken and not self.holding:
             if lead_hand is None or not lead_active:
@@ -349,6 +427,7 @@ class TwoHands:
             return GripFrame(
                 number=self._number, lead_action=lead_action,
                 lead_pressing=self._press.passed or self._press.owes_release, note=note,
+                thrown=thrown,
             )
 
         state = STRETCH if lead_held else MOVE
@@ -358,19 +437,28 @@ class TwoHands:
         dx, dy, scale = 0.0, 0.0, 1.0
         assert lead_hand is not None and helper_hand is not None
         if bridged:
-            self._still()  # one of them is not really in view
+            # One of them is not really in view: the window waits. A swing of the lead
+            # goes on if it is only the helper.
+            self._still(swing=lead in bridged)
         elif state == MOVE:
             dx, dy = cursor_delta
         else:
             dx, dy, scale = self._both(lead_hand, helper_hand, cursor_delta, dt)
+        if state == MOVE and lead not in bridged:
+            self._swing.update(
+                lead_hand, cursor_delta != (0.0, 0.0),
+                helper_reading is not None and helper_reading.pinch_state == "RELEASING", t, dt,
+            )
         return GripFrame(state, self._number, dx, dy, scale, lead_action, note=note)
 
-    def _still(self) -> None:
-        """Begin from here: the next frame moves nothing."""
+    def _still(self, *, swing: bool = True) -> None:
+        """Begin from here: the next frame moves nothing. ``swing``: that too."""
         self._lead_track.reset()
         self._helper_track.reset()
         self._apart = self._apart_first = None
         self._stretching = False
+        if swing:
+            self._swing.reset()
 
     def _both(
         self, lead: Hand, helper: Hand, cursor_delta: tuple[float, float], dt: float

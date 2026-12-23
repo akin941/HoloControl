@@ -12,7 +12,17 @@ from holocontrol import config
 from holocontrol.app.session import Session
 from holocontrol.app.virtual_windows import VirtualDesk
 from holocontrol.capabilities import Capability, CapabilitySet
-from holocontrol.gestures.two_hands import IDLE, MOVE, STRETCH, GripFrame, HandNames
+from holocontrol.gestures.two_hands import (
+    DOWN,
+    IDLE,
+    LEFT,
+    MOVE,
+    RIGHT,
+    STRETCH,
+    UP,
+    GripFrame,
+    HandNames,
+)
 from holocontrol.vision.debug_view import DebugView
 from holocontrol.vision.landmarks import Point3D
 from tests.hand_factory import FingerStates, make_hand
@@ -536,3 +546,130 @@ def test_the_preview_shows_windows_and_state():
     off = desk.windows[0]
     off.x, off.y = -0.3, 0.99  # partly or wholly outside
     draw(two_hands=True, virtual_windows=tuple(desk.windows))
+
+
+# -- throwing --------------------------------------------------------------------------
+
+
+def _swung(move, *, frames=5, after=8, still=0, lead=OPEN, helper=(OPEN,), size=0.5, mirror=False):
+    """Take hold, swing the lead by ``move`` per frame, let go meanwhile."""
+    stage = Stage(mirror=mirror)
+    x, y = (0.15 if move[0] > 0.0 else 0.4), 0.5
+    stage.run(8, (OPEN, x), (OPEN, L), size=size)
+    stage.run(8, (OPEN, x), (SHUT, L), size=size)
+
+    def step(moving, left):
+        nonlocal x, y
+        if moving:
+            x, y = x + move[0], y + move[1]
+        hands = [_hand("RIGHT", lead, x, y, size)]
+        if left is not None:
+            hands.append(_hand("LEFT", left, L, size=size))
+        stage.step(hands)
+
+    for _ in range(frames):
+        step(True, SHUT)
+    for _ in range(still):
+        step(False, SHUT)
+    for i in range(after):
+        step(not still, helper[min(i, len(helper) - 1)])
+    return stage
+
+
+def _thrown(stage):
+    return [f.grip.thrown for f in stage.frames if f.grip.thrown]
+
+
+FAST = 0.036  # per frame: 1.1 picture widths, or 5.4 hand sizes, a second
+
+
+@pytest.mark.parametrize("move, where", [((FAST, 0), RIGHT), ((-FAST, 0), LEFT), ((0, -2 * FAST), UP), ((0, 2 * FAST), DOWN)])
+def test_letting_go_in_a_swing_throws_it_that_way(move, where):
+    stage = _swung(move)
+    assert _thrown(stage) == [where]
+    assert stage.frames[-1].grip.state == IDLE and stage.events == []
+
+
+def test_in_a_mirrored_picture_it_flies_where_the_cursor_goes():
+    stage = _swung((FAST, 0.0), mirror=True)
+    assert _thrown(stage) == [LEFT] and sum(f.cursor.cursor_dx for f in stage.frames) < 0
+
+
+@pytest.mark.parametrize("why, options", [
+    ("carried with care", {"move": (0.008, 0.0)}),
+    ("stopped before letting go", {"move": (FAST, 0.0), "still": 6}),
+    ("slanting", {"move": (FAST, 1.8 * FAST)}),
+    ("the helper is lost, not opened", {"move": (FAST, 0.0), "helper": (None,)}),
+    ("a fist takes the hand back", {"move": (FAST, 0.0), "lead": FIST}),
+    ("both hold it", {"move": (FAST, 0.0), "lead": SHUT}),
+])
+def test_what_is_no_throw(why, options):
+    stage = _swung(**options)
+    assert any(f.grip.holding for f in stage.frames), why
+    assert _thrown(stage) == [] and stage.frames[-1].grip.state == IDLE
+
+
+def test_far_away_the_same_swing_is_enough():
+    """Half as large in the picture, half as fast in the picture."""
+    assert _thrown(_swung((FAST / 2.0, 0.0), size=0.25)) == [RIGHT]
+    assert _thrown(_swung((FAST / 2.0, 0.0))) == []
+
+
+def test_a_missed_frame_of_the_helper_does_not_spoil_a_throw():
+    assert _thrown(_swung((FAST, 0.0), helper=(None, OPEN))) == [RIGHT]
+
+
+def test_one_frame_in_the_wrong_place_throws_nothing():
+    for far in (0.05, 0.1, 0.2):
+        stage = Stage()
+        _taken(stage)
+        for i in range(12):
+            stage.step([
+                _hand("RIGHT", OPEN, R + (far if i == 4 else 0.0)), _hand("LEFT", SHUT if i < 3 else OPEN, L)
+            ])
+        assert _thrown(stage) == [], far
+
+
+def test_a_throw_needs_a_grip_and_happens_once():
+    pick = np.random.default_rng(3)
+    thrown = 0
+    for _ in range(40):
+        stage, x, y = Stage(), 0.3, 0.5
+        for _ in range(12):
+            left = [OPEN, OPEN, SHUT, SHUT, SHUT, None][pick.integers(6)]
+            right = [OPEN, OPEN, OPEN, OPEN, FIST, SHUT, None][pick.integers(7)]
+            move = pick.uniform(-0.07, 0.07, 2)
+            for _ in range(int(pick.integers(2, 9))):
+                x, y = float(np.clip(x + move[0], 0.05, 0.55)), float(np.clip(y + move[1], 0.2, 0.8))
+                hands = [_hand("RIGHT", right, x, y)] if right else []
+                stage.step(hands + ([_hand("LEFT", left, 0.8)] if left else []))
+        for before, frame in zip(stage.frames, stage.frames[1:], strict=False):
+            if frame.grip.thrown:
+                thrown += 1
+                assert before.grip.state == MOVE and frame.grip.state == IDLE
+                assert before.grip.number == frame.grip.number
+                assert frame.button_state == "UP"
+    assert thrown > 2
+
+
+def test_virtual_windows_fly_to_the_side_fill_the_picture_and_come_back():
+    desk, notes = VirtualDesk(), (0.10, 0.16, 0.26, 0.30)
+
+    def throw(where, number, at):
+        desk.update(GripFrame(IDLE, number - 1), at)
+        desk.update(GripFrame(MOVE, number), at)
+        assert desk.held is not None
+        desk.update(GripFrame(IDLE, number, thrown=where), at)
+        for _ in range(40):
+            desk.update(GripFrame(IDLE, number), at)
+        one = desk.windows[-1]
+        assert one.name == "Notes" and one.target is None
+        return one.x, one.y, one.w, one.h
+
+    x, _, w, h = throw(RIGHT, 1, (0.2, 0.2))
+    assert x > 0.5 and w < 0.5 and h > 0.9
+    x, _, w, _ = throw(LEFT, 2, (0.95, 0.9))
+    assert x < 0.05 and w < 0.5
+    assert throw(UP, 3, (0.2, 0.9))[2] > 0.9
+    assert throw(DOWN, 4, (0.5, 0.5)) == pytest.approx(notes)
+    assert throw(DOWN, 5, (0.2, 0.2)) == pytest.approx(notes)  # nothing to go back to

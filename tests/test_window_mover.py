@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import ast
 import os
+import sys
 import threading
 import time
 from pathlib import Path
@@ -15,7 +16,7 @@ import pytest
 from holocontrol import config
 from holocontrol.app.cli import main
 from holocontrol.capabilities import Capability, CapabilitySet
-from holocontrol.gestures.two_hands import IDLE, MOVE, STRETCH, GripFrame
+from holocontrol.gestures.two_hands import DOWN, IDLE, LEFT, MOVE, RIGHT, STRETCH, UP, GripFrame
 from holocontrol.platform.base import ScreenGeometry
 from holocontrol.platform.macos_windows import MacOSWindows, WindowPermissionError
 from holocontrol.platform.window_mover import Frame, WindowMover, placed
@@ -31,6 +32,9 @@ class FakeWindows:
         self.calls.append(("find", x, y))
         f = self.frame
         return ("w", f) if f.x <= x <= f.x + f.w and f.y <= y <= f.y + f.h else None
+
+    def areas(self):
+        return [Frame(0.0, 25.0, 1500.0, 800.0), Frame(-500.0, 0.0, 500.0, 900.0)]
 
     def raise_window(self, window):
         self.calls.append(("raise",))
@@ -224,6 +228,87 @@ def test_an_app_that_fails_is_let_go_and_the_next_one_works():
     assert windows.frame.x == pytest.approx(200.0)
 
 
+# -- throwing ----------------------------------------------------------------------------
+
+
+def _throw(mover, where, number, at=(150.0, 120.0)):
+    mover.update(GripFrame(MOVE, number), at)
+    mover.update(GripFrame(IDLE, number, thrown=where), at)
+    mover.update(GripFrame(IDLE, number), at)
+
+
+def test_thrown_windows_fill_half_or_all_of_their_display_and_come_back():
+    windows = FakeWindows()
+    mover, before = _mover(windows), windows.frame
+    _throw(mover, LEFT, 1)
+    assert windows.frame == Frame(0.0, 25.0, 750.0, 800.0)
+    _throw(mover, RIGHT, 2)
+    assert windows.frame == Frame(750.0, 25.0, 750.0, 800.0)
+    _throw(mover, UP, 3, (800.0, 100.0))
+    assert windows.frame == Frame(0.0, 25.0, 1500.0, 800.0)
+    _throw(mover, DOWN, 4)
+    assert windows.frame == before
+    calls = len(windows.calls)
+    _throw(mover, DOWN, 5)  # nothing to go back to
+    assert windows.frame == before and {c[0] for c in windows.calls[calls:]} == {"find", "raise"}
+
+
+def test_it_stays_on_the_display_it_is_on():
+    windows = FakeWindows(Frame(-450.0, 50.0, 300.0, 200.0))
+    _throw(_mover(windows), RIGHT, 1, (-400.0, 60.0))
+    assert windows.frame == Frame(-250.0, 0.0, 250.0, 900.0)
+
+
+def test_one_that_cannot_become_so_narrow_still_ends_at_the_edge():
+    windows = FakeWindows()
+    windows.least = (900.0, 0.0)
+    _throw(_mover(windows), RIGHT, 1)
+    assert (windows.frame.x, windows.frame.w) == (600.0, 900.0)
+
+
+def test_after_stretching_it_has_a_new_size_to_come_back_to():
+    windows = FakeWindows()
+    mover = _mover(windows)
+    _throw(mover, LEFT, 1)
+    mover.update(GripFrame(STRETCH, 2), (150.0, 120.0))
+    mover.update(GripFrame(STRETCH, 2, scale=0.5), (150.0, 120.0))
+    mover.update(GripFrame(IDLE, 2), (150.0, 120.0))
+    small = windows.frame
+    _throw(mover, DOWN, 3, (300.0, 400.0))
+    assert windows.frame == small
+
+
+def test_a_throw_is_carried_out_although_the_hand_is_gone_but_not_after_switching_off():
+    for off in (False, True):
+        windows, go = FakeWindows(), threading.Event()
+        real = windows.find
+        windows.find = lambda *a, real=real, go=go: (real(*a), go.wait(5.0))[0]
+        mover = WindowMover(windows, SCREEN, 1000.0)
+        _throw(mover, LEFT, 1)
+        if off:
+            mover.let_go()
+        go.set()
+        if not off:
+            _until(lambda windows=windows: windows.frame.w == 750.0)
+            _until(lambda mover=mover: mover._wish is None)
+        mover.close()
+        assert ("raise",) not in windows.calls if off else windows.frame.x == 0.0
+
+
+def test_the_next_window_can_be_taken_while_one_still_flies():
+    windows, go = FakeWindows(), threading.Event()
+    real = windows.resize
+    windows.resize = lambda *a: (go.wait(5.0), real(*a))[1]
+    mover = WindowMover(windows, SCREEN, 1000.0)
+    _throw(mover, LEFT, 1)
+    _until(lambda: ("raise",) in windows.calls)
+    mover.update(GripFrame(MOVE, 2), (200.0, 120.0))
+    go.set()
+    _until(lambda: mover.moved == 2)
+    mover.update(GripFrame(IDLE, 2), (200.0, 120.0))
+    mover.close()
+
+
 # -- the macOS calls ---------------------------------------------------------------------
 
 
@@ -297,6 +382,20 @@ def test_finding_moving_and_resizing_a_window(role):
     assert services.window["AXPosition"][2] == (77.0, 88.0)
     assert ("AXRaise", "window") in services.done
     assert ("timeout", "window", config.WINDOW_CALL_SECONDS) in services.done
+
+
+def test_the_displays_are_asked_for_once(monkeypatch):
+    def screen(x, y, w, h, full):
+        def rect(x, y, w, h):
+            return SimpleNamespace(origin=SimpleNamespace(x=x, y=y), size=SimpleNamespace(width=w, height=h))
+        return SimpleNamespace(visibleFrame=lambda: rect(x, y, w, h), frame=lambda: rect(0, 0, w, full))
+
+    # y goes up from the bottom of the first display: a Dock of 60 and a menu bar of 25.
+    screens = [screen(0, 60, 1440, 815, 900), screen(1440, 200, 1000, 700, 700)]
+    kit = SimpleNamespace(NSScreen=SimpleNamespace(screens=lambda: screens))
+    monkeypatch.setitem(sys.modules, "AppKit", kit)
+    monkeypatch.setattr("holocontrol.platform.macos_windows._services", FakeServices)
+    assert MacOSWindows().areas() == [Frame(0.0, 25.0, 1440.0, 815.0), Frame(1440.0, 0.0, 1000.0, 700.0)]
 
 
 def test_it_reads_nothing_but_place_and_size():
