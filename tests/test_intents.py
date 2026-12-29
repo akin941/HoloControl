@@ -141,8 +141,8 @@ def _listen(path):
     return one
 
 
-def test_only_this_user_can_open_it_and_everybody_hears_the_same(tmp_path):
-    path = tmp_path / "inner" / "i.sock"
+def test_only_this_user_can_open_it_and_everybody_hears_the_same(short_path):
+    path = short_path / "inner" / "i.sock"
     door = IntentSocket(path, {"type": "hello"})
     assert stat.S_IMODE(path.stat().st_mode) == 0o600
     listeners = [_listen(path) for _ in range(3)]
@@ -157,18 +157,18 @@ def test_only_this_user_can_open_it_and_everybody_hears_the_same(tmp_path):
     assert listeners[0].recv(10) == b"" and not path.exists()
 
 
-def test_the_folder_it_makes_can_be_entered(tmp_path):
-    door = IntentSocket(tmp_path / "a" / "b" / "i.sock", {})
-    for folder in (tmp_path / "a", tmp_path / "a" / "b"):
+def test_the_folder_it_makes_can_be_entered(short_path):
+    door = IntentSocket(short_path / "a" / "b" / "i.sock", {})
+    for folder in (short_path / "a", short_path / "a" / "b"):
         assert stat.S_IMODE(folder.stat().st_mode) & 0o700 == 0o700
     door.close()
-    (tmp_path / "file").write_text("x")
+    (short_path / "file").write_text("x")
     with pytest.raises(IntentSocketError):
-        IntentSocket(tmp_path / "file" / "i.sock", {})
+        IntentSocket(short_path / "file" / "i.sock", {})
 
 
-def test_who_does_not_listen_is_cut_off_within_a_second_or_two(tmp_path):
-    door, stage = IntentSocket(tmp_path / "i.sock", {"type": "hello"}), Stage()
+def test_who_does_not_listen_is_cut_off_within_a_second_or_two(short_path):
+    door, stage = IntentSocket(short_path / "i.sock", {"type": "hello"}), Stage()
     _listen_ = _listen(door.path)
     stage.run(200, (OPEN, R))
     stream = IntentStream()
@@ -181,16 +181,16 @@ def test_who_does_not_listen_is_cut_off_within_a_second_or_two(tmp_path):
     door.close()
 
 
-def test_only_its_own_socket_is_taken_away(tmp_path):
-    door = IntentSocket(tmp_path / "i.sock", {})
+def test_only_its_own_socket_is_taken_away(short_path):
+    door = IntentSocket(short_path / "i.sock", {})
     door.path.unlink()
     door.path.write_text("mine")
     door.close()
-    assert (tmp_path / "i.sock").read_text() == "mine"
+    assert (short_path / "i.sock").read_text() == "mine"
 
 
-def test_a_slow_listener_is_cut_off_and_holds_up_nobody(tmp_path):
-    door = IntentSocket(tmp_path / "i.sock", {"type": "hello"})
+def test_a_slow_listener_is_cut_off_and_holds_up_nobody(short_path):
+    door = IntentSocket(short_path / "i.sock", {"type": "hello"})
     slow, quick = _listen(door.path), _listen(door.path)
     heard = []
     thread = threading.Thread(target=lambda: [heard.append(d) for d in iter(lambda: quick.recv(1 << 20), b"")])
@@ -208,8 +208,8 @@ def test_a_slow_listener_is_cut_off_and_holds_up_nobody(tmp_path):
     assert sum(map(len, heard)) > len(whole)
 
 
-def test_more_than_eight_and_those_who_left(tmp_path):
-    door = IntentSocket(tmp_path / "i.sock", {"type": "hello"})
+def test_more_than_eight_and_those_who_left(short_path):
+    door = IntentSocket(short_path / "i.sock", {"type": "hello"})
     many = [_listen(door.path) for _ in range(8)]
     door.publish([])
     assert door.listeners == 8
@@ -224,8 +224,8 @@ def test_more_than_eight_and_those_who_left(tmp_path):
     door.close()
 
 
-def test_what_a_crash_left_is_taken_away_and_nothing_else(tmp_path):
-    path = tmp_path / "i.sock"
+def test_what_a_crash_left_is_taken_away_and_nothing_else(short_path):
+    path = short_path / "i.sock"
     left = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
     left.bind(str(path))
     left.close()
@@ -238,11 +238,11 @@ def test_what_a_crash_left_is_taken_away_and_nothing_else(tmp_path):
     with pytest.raises(IntentSocketError, match="left alone"):
         IntentSocket(path, {})
     assert path.read_text() == "mine"
-    os.symlink(path, tmp_path / "link")
+    os.symlink(path, short_path / "link")
     with pytest.raises(IntentSocketError):
-        IntentSocket(tmp_path / "link", {})
+        IntentSocket(short_path / "link", {})
     with pytest.raises(IntentSocketError, match="cannot listen"):
-        IntentSocket(tmp_path / ("x" * 150), {})
+        IntentSocket(short_path / ("x" * 150), {})
 
 
 def test_it_never_reads_and_never_uses_a_network():
@@ -251,12 +251,12 @@ def test_it_never_reads_and_never_uses_a_network():
     assert not names & {"recv", "recvfrom", "makefile", "AF_INET", "AF_INET6"}
 
 
-def test_the_example_stops_when_nothing_comes(tmp_path):
+def test_the_example_stops_when_nothing_comes(short_path):
     import subprocess
     import sys
     import time
 
-    door = IntentSocket(tmp_path / "i.sock", IntentStream().hello())
+    door = IntentSocket(short_path / "i.sock", IntentStream().hello())
     run = subprocess.Popen(
         [sys.executable, "examples/intents_client.py", str(door.path)], stdout=subprocess.PIPE, text=True
     )

@@ -5,17 +5,16 @@ AppKit at module level.
 
 from __future__ import annotations
 
+import subprocess
 import sys
 
 import pytest
 
 
 def test_hud_import_does_not_import_appkit_at_module_level():
-    sys.modules.pop("holocontrol.platform.macos_hud", None)
-    sys.modules.pop("AppKit", None)
-    import holocontrol.platform.macos_hud  # noqa: F401
-
-    assert "AppKit" not in sys.modules
+    # In a program of its own: on a Mac AppKit cannot be loaded a second time.
+    code = "import sys, holocontrol.platform.macos_hud; sys.exit('AppKit' in sys.modules)"
+    assert subprocess.run([sys.executable, "-c", code], timeout=60).returncode == 0
 
 
 def test_hud_geometry_for_each_corner():

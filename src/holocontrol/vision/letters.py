@@ -70,7 +70,9 @@ def write(image: np.ndarray, text: str, at: tuple[int, int], size: int, color: C
 @lru_cache(maxsize=512)
 def wrapped(text: str, size: int, wide: int) -> tuple[str, ...]:
     """``text`` in lines of at most ``wide`` pixels, broken between words if possible. After
-    ``MOST_LINES`` it is cut off: a file without any spaces must not hold up the picture."""
+    ``MOST_LINES`` it is cut off: a file without any spaces must not hold up the picture. For
+    the same reason nothing longer than ``wide`` letters is measured: none is narrower than a
+    pixel."""
     out: list[str] = []
     for paragraph in text.expandtabs(4).splitlines():
         if len(out) >= MOST_LINES:
@@ -79,14 +81,14 @@ def wrapped(text: str, size: int, wide: int) -> tuple[str, ...]:
         line = ""
         for word in paragraph.split(" "):
             longer = f"{line} {word}" if line else word
-            if width(longer, size) <= wide:
+            if len(longer) <= wide and width(longer, size) <= wide:
                 line = longer
                 continue
             if line:
                 out.append(line)
             start = 0
             while len(out) < MOST_LINES:
-                rest = word[start : start + wide + 1]  # no letter is narrower than a pixel
+                rest = word[start : start + wide + 1]
                 if len(word) - start <= wide and width(rest, size) <= wide:
                     break
                 fits = _fitting(rest, size, wide)

@@ -16,10 +16,13 @@ FRAME = np.zeros((120, 160, 3), dtype=np.uint8)
 
 def _run(monkeypatch, tmp_path, *, frozen, ends, closed_from=0.4, opens_at=99.0):
     """The camera freezes from ``frozen[0]`` to ``frozen[1]``. What the button was told."""
-    began, told = time.monotonic(), []
+    # From the first picture on: until then the program may take its time, as on a Mac.
+    clock, told = [], []
 
     def now():
-        return time.monotonic() - began
+        if not clock:
+            clock.append(time.monotonic())
+        return time.monotonic() - clock[0]
 
     class Freezes:
         def __init__(self, *args, **kwargs):
@@ -30,7 +33,7 @@ def _run(monkeypatch, tmp_path, *, frozen, ends, closed_from=0.4, opens_at=99.0)
             if frozen[0] < t < frozen[1]:
                 t = frozen[0]
             i = int(t * 30)
-            return FRAME, began + i / 30, i
+            return FRAME, clock[0] + i / 30, i
 
         @property
         def exhausted(self):

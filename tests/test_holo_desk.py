@@ -595,3 +595,15 @@ def test_the_whole_loop_with_drawn_hands(tmp_path, monkeypatch, capsys):
     )
     assert code == 0 and seen[0] is None and seen[-1] is None
     assert any(h is not None and h.name == SOLID for h in seen)
+
+
+@pytest.mark.parametrize("kind, shown", [("PNG", True), ("JPEG", True), ("TIFF", True), ("BMP", True), ("GIF", False), ("PPM", False)])
+def test_only_the_formats_it_shows_are_even_tried(tmp_path, kind, shown):
+    """By what is in the file, not by its name."""
+    from PIL import Image
+
+    from holocontrol.app.desk_files import _read
+
+    path = tmp_path / "holiday.jpg"
+    Image.new("RGB", (40, 30), (10, 200, 30)).save(path, format=kind)
+    assert (_read(path) is not None) == shown

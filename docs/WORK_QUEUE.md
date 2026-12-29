@@ -52,6 +52,14 @@ Fourth round, 2026-12-29:
 | 24 | Instructions of the guided trial in the owner's language | they are read standing in front of a camera, with both hands busy | done: `--language`, by itself where the computer speaks Turkish |
 | 25 | Learning from what failed: a way refused several times becomes dear for a while | one car of 40 tries the same tight gap for ever | done: 40 of 40 |
 
+Fifth round, the same day:
+
+| # | What | Why here | State |
+|---|---|---|---|
+| 26 | Everything on a real Mac, on GitHub's machines | the code that only a Mac can run had only met stand-ins; whatever is wrong there should not be found by the owner | running |
+| 27 | Known security flaws in what is installed | Dependabot could not update two packages by itself | Pillow 13.0.0. protobuf stays at 4.25.9, which mediapipe 0.10.21 needs: its flaw is in reading JSON into messages, which nothing here does |
+| 28 | A bound for the longest control step | half take 20 ms, the longest 94 of the 50 there are | |
+
 ## Waits for the owner
 
 Nothing here is started without them.

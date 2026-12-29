@@ -187,6 +187,19 @@ def test_the_preview_window_opens_and_closes():
 def test_the_check_names_what_it_finds_on_this_mac():
     from holocontrol.app.check import check_mac, check_program
 
-    names = {f.name: f for f in (*check_program(), *check_mac())}
+    names = {f.what: f for f in (*check_program(), *check_mac())}
     assert len(names) >= 4
     assert all(isinstance(f.detail, str) for f in names.values())
+
+
+def test_how_long_letters_take_here():
+    """A long note once took 2.4 s on a Mac and 0.1 s elsewhere."""
+    import time
+
+    from holocontrol.vision import letters
+
+    letters.width("a", 14)
+    for text in ("x" * 200_000, "ab " * 60_000):
+        began = time.perf_counter()
+        letters.wrapped(text, 14, 200)
+        assert time.perf_counter() - began < 0.5

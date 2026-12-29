@@ -106,9 +106,9 @@ def test_told_to_drive_into_a_wall_the_governor_still_stops_it():
     assert report.top_speed > 0.6
 
 
-def test_from_the_hand_to_the_wheels_through_the_socket(tmp_path):
+def test_from_the_hand_to_the_wheels_through_the_socket(short_path):
     stream, clock = IntentStream(), [0.0]
-    door = IntentSocket(tmp_path / "i.sock", stream.hello())
+    door = IntentSocket(short_path / "i.sock", stream.hello())
     link, stage = HandLink(door.path, ROVER, lambda: clock[0]), Stage()
     speeds, y = {}, 0.6
     for i in range(110):
@@ -123,8 +123,8 @@ def test_from_the_hand_to_the_wheels_through_the_socket(tmp_path):
     assert link.wish(0.0) == STOP and not link.connected
 
 
-def test_nonsense_and_a_lost_connection_stop_it(tmp_path):
-    door = IntentSocket(tmp_path / "i.sock", {"type": "hello"})
+def test_nonsense_and_a_lost_connection_stop_it(short_path):
+    door = IntentSocket(short_path / "i.sock", {"type": "hello"})
     link = HandLink(door.path, ROVER, lambda: 0.1)
 
     def go():

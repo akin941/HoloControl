@@ -44,7 +44,7 @@ jobs:
       # The simulator drives whole journeys and takes most of the time.
       - name: Test the desktop part
         if: matrix.part == 'desktop'
-        run: uv run pytest -q -rs $(ls tests/test_*.py | grep -vE 'test_(sim|vehicle.*)\.py')
+        run: uv run pytest -q -rs --durations=8 $(ls tests/test_*.py | grep -vE 'test_(sim|vehicle.*)\.py')
 
       - name: Test the vehicles
         if: matrix.part == 'vehicles'

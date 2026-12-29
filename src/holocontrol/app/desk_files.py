@@ -28,6 +28,7 @@ PICTURES = (".jpg", ".jpeg", ".png", ".webp", ".bmp", ".tif", ".tiff")
 UNREADABLE = (".heic", ".heif")
 """What an iPhone makes, and OpenCV cannot read."""
 _MOST_FILES = 500
+_FORMATS = ("JPEG", "PNG", "WEBP", "BMP", "TIFF")  # those of PICTURES
 _LARGEST_NOTE, _LARGEST_PICTURE = 200_000, 60_000_000
 """Bytes."""
 _MOST_PIXELS = 60_000_000
@@ -185,7 +186,9 @@ def _read(path: Path) -> np.ndarray | None:
             return None
         with warnings.catch_warnings():
             warnings.simplefilter("ignore")  # its own warning about large ones
-            with Image.open(path) as unopened:  # reads only the first few bytes
+            # Reads only the first few bytes. Pillow knows some fifty formats, and most of
+            # its security flaws are in the rare ones: none of those is even tried.
+            with Image.open(path, formats=_FORMATS) as unopened:
                 if unopened.width * unopened.height > _MOST_PIXELS:
                     return None
         # Large photographs are read at half or a quarter at once: that is faster.
