@@ -94,6 +94,10 @@ class Localizer:
         x, y = c.apply(np.array([[now.x, now.y]]))[0]
         return replace(now, x=float(x), y=float(y), yaw=math.remainder(now.yaw + c.yaw, 2 * math.pi))
 
+    def point_on_map(self, x: float, y: float) -> tuple[float, float]:
+        px, py = self.correction.apply(np.array([[x, y]]))[0]
+        return float(px), float(py)
+
     def from_map(self, x: float, y: float) -> tuple[float, float]:
         """A map point in the vehicle's own count, where grid and planner live."""
         px, py = self.correction.inverse().apply(np.array([[x, y]]))[0]

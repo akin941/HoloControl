@@ -18,6 +18,7 @@ from holocontrol import config
 from holocontrol.vehicle import doorway
 from holocontrol.vehicle.beings import Being
 from holocontrol.vehicle.commands import STOP, DriveCommand, Odometry, VehicleProfile
+from holocontrol.vehicle.failures import Failures
 from holocontrol.vehicle.grid import CELL, LocalGrid
 from holocontrol.vehicle.maneuver import TURN, Maneuver, Search, make_room
 
@@ -37,6 +38,7 @@ _SWITCH_COST = 1.0
 _REMEMBERED_COST = 100.0  # a wall seen before: any way round it is better
 _WALKED_ON_SECONDS = 3.0
 _REFUSED_SECONDS = 20.0
+_FAILED_COST = 60.0
 _MOST_ROUNDS = 3
 _MEET_COST = 10.0  # where something will be when the vehicle gets there
 
@@ -61,6 +63,7 @@ class Planner:
         self._again_at = -math.inf
         self._refused: dict[tuple[int, int], float] = {}
         """What the governor did not allow, and when: something else is tried next."""
+        self.failures = Failures(profile)
         self._door: doorway.Doorway | None = None
         self._door_rounds = 0
         """How often it has moved to stand better before it."""
@@ -144,6 +147,7 @@ class Planner:
                 self._refused.clear()
             elif not self._maneuver.lost:
                 self._refused[self._maneuver.first] = t
+                self.failures.add(now, self._maneuver.first[0], t)
                 if self._maneuver.first[0] == TURN and (room := make_room(self._profile, grid, now)):
                     self._maneuver, self._stuck_since = Maneuver(self._profile, room), t
                     self._refused.clear()
@@ -175,6 +179,7 @@ class Planner:
         if circling or stood >= config.VEHICLE_MANEUVER_AFTER_SECONDS:
             self._search = Search(self._profile, grid, now, t, self.by_way_of[-1] if self.by_way_of else self.goal, beings,
                 [move for move, at in self._refused.items() if 0.0 <= t - at < _REFUSED_SECONDS],
+                [(x, y, self.failures.reach) for x, y in self.failures.places(t)],
             )
             return STOP
         return None
@@ -237,6 +242,12 @@ class Planner:
             y = (np.arange(n)[None, :] + 0.5) * _STEP + grid.corner[1] * CELL
             old = self.remembered(np.broadcast_to(x, (n, n)), np.broadcast_to(y, (n, n)))
             cost += _REMEMBERED_COST * _grown(old & ~occupied, half - _STEP)
+        for x, y in self.failures.places(t):
+            away = np.hypot(
+                (np.arange(n)[:, None] + 0.5) * _STEP + grid.corner[0] * CELL - x,
+                (np.arange(n)[None, :] + 0.5) * _STEP + grid.corner[1] * CELL - y,
+            )
+            cost[away <= self.failures.reach] += _FAILED_COST
         if self.path and beings and not self._is_held_up(t):
             # Stay with the way chosen unless another one is clearly better. Someone
             # walking about would otherwise make it turn round again and again. But

@@ -54,9 +54,10 @@ class Search:
     def __init__(
         self, profile: VehicleProfile, grid: LocalGrid, now: Odometry, t: float,
         goal: tuple[float, float], beings: Sequence[Being] = (),
-        refused: Collection[tuple[int, int]] = (),
+        refused: Collection[tuple[int, int]] = (), avoid: Collection[tuple[float, float, float]] = (),
     ) -> None:
-        """``refused``: ways to begin (``Maneuver.first``) that were not allowed just now."""
+        """``refused``: ways to begin (``Maneuver.first``) that were not allowed just now.
+        ``avoid``: x, y and reach of places where it failed several times."""
         self.legs: list[Leg] = []
         self.done = False
         self._refused = frozenset(refused)
@@ -74,7 +75,9 @@ class Search:
         self._radius = profile.radius
         self._change = foot.length / 2.0
         self._levels(grid, now, t, beings, profile)
-        self._field = self._distances(grid, goal, foot.width / 2.0)
+        self._field = self._distances(grid, goal, foot.width / 2.0, avoid)
+        if avoid and math.isinf(self._to_go(now.x, now.y)):
+            self._field = self._distances(grid, goal, foot.width / 2.0)  # there is no other way
         self._goal = goal
         self._near_goal = max(0.3, foot.length / 4.0)
         self._tables: dict[tuple[int, int, int], tuple[np.ndarray, np.ndarray, np.ndarray]] = {}
@@ -119,7 +122,10 @@ class Search:
         # Beyond the grid nothing is known.
         self._flat = [np.pad(a, ((0, 1), (0, 1)), constant_values=_BLOCKED).ravel() for a in (body, wide)]
 
-    def _distances(self, grid: LocalGrid, goal: tuple[float, float], half: float) -> np.ndarray:
+    def _distances(
+        self, grid: LocalGrid, goal: tuple[float, float], half: float,
+        avoid: Collection[tuple[float, float, float]] = (),
+    ) -> np.ndarray:
         """Metres to the goal from every place, round what is in the way."""
         n = grid.cells // _FIELD
         cell = CELL * _FIELD
@@ -127,6 +133,9 @@ class Search:
         reach = max(0, math.floor((half - cell / 2.0) / cell))
         for _ in range(reach):
             walls = _wider(walls)
+        middle = [(np.arange(n) + 0.5) * cell + c * CELL for c in self._corner]
+        for x, y, radius in avoid:
+            walls |= np.hypot(middle[0][:, None] - x, middle[1][None, :] - y) <= radius
         far = np.full((n + 2, n + 2), np.inf)
         at = [min(n - 1, max(0, (math.floor(v / CELL) - c) // _FIELD)) for v, c in zip(goal, self._corner, strict=True)]
         if walls[at[0], at[1]]:

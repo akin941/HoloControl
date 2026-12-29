@@ -31,7 +31,7 @@ _UNKNOWN_PRICE = 1.3
 _WALL_PRICE = 1000.0
 """Per cell: any way round that is known or possible is better. Without one it goes to the
 wall and has another look, instead of giving up because of what it once saw."""
-_DOOR_PRICE = 8.0
+_DOOR_PRICE, _FAILED_PRICE = 8.0, 60.0
 _CHOSEN_SHARE = 0.75
 _LOOKS_BETWEEN = 2
 _DETOUR_FROM, _DETOUR_CELLS = 1.1, 10
@@ -57,6 +57,8 @@ class Memory:
         """Whether the way chosen was much longer than a straight one. Then it is followed
         until the goal is near: left half way, the straight one would lead back."""
         self._work: _Sweeps | None = None
+        self.avoid: list[tuple[float, float, float]] = []
+        """x, y and reach (on the map) of places that turned out not to be passable."""
         self._looks = 0
         """How often it has learned since it last began to work out the way."""
         self._chosen: list[tuple[int, int]] = []
@@ -170,6 +172,10 @@ class Memory:
         # wide enough: dear. What was never seen there is rather a bit of the wall that was
         # not: closed.
         price = np.where(walls, np.where(self._known & ~solid, _DOOR_PRICE, _WALL_PRICE), price)
+        axis_x, axis_y = ((np.arange(self.cells) + c + 0.5) * _STEP for c in self.corner)
+        for x, y, reach in self.avoid:
+            there = np.hypot(axis_x[:, None] - x, axis_y[None, :] - y) <= reach
+            price[there] = np.maximum(price[there], _FAILED_PRICE)
         return np.asarray(price)
 
     def _cell(self, x: float, y: float) -> tuple[int, int]:

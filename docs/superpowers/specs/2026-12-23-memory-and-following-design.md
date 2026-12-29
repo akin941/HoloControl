@@ -78,13 +78,13 @@ The eight houses with doors 0.9 m wide, 300 s at most:
 | goal reached | houses 1, 3 and 7; three stuck, two out of time | all but house 8, which takes 350 s |
 
 With doors 1.2 m wide all eight are reached as before (60 to 171 s). In random clutter 40 of 40
-rover runs arrive and 39 of 40 car runs: car 6 tries a gap hardly wider than itself again and
-again, and does not think of another way. (An earlier table here said 60 of 60; that was
-measured before the last changes of that day, and was no longer true.)
+rover runs and 40 of 40 car runs arrive.
 
-The governor's grid has cells of 0.1 m. With 0.1 m of margin on each side a vehicle 0.4 m wide
-needs 0.6 m of cells that are surely free, which a door of 0.8 m has only with luck. That is
-the limit for this vehicle, and it is the governor's, so it stays.
+**It learns from what failed** (`vehicle/failures.py`): a place where the governor refused it
+three times within a minute and a half is dear for that long, for the planner, the search and
+the memory, and it takes another way if there is one. One car of 40 used to try a gap hardly
+wider than itself again and again until it gave up. (Until 2026-12-29 this page said 60 of 60
+cars; that had been measured before the last changes of the day and was no longer true.)
 
 ## Time
 

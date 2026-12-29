@@ -75,6 +75,11 @@ class Navigator:
             self._learned_at = t
             memory.learn(grid, here, at, t)
         else:
+            failures = self.planner.failures
+            memory.avoid = [
+                (*(self.localizer.point_on_map(x, y) if self.localizer else (x, y)), failures.reach)
+                for x, y in failures.places(t)
+            ]
             memory.think(at.x, at.y, goal)
         # Well inside the grid, which the vehicle is seldom exactly in the middle of.
         way = memory.towards(at.x, at.y, 0.3 * grid.cells * CELL)

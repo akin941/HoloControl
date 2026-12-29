@@ -8,7 +8,7 @@ this project uses semantic versioning from 0.2.0 onward.
 ### Added
 - **The guided trial speaks Turkish** where the computer does, or with `--language tr`.
 - Vehicles line up before a narrow door when they are stuck at it, make room before they
-  turn, and decide in half the time. Simulator only.
+  turn, take another way after three failures, and decide in half the time. Simulator only.
 - **Vehicles remember the house** to choose their way, and **follow somebody** (never which
   person) at a distance: `examples/sim/follow.toml`. Simulator only.
 - **`--holo` remembers** where you left things; `--tidy-desk` puts them back. Only places,
