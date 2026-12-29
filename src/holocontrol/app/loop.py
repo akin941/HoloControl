@@ -85,6 +85,7 @@ def run_loop(
     face_tracking: bool = False,
     trace_face: bool = False,
     gesture_bench: bool = False,
+    language: str = "en",
     environment: bool = False,
     zones: tuple[Zone, ...] = (),
     spatial: bool = False,
@@ -589,7 +590,7 @@ def run_loop(
                     bench_start = t
                 bench_pos = bench_script.position(t - bench_start, bench_stages)
                 bench_stage = bench_pos.stage
-                bench_lines = bench_script.overlay_lines(bench_pos, bench_stages)
+                bench_lines = bench_script.overlay_lines(bench_pos, bench_stages, language)
                 if bench_stage == "done" and bench_done_at is None:
                     bench_done_at = t
 

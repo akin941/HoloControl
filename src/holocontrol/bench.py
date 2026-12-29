@@ -18,6 +18,8 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
+from holocontrol.bench_words import ENGLISH_HEADS, TURKISH, TURKISH_HEADS
+
 
 @dataclass(frozen=True)
 class BenchStage:
@@ -125,11 +127,16 @@ def position(elapsed: float, stages: tuple[BenchStage, ...] = STAGES) -> BenchPo
     return BenchPosition("done", None, 0.0, 0)
 
 
-def overlay_lines(pos: BenchPosition, stages: tuple[BenchStage, ...] = STAGES) -> tuple[str, ...]:
+def overlay_lines(
+    pos: BenchPosition, stages: tuple[BenchStage, ...] = STAGES, language: str = "en"
+) -> tuple[str, ...]:
     """The instruction lines the live overlay shows."""
+    turkish = language == "tr"
+    name, ready, now, done = TURKISH_HEADS if turkish else ENGLISH_HEADS
     if pos.upcoming is None:
-        return ("BENCH DONE -- saving the trace and closing",)
-    head = f"BENCH {pos.index}/{len(stages)}"
-    if pos.stage == "prep":
-        return (f"{head}  GET READY ({pos.remaining:.0f} s)", pos.upcoming.instruction)
-    return (f"{head}  NOW ({pos.remaining:.0f} s left)", pos.upcoming.instruction)
+        return (done,)
+    task = pos.upcoming.instruction
+    if turkish:
+        task = TURKISH.get(pos.upcoming.name, task)
+    head = (ready if pos.stage == "prep" else now).format(pos.remaining)
+    return (f"{name} {pos.index}/{len(stages)}  {head}", task)

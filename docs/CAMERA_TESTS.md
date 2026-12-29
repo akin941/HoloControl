@@ -52,7 +52,8 @@ Sit so that both hands are in the picture. Ten times each, and count how often i
 - [ ] Carry a window at your usual speed and let go, twenty times: it is never thrown.
 
 Then one guided recording to set the numbers by, about four minutes. The preview says what to
-do; if something goes wrong, just go on:
+do, in Turkish if the computer does (or with `--language tr`); if something goes wrong, just
+go on:
 
 ```bash
 uv run holocontrol --gesture-bench --cursor-debug --two-hands --pinch-profile pinch_profile_v3.json --trace ~/holo_two_bench.jsonl

@@ -31,6 +31,7 @@ from holocontrol.environment import ANIMAL, PERSON, VEHICLE, Box, EnvironmentObj
 from holocontrol.gestures.geometry import nearest_finger_name
 from holocontrol.gestures.types import Action, Gesture, GestureReading
 from holocontrol.vision.landmarks import HAND_CONNECTIONS, INDEX_FINGER_TIP, Hand
+from holocontrol.vision.letters import width as letters_width
 from holocontrol.vision.letters import write
 from holocontrol.zones import Zone
 
@@ -245,17 +246,15 @@ class DebugView:
     def _draw_bench_box(frame: np.ndarray, lines: tuple[str, ...]) -> np.ndarray:
         """The gesture bench's current instruction, large, bottom centre."""
         height, width = frame.shape[:2]
-        letter = cv2.getTextSize("n" * 20, _FONT, 0.7, 2)[0][0] / 20.0
-        fits = max(20, int((width - 72) / letter))
+        size = 25
+        fits = max(20, int((width - 72) / (letters_width("n" * 20, size) / 20.0)))
         lines = tuple(part for line in lines for part in textwrap.wrap(line, fits))
         box_h = 30 + 34 * len(lines)
         top = height - box_h - 20
         cv2.rectangle(frame, (20, top), (width - 20, height - 20), (30, 30, 30), -1)
         cv2.rectangle(frame, (20, top), (width - 20, height - 20), (0, 200, 255), 2)
         for i, line in enumerate(lines):
-            scale = 0.8 if i == 0 else 0.7
-            cv2.putText(frame, line, (36, top + 38 + 34 * i), _FONT, scale,
-                        (255, 255, 255), 2, cv2.LINE_AA)
+            write(frame, line, (36, top + 38 + 34 * i), size, (0, 200, 255) if i == 0 else (255, 255, 255))
         return frame
 
     # ------------------------------------------------------------------ #

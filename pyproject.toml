@@ -70,6 +70,7 @@ ignore = [
 
 [tool.ruff.lint.per-file-ignores]
 "tests/*" = ["B011"]
+"src/holocontrol/bench_words.py" = ["RUF001"]  # Turkish has a letter that looks like an i
 
 [tool.mypy]
 python_version = "3.12"

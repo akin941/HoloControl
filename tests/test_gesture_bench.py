@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import pytest
+
 from holocontrol import bench
 from holocontrol.app.session import Session
 from holocontrol.bench_eval import evaluate, format_scorecard
@@ -139,3 +141,36 @@ def test_bench_eval_cli_scores_sets_and_sweeps(tmp_path, capsys):
     out = capsys.readouterr().out
     assert "CURSOR_PRESS_LOCK_SLOP=0.0" in out and "CURSOR_PRESS_LOCK_SLOP=0.3" in out
     assert before == config.CURSOR_PRESS_LOCK_SLOP  # a sweep restores the constant
+
+
+# -- in the owner's language --------------------------------------------------------------
+
+
+def test_every_task_has_its_turkish_words_with_the_same_number():
+    from holocontrol.bench_words import TURKISH
+
+    tasks = (*bench.STAGES, *bench.TWO_HANDS_STAGES)
+    assert {s.name for s in tasks} == set(TURKISH)
+    for stage in tasks:
+        if stage.target:
+            assert str(stage.target) in TURKISH[stage.name], stage.name
+
+
+def test_the_overlay_speaks_it_and_the_trace_does_not():
+    pos = bench.position(bench.PREP_SECONDS + 1.0)
+    english, turkish = bench.overlay_lines(pos), bench.overlay_lines(pos, language="tr")
+    assert english[1] == bench.STAGES[0].instruction and "NOW" in english[0]
+    assert "kaldı" in turkish[0] and turkish[1] != english[1]  # noqa: RUF001
+    assert pos.stage == "rest"  # what the recording is labelled with
+
+
+@pytest.mark.parametrize("told, language", [
+    ("tr_TR.UTF-8", "tr"), ("en_US.UTF-8", "en"), ("de_DE", "en"), ("", None),
+])
+def test_the_language_of_the_computer(monkeypatch, told, language):
+    from holocontrol.bench_words import language_of_the_system
+
+    for name in ("LC_ALL", "LC_MESSAGES", "LANG"):
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setenv("LANG", told)
+    assert language_of_the_system() in ((language,) if language else ("en", "tr"))

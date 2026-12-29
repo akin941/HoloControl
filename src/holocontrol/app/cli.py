@@ -30,6 +30,7 @@ from holocontrol.app.settings import (
     settings_path,
     write_default,
 )
+from holocontrol.bench_words import LANGUAGES, language_of_the_system
 
 logger = logging.getLogger(__name__)
 
@@ -163,6 +164,12 @@ def main(argv: list[str] | None = None) -> int:
         "window; score it with holocontrol-bench-eval TRACE. With --two-hands: taking, "
         "carrying, throwing and stretching windows, scored by "
         "holocontrol-hands-eval TRACE.",
+    )
+    parser.add_argument(
+        "--language",
+        choices=LANGUAGES,
+        default=None,
+        help="of the instructions of --gesture-bench (default: the computer's)",
     )
     parser.add_argument(
         "--trace",
@@ -805,6 +812,7 @@ def main(argv: list[str] | None = None) -> int:
             tidy_desk=args.tidy_desk,
             rig=rig,
             gesture_bench=args.gesture_bench,
+            language=args.language or language_of_the_system(),
         )
     )
 
