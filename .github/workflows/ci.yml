@@ -2,8 +2,16 @@ name: CI
 
 on:
   push:
-    branches: [main]
+    branches: [main, "claude/**"]
   pull_request:
+
+# Only the newest state of a branch is of interest.
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
 
 jobs:
   test:
@@ -11,7 +19,11 @@ jobs:
       fail-fast: false
       matrix:
         os: [macos-latest, ubuntu-latest]
+        part: [desktop, vehicles]
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    env:
+      OMP_NUM_THREADS: 1
     steps:
       - uses: actions/checkout@v4
 
@@ -23,11 +35,44 @@ jobs:
       - name: Sync dependencies
         run: ./scripts/cloud_setup.sh
 
-      - name: Lint
-        run: uv run ruff check src tests
+      - name: Lint and type check
+        if: matrix.part == 'desktop'
+        run: |
+          uv run ruff check src tests
+          uv run mypy
 
-      - name: Type check
-        run: uv run mypy
+      # The simulator drives whole journeys and takes most of the time.
+      - name: Test the desktop part
+        if: matrix.part == 'desktop'
+        run: uv run pytest -q -rs $(ls tests/test_*.py | grep -vE 'test_(sim|vehicle.*)\.py')
 
-      - name: Test
-        run: uv run pytest -q
+      - name: Test the vehicles
+        if: matrix.part == 'vehicles'
+        run: uv run pytest -q --durations=5 tests/test_sim.py tests/test_vehicle*.py
+
+  # The pinned models on the owner's kind of computer. No camera, and nothing is sent to the
+  # mouse: see tests/test_on_a_mac.py.
+  models:
+    runs-on: macos-latest
+    timeout-minutes: 20
+    env:
+      HOLOCONTROL_TEST_MODELS: 1
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: astral-sh/setup-uv@v3
+        with:
+          enable-cache: true
+
+      - run: ./scripts/cloud_setup.sh
+
+      - name: Run every model once
+        run: uv run pytest -q -s tests/test_models_run.py
+
+      - name: What the check says without a camera
+        run: uv run holocontrol --check || true
+
+      - name: Simulator and virtual owner
+        run: |
+          uv run holocontrol-sim examples/sim/commands.toml --headless
+          uv run holocontrol-virtual-owner --times 5 --hard 1
