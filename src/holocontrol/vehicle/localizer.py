@@ -248,30 +248,30 @@ class _Nearest:
     """Nearest known point, looked up on squares of side ``reach``."""
 
     def __init__(self, known: np.ndarray, reach: float) -> None:
-        self._known, self._reach = known, reach
+        self._reach = reach
+        self._known = known
+        self._somewhere = np.vstack([known, np.full((1, 2), np.inf)])
         self._squares: dict[tuple[int, int], list[int]] = {}
         for i, (a, b) in enumerate(np.floor(known / reach).astype(int).tolist()):
             self._squares.setdefault((a, b), []).append(i)
         self._around: dict[tuple[int, int], np.ndarray] = {}
 
     def find(self, points: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
-        partner = np.zeros(len(points), dtype=int)
-        distance = np.full(len(points), np.inf)
         squares, which = np.unique(
             np.floor(points / self._reach).astype(int), axis=0, return_inverse=True
         )
-        which = which.reshape(-1)
-        for k, (a, b) in enumerate(squares.tolist()):
-            some = self._candidates(a, b)
-            if not len(some):
-                continue
-            rows = np.flatnonzero(which == k)
-            apart = points[rows][:, None, :] - self._known[some][None, :, :]
-            square = (apart**2).sum(axis=2)
-            best = square.argmin(axis=1)
-            partner[rows] = some[best]
-            distance[rows] = np.sqrt(square[np.arange(len(rows)), best])
-        return partner, distance
+        near = [self._candidates(a, b) for a, b in squares.tolist()]
+        # One row of candidates for every square, filled up with a place that is nowhere.
+        table = np.full((len(near), max(1, *map(len, near), 0)), len(self._known))
+        for row, some in zip(table, near, strict=True):
+            row[: len(some)] = some
+        mine = table[which.reshape(-1)]
+        apart = points[:, None, :] - self._somewhere[mine]
+        square = apart[:, :, 0] ** 2 + apart[:, :, 1] ** 2
+        best = square.argmin(axis=1)
+        every = np.arange(len(points))
+        partner, distance = mine[every, best], np.sqrt(square[every, best])
+        return np.where(np.isfinite(distance), partner, 0), distance
 
     def _candidates(self, a: int, b: int) -> np.ndarray:
         if (a, b) not in self._around:

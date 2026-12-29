@@ -130,6 +130,7 @@ class LocalGrid:
         # far corner. A close cell covers many rays, and a post may be in any.
         half = CELL * 0.71
         covers = np.ceil(np.arcsin(np.minimum(1.0, half / np.maximum(distance, half))) / _BIN)
+        seen_by = _Within(towards, covers.astype(int))
         clear, through, small_from, large_from = _views(reading)
         along = distance
         if reading.axis is not None and reading.blind_within > 0.0:
@@ -138,7 +139,7 @@ class LocalGrid:
         # To take back its own mark it is enough that a ray of this sensor now
         # passes through the cell: if the thing is still there, the reading
         # marks it again below.
-        longest = -_shortest_within(-through, towards, covers.astype(int))
+        longest = -seen_by.shortest(-through)
         gone = (distance + half < longest) & in_view
         blinded = np.zeros(_BINS, dtype=bool)
         blinded[_bins(reading.unsure_bearings)] = True
@@ -147,10 +148,10 @@ class LocalGrid:
             (layer.free_at, small_from, layer.uncertain),
             (layer.likely_at, large_from, layer.doubtful),
         ):
-            shortest = _shortest_within(np.minimum(clear, doubt_from), towards, covers.astype(int))
+            shortest = seen_by.shortest(np.minimum(clear, doubt_from))
             # Not right from the sensor on: see _views.
             lost_from = np.where(lost, np.where(np.isfinite(doubt_from), doubt_from, 0.0), np.inf)
-            lost_cells = _shortest_within(lost_from, towards, covers.astype(int)) <= distance + half
+            lost_cells = seen_by.shortest(lost_from) <= distance + half
             seen_at[lost_cells] = -np.inf
             seen_at[(distance + half < shortest) & in_view & ~lost_cells] = reading.t
             if not same_scan:
@@ -205,7 +206,7 @@ class LocalGrid:
         # Counted by direction in the world, so that turning does not matter, and
         # allowing for some drift as the vehicle drives past.
         drift = round(math.radians(config.VEHICLE_FAILED_DRIFT_DEG) / _BIN)
-        before = -_shortest_within(-layer.failing, np.arange(_BINS), np.full(_BINS, drift))
+        before = -_Within(np.arange(_BINS), np.full(_BINS, drift)).shortest(-layer.failing)
         now = np.roll(_spread(failed, 2), turn)
         # Only where this reading measured something is the count over: scanners
         # that send a turn in pieces look elsewhere in between.
@@ -342,18 +343,25 @@ def _views(reading: RangeReading) -> tuple[np.ndarray, np.ndarray, np.ndarray, n
     )
 
 
-def _shortest_within(clear: np.ndarray, towards: np.ndarray, covers: np.ndarray) -> np.ndarray:
-    """The smallest ``clear`` within ``covers`` directions either side of each."""
-    # table[k][i] is the smallest of the 2**k values from i on.
-    table = [clear]
-    while (1 << len(table)) <= _BINS:
-        table.append(np.minimum(table[-1], np.roll(table[-1], -(1 << (len(table) - 1)))))
-    stacked = np.stack(table)
-    width = np.minimum(2 * covers + 1, _BINS)
-    level = np.floor(np.log2(width)).astype(int)
-    first = (towards - covers) % _BINS
-    last = (first + width - (1 << level)) % _BINS
-    return np.asarray(np.minimum(stacked[level, first], stacked[level, last]))
+class _Within:
+    """Asks for the smallest value within ``covers`` directions either side of each of
+    ``towards``. Made once for a reading, asked several times."""
+
+    def __init__(self, towards: np.ndarray, covers: np.ndarray) -> None:
+        width = np.minimum(2 * covers + 1, _BINS)
+        level = np.floor(np.log2(width)).astype(int)
+        first = (towards - covers) % _BINS
+        last = (first + width - (1 << level)) % _BINS
+        self._levels = int(level.max()) + 1
+        self._first, self._last = level * _BINS + first, level * _BINS + last
+
+    def shortest(self, clear: np.ndarray) -> np.ndarray:
+        # table[k][i] is the smallest of the 2**k values from i on.
+        table = [clear]
+        while len(table) < self._levels:
+            table.append(np.minimum(table[-1], np.roll(table[-1], -(1 << (len(table) - 1)))))
+        flat = np.concatenate(table)
+        return np.minimum(flat.take(self._first), flat.take(self._last))
 
 
 def _spread(marked: np.ndarray, by: int) -> np.ndarray:

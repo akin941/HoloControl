@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import math
+from collections.abc import Callable
 from dataclasses import dataclass, field, replace
+from functools import lru_cache
 from itertools import pairwise
 
 import numpy as np
@@ -71,6 +73,32 @@ class Obstacle:
         return half @ np.array([[c, s], [-s, c]]) + [cx, cy]
 
 
+def _when_still(make: Callable[[Obstacle, float], np.ndarray]) -> Callable[[Obstacle, float], np.ndarray]:
+    """What stands still looks the same at all times: worked out once. Nobody may write
+    into the result."""
+    kept = lru_cache(maxsize=4096)(lambda one: make(one, 0.0))
+
+    def look(one: Obstacle, t: float) -> np.ndarray:
+        return make(one, t) if one.path and one.speed > 0.0 else kept(one)
+
+    return look
+
+
+@_when_still
+def _corners(one: Obstacle, t: float) -> np.ndarray:
+    return one.outline(t)
+
+
+@_when_still
+def _edge(one: Obstacle, t: float) -> np.ndarray:
+    """Points 3 cm apart along all sides."""
+    corners = _corners(one, t)
+    ends = np.roll(corners, -1, axis=0)
+    longest = float(np.hypot(*(ends - corners).T).max())
+    share = np.linspace(0.0, 1.0, max(2, math.ceil(longest / 0.03)))[:, None, None]
+    return np.asarray((corners + (ends - corners) * share).reshape(-1, 2))
+
+
 # How near an attentive person walks up to the vehicle.
 _POLITE_METRES = 0.4
 
@@ -85,7 +113,7 @@ class World:
         return t - self._waited.get(obstacle, 0.0)
 
     def outline(self, obstacle: Obstacle, t: float) -> np.ndarray:
-        return obstacle.outline(self.time_of(obstacle, t))
+        return _corners(obstacle, self.time_of(obstacle, t))
 
     def look_out(self, profile: VehicleProfile, at: Odometry, dt: float) -> None:
         """Whoever is attentive and would come too near in the next ``dt`` waits."""
@@ -134,11 +162,7 @@ class World:
         nearest = math.inf
         c, s = math.cos(at.yaw), math.sin(at.yaw)
         for obstacle in self.obstacles:
-            corners = self.outline(obstacle, t)
-            ends = np.roll(corners, -1, axis=0)
-            longest = float(np.hypot(*(ends - corners).T).max())
-            share = np.linspace(0.0, 1.0, max(2, math.ceil(longest / 0.03)))[:, None, None]
-            edge = (corners + (ends - corners) * share).reshape(-1, 2) - [at.x, at.y]
+            edge = _edge(obstacle, self.time_of(obstacle, t)) - [at.x, at.y]
             x, y = edge[:, 0] * c + edge[:, 1] * s, -edge[:, 0] * s + edge[:, 1] * c
             nearest = min(nearest, float(profile.footprint.distance(x, y).min()))
         return nearest
