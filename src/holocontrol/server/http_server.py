@@ -30,6 +30,7 @@ import logging
 import os
 import secrets
 import socket
+import socketserver
 import time
 from dataclasses import dataclass
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -49,6 +50,14 @@ _CAPABILITY_RESULT_POLL_S = 0.01
 
 class ControlServerError(RuntimeError):
     """Raised when the server cannot be started safely."""
+
+
+class _Server(ThreadingHTTPServer):
+    def server_bind(self) -> None:
+        """Without the usual question to the network for this computer's name: nothing here
+        needs it, and on a Mac the answer took 35 s to come."""
+        socketserver.TCPServer.server_bind(self)
+        self.server_name, self.server_port = "localhost", self.server_address[1]
 
 
 def generate_token() -> str:
@@ -332,7 +341,7 @@ def create_server(
         cfg.port = find_free_port()
     handler = make_handler(bridge=bridge, ring=ring, config=cfg)
     try:
-        httpd = ThreadingHTTPServer((cfg.host, cfg.port), handler)
+        httpd = _Server((cfg.host, cfg.port), handler)
     except OSError as exc:
         raise ControlServerError(f"could not bind {cfg.host}:{cfg.port}: {exc}") from exc
     return httpd, cfg

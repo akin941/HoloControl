@@ -7,6 +7,7 @@ so tests never collide, and are torn down after every test.
 from __future__ import annotations
 
 import json
+import socket
 import stat
 import threading
 import time
@@ -78,6 +79,20 @@ def _post(cfg, path, body, *, token=None, headers=None, origin=None):
 # ------------------------------------------------------------------ #
 # Security
 # ------------------------------------------------------------------ #
+
+def test_the_network_is_not_asked_for_a_name(monkeypatch):
+    """Python's own server does, and a Mac waited 35 s for the answer."""
+    def asked(*args):
+        raise AssertionError("asked the network")
+
+    for name in ("getfqdn", "gethostbyaddr"):
+        monkeypatch.setattr(socket, name, asked)
+    httpd, cfg = create_server(
+        bridge=ControlBridge(), ring=RingBufferHandler(), config=ServerConfig(port=0)
+    )
+    httpd.server_close()
+    assert httpd.server_port == cfg.port
+
 
 def test_request_without_a_token_is_401(server):
     _httpd, cfg, _bridge, _ring = server
