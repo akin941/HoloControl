@@ -31,7 +31,9 @@ _UNKNOWN_PRICE = 1.3
 _WALL_PRICE = 1000.0
 """Per cell: any way round that is known or possible is better. Without one it goes to the
 wall and has another look, instead of giving up because of what it once saw."""
+_DOOR_PRICE = 8.0
 _CHOSEN_SHARE = 0.75
+_LOOKS_BETWEEN = 2
 _DETOUR_FROM, _DETOUR_CELLS = 1.1, 10
 """So much longer than the straight way, and two metres: something is in between."""
 _ROUNDS = 2  # of sweeps in one call: about 15 ms in the simulator's container
@@ -55,14 +57,17 @@ class Memory:
         """Whether the way chosen was much longer than a straight one. Then it is followed
         until the goal is near: left half way, the straight one would lead back."""
         self._work: _Sweeps | None = None
+        self._looks = 0
+        """How often it has learned since it last began to work out the way."""
         self._chosen: list[tuple[int, int]] = []
         """Cells of the world along the way last chosen."""
 
     # -- taking in ---------------------------------------------------------
 
     def learn(self, grid: LocalGrid, here: Odometry, on_map: Odometry, t: float) -> None:
-        """Take over what the grid holds now. ``here``: where the vehicle counts itself to
+        """Take over what the grid holds now. Twice a second is enough. ``here``: where the vehicle counts itself to
         be; ``on_map``: where it is on the map, which does not drift."""
+        self._looks += 1
         self._follow(on_map.x, on_map.y)
         n = grid.cells // 2
         blocks = (n, 2, n, 2)
@@ -90,7 +95,10 @@ class Memory:
         iy = np.floor((on_map.y + s * x + c * y) / _STEP).astype(int) - self.corner[1]
         inside = (ix >= 0) & (iy >= 0) & (ix < self.cells) & (iy < self.cells)
         # Beside something that is seen, a place seen through is more likely light that
-        # brushed along it than a gap.
+        # brushed along it than a gap. That says nothing against the wall, but the place
+        # itself is known.
+        known = free & inside
+        self._known[ix[known], iy[known]] = True
         free &= ~_wider(walls)
         near = np.hypot(x, y) <= _NEAR
         for marked, change in (
@@ -129,6 +137,9 @@ class Memory:
         """Work on the way from ``x, y`` to ``goal`` (on the map) for a moment. Until it is
         done, the last one worked out counts."""
         if self._work is None:
+            if self._to_go is not None and self._looks < _LOOKS_BETWEEN:
+                return  # little can have changed
+            self._looks = 0
             self._work = _Sweeps(self._prices(), self._cell(*goal))
             self._work_corner = self.corner
         if self._work.go_on(_ROUNDS):
@@ -141,7 +152,7 @@ class Memory:
                 self._detour = self._detour or gone > _DETOUR_FROM * straight + _DETOUR_CELLS
 
     def _prices(self) -> np.ndarray:
-        walls = self.walls
+        solid = walls = self.walls
         for _ in range(self._reach):
             walls = _wider(walls)
         price = np.where(self._known, 1.0, _UNKNOWN_PRICE)
@@ -155,7 +166,11 @@ class Memory:
                 along = _wider(along)
             price = np.where(along, _CHOSEN_SHARE * price, price)
         price = np.where(_wider(walls), 2.0 * price, price)  # a tight fit
-        return np.where(walls, _WALL_PRICE, price)
+        # Cells are coarse. Beside a wall, what was seen to be free may be a door only just
+        # wide enough: dear. What was never seen there is rather a bit of the wall that was
+        # not: closed.
+        price = np.where(walls, np.where(self._known & ~solid, _DOOR_PRICE, _WALL_PRICE), price)
+        return np.asarray(price)
 
     def _cell(self, x: float, y: float) -> tuple[int, int]:
         i = math.floor(x / _STEP) - int(self.corner[0])

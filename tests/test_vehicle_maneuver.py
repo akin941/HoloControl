@@ -17,7 +17,7 @@ from holocontrol.spatial.frames import Mount
 from holocontrol.vehicle.beings import Being
 from holocontrol.vehicle.commands import PROFILES, STOP, DriveCommand, Odometry, body_outline
 from holocontrol.vehicle.grid import LocalGrid
-from holocontrol.vehicle.maneuver import BACK, FORWARD, TURN, Leg, Maneuver, Search
+from holocontrol.vehicle.maneuver import BACK, FORWARD, TURN, Leg, Maneuver, Search, make_room
 from holocontrol.vehicle.planner import Planner
 
 CAR, ROVER = PROFILES["car"], PROFILES["rover"]
@@ -196,3 +196,54 @@ def test_a_door_of_the_usual_width_is_no_wall():
         planner = Planner(ROVER, (6.0, 0.0))
         planner.command(_grid(*door), HERE, 0.0)
         assert max(abs(py) for _, py in planner.path) < 1.5, y
+
+
+# -- making room to turn ------------------------------------------------------------------
+
+
+def _posts():
+    """A door 0.9 m wide, 0.4 m behind the middle of the vehicle."""
+    return _grid(_wall(-0.4, 2.45, 0.15, 4.0), _wall(-0.4, -2.45, 0.15, 4.0))
+
+
+def test_half_out_of_a_door_it_goes_on_a_little_before_it_turns():
+    (leg,) = make_room(ROVER, _posts(), HERE)
+    assert leg.gear == FORWARD and 0.1 <= leg.poses[-1][0] <= 0.6
+    assert {p[2] for p in leg.poses} == {0.0}
+
+
+def test_if_something_stands_ahead_it_goes_back_through():
+    grid = _posts()
+    ix, iy, _ = grid.index(np.full(21, 0.55), np.linspace(-1.0, 1.0, 21))
+    grid.occupied[ix, iy] = True
+    legs = make_room(ROVER, grid, HERE)
+    assert all(leg.gear == BACK for leg in legs)
+
+
+def test_where_there_is_room_already_it_stays():
+    assert make_room(ROVER, _grid(), HERE) == []
+    assert make_room(ROVER, _grid(_wall(3.0, 0.0, 0.2, 4.0)), HERE) == []
+
+
+def test_a_refused_turn_makes_room_first():
+    """As the governor would: no turning, straight on is allowed."""
+    planner, grid, x, seen = Planner(ROVER, (0.4, 3.0)), _posts(), 0.0, []
+    for i in range(300):
+        t = i * 0.05
+        grid.free_at[:] = t
+        wish = planner.command(grid, Odometry(t, x, 0.0, 0.0), t)
+        if wish.turn == 0.0:
+            x += wish.forward * 0.05
+        if planner._maneuver is not None:
+            seen.append(planner._maneuver.first[0])
+    assert x > 0.1 and TURN in seen and FORWARD in seen
+
+
+def test_out_of_time_it_goes_as_far_as_it_got(monkeypatch):
+    grid, goal = _grid(*GARAGE), (-9.0, 6.0)
+    monkeypatch.setattr(config, "VEHICLE_MANEUVER_PLACES", 400)
+    legs = _find(CAR, grid, goal)
+    assert legs and legs[-1].gear != BACK
+    x, y, _ = legs[-1].poses[-1]
+    assert math.dist((x, y), goal) < math.dist((0.0, 0.0), goal)
+    assert _find(CAR, _grid(*GARAGE, _wall(-3.2, 0, 0.2, 4.4)), goal) == []  # there is no way at all

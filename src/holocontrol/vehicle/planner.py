@@ -15,10 +15,11 @@ from collections.abc import Callable, Sequence
 import numpy as np
 
 from holocontrol import config
+from holocontrol.vehicle import doorway
 from holocontrol.vehicle.beings import Being
 from holocontrol.vehicle.commands import STOP, DriveCommand, Odometry, VehicleProfile
 from holocontrol.vehicle.grid import CELL, LocalGrid
-from holocontrol.vehicle.maneuver import Maneuver, Search
+from holocontrol.vehicle.maneuver import TURN, Maneuver, Search, make_room
 
 # Further ahead than this nobody goes on in a straight line.
 _FORESIGHT_SECONDS = 10.0
@@ -36,6 +37,7 @@ _SWITCH_COST = 1.0
 _REMEMBERED_COST = 100.0  # a wall seen before: any way round it is better
 _WALKED_ON_SECONDS = 3.0
 _REFUSED_SECONDS = 20.0
+_MOST_ROUNDS = 3
 _MEET_COST = 10.0  # where something will be when the vehicle gets there
 
 
@@ -59,6 +61,10 @@ class Planner:
         self._again_at = -math.inf
         self._refused: dict[tuple[int, int], float] = {}
         """What the governor did not allow, and when: something else is tried next."""
+        self._door: doorway.Doorway | None = None
+        self._door_rounds = 0
+        """How often it has moved to stand better before it."""
+        self._door_tried: tuple[doorway.Doorway, float] | None = None
         self._stuck_since: float | None = None
         """Not even turning, unlike ``_still_since``."""
 
@@ -83,8 +89,36 @@ class Planner:
         if not 0.0 <= t - self._planned_at < 0.5:
             self._planned_at = t
             self.path = self._plan(grid, now, t, beings)
+            if self._door is None:
+                self._door, self._door_rounds = self._door_ahead(grid, now, t), 0
+        if self._door is not None:
+            if self._door_rounds and (moving or abs(now.velocity.turn) > 0.05):
+                return STOP  # stand to look, before it goes in
+            self._door = door = doorway.look_again(self._door, grid, self._profile)
+            legs = doorway.line_up(door, self._profile, now) if self._door_rounds < _MOST_ROUNDS else []
+            self._door_rounds += 1
+            lining_up = bool(legs)
+            if not lining_up:
+                legs = doorway.straight_through(door, self._profile, now)
+                self._door, self._door_tried = None, (door, t)
+            self._maneuver, self._stuck_since = Maneuver(self._profile, legs, brisk=lining_up), t
+            return self._maneuver.command(now)
         # Asked to go and not allowed to: face the way first, where possible.
         return self._follow(now, held_up=self._is_held_up(t)) if self.path else STOP
+
+    def _door_ahead(self, grid: LocalGrid, now: Odometry, t: float) -> doorway.Doorway | None:
+        """The narrow passage it is stuck at. Most are gone through without this, and
+        faster: it was tried to line up before every one."""
+        if self._profile.min_turn_radius > 0.0 or not self.path or not self._is_held_up(t):
+            return None
+        found = doorway.find(self.path, grid, self._profile, now)
+        if found is None or -found.beyond(now.x, now.y) > doorway.near(self._profile):
+            return None
+        if self._door_tried is not None:
+            before, at = self._door_tried
+            if 0.0 <= t - at < _REFUSED_SECONDS and math.dist((before.x, before.y), (found.x, found.y)) < 0.5:
+                return None
+        return found
 
     def _is_held_up(self, t: float) -> bool:
         return self._still_since is not None and t - self._still_since > 1.5
@@ -110,9 +144,16 @@ class Planner:
                 self._refused.clear()
             elif not self._maneuver.lost:
                 self._refused[self._maneuver.first] = t
+                if self._maneuver.first[0] == TURN and (room := make_room(self._profile, grid, now)):
+                    self._maneuver, self._stuck_since = Maneuver(self._profile, room), t
+                    self._refused.clear()
+                    return STOP
             over, self._maneuver, self._planned_at = self._maneuver.over, None, -math.inf
             self._still_since = self._stuck_since = t
             if not over:  # look for another one at once
+                if self._door is not None:
+                    self._door_tried = self._door, t
+                    self._door = None
                 self._stuck_since = t - config.VEHICLE_MANEUVER_AFTER_SECONDS
             return STOP
         if self._search is not None:
@@ -300,38 +341,50 @@ def _grown(cells: np.ndarray, metres: float) -> np.ndarray:
 def _cheapest(
     walls: np.ndarray, cost: np.ndarray, start: tuple[int, int], goal: tuple[int, int]
 ) -> list[tuple[int, int]]:
-    """A* over eight neighbours. The start may lie in a grown wall."""
+    """A* over eight neighbours. The start may lie in a grown wall.
+
+    Cells are plain numbers, with a closed row and column around: this is the longest single
+    piece of work in a control step."""
     n = len(walls)
-    blocked, price = walls.tolist(), cost.tolist()
-    best = {start: 0.0}
-    came: dict[tuple[int, int], tuple[int, int]] = {}
-    queue = [(0.0, start)]
-    done = set()
+    wide = n + 2
+    closed = np.ones((wide, wide), dtype=bool)
+    closed[1:-1, 1:-1] = False
+    edge = closed.ravel().tolist()
+    blocked = np.pad(walls, 1, constant_values=True).ravel().tolist()
+    price = np.pad(cost, 1).ravel().tolist()
+    first, last = ((i + 1) * wide + j + 1 for i, j in (start, goal))
+    goal_i, goal_j = divmod(last, wide)
+    best = [math.inf] * (wide * wide)
+    best[first] = 0.0
+    came = [-1] * (wide * wide)
+    done = bytearray(wide * wide)
+    steps = [(di * wide + dj, 1.414 if di and dj else 1.0) for di in (-1, 0, 1) for dj in (-1, 0, 1) if di or dj]
+    queue = [(0.0, first)]
+    pop, push, hypot = heapq.heappop, heapq.heappush, math.hypot
     while queue:
-        _, here = heapq.heappop(queue)
-        if here == goal:
-            cells = [here]
-            while here in came:
+        _, here = pop(queue)
+        if here == last:
+            cells = []
+            while here >= 0:
+                i, j = divmod(here, wide)
+                cells.append((i - 1, j - 1))
                 here = came[here]
-                cells.append(here)
             return cells[::-1]
-        if here in done:
+        if done[here]:
             continue
-        done.add(here)
-        leaving = blocked[here[0]][here[1]]
-        for di in (-1, 0, 1):
-            for dj in (-1, 0, 1):
-                i, j = here[0] + di, here[1] + dj
-                if not (0 <= i < n and 0 <= j < n) or (di == 0 and dj == 0):
-                    continue
-                # From inside a grown wall it may move on, to get away from it.
-                if blocked[i][j] and not leaving:
-                    continue
-                step = (1.414 if di and dj else 1.0) * price[i][j] * (5.0 if blocked[i][j] else 1.0)
-                total = best[here] + step
-                if total < best.get((i, j), math.inf):
-                    best[(i, j)] = total
-                    came[(i, j)] = here
-                    rest = math.hypot(goal[0] - i, goal[1] - j)
-                    heapq.heappush(queue, (total + rest, (i, j)))
+        done[here] = 1
+        leaving, so_far = blocked[here], best[here]
+        for by, length in steps:
+            there = here + by
+            wall = blocked[there]
+            # From inside a grown wall it may move on, to get away from it.
+            if (wall and not leaving) or edge[there]:
+                continue
+            step = length * price[there]
+            total = so_far + (step * 5.0 if wall else step)
+            if total < best[there]:
+                best[there] = total
+                came[there] = here
+                i, j = divmod(there, wide)
+                push(queue, (total + hypot(goal_i - i, goal_j - j), there))
     return []

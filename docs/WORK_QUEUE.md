@@ -43,8 +43,14 @@ Third round, chosen the same day:
 | 20 | A vehicle that follows somebody (a person with a number, never who) | the first thing one wants of a robot at home; the parts are there | done in the simulator: `[follow]` |
 | 21 | The holographic desktop remembers where things were put | it begins anew every time | done; `--tidy-desk` puts everything back |
 
-Next, found on the way: doors 0.9 m wide cost a rover several attempts each, and one house of
-three was not finished in time (`docs/superpowers/specs/2026-12-23-memory-and-following-design.md`).
+Fourth round, 2026-12-29:
+
+| # | What | Why here | State |
+|---|---|---|---|
+| 22 | Doors as narrow as real ones | several attempts at each, and one house of three not finished | done: 7 of 8 houses in time, before 3; the eighth takes a little longer |
+| 23 | The vehicle layer in half the time | a control step has 50 ms; some took longer. The tests wait for it too | done: 20 instead of 45 ms for half of the steps, with the same decisions |
+| 24 | Instructions of the guided trial in the owner's language | they are read standing in front of a camera, with both hands busy | done: `--language`, by itself where the computer speaks Turkish |
+| 25 | Learning from what failed: a way refused several times becomes dear for a while | one car of 40 tries the same tight gap for ever | next |
 
 ## Waits for the owner
 

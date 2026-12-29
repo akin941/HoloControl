@@ -170,3 +170,26 @@ def test_a_detour_once_begun_is_gone_to_its_end():
         assert memory.towards(x, -1.8, 7.0), x
     _think(memory, 22.0, -1.8, (24.0, 0.0))
     assert memory.towards(22.0, -1.8, 7.0) == []
+
+
+@pytest.mark.parametrize("off", [0.0, 0.05, 0.1, 0.15])
+def test_a_door_only_just_wide_enough_is_a_way_through(off):
+    memory, here = Memory(ROVER), _at(0.0, 0.0)
+    wall = [(4.0, -11.0, 4.0, off - 0.33), (4.0, off + 0.33, 4.0, 11.0)]
+    for _ in range(5):
+        memory.learn(_grid(0.0, 0.0, wall), here, here, 0.0)
+    _think(memory, 0.0, 3.0, (9.0, 3.0))
+    crossing = [j for i, j in memory._walk(0.0, 3.0, 500) if i == 20]
+    assert all(-3 <= j <= 3 for j in crossing)
+
+
+def test_a_hole_in_what_was_seen_of_a_wall_is_no_door():
+    """From afar only bits of a wall are seen."""
+    memory, here = Memory(ROVER), _at(0.0, 0.0)
+    grid = _grid(0.0, 0.0, [(4.0, -11.0, 4.0, 0.2), (4.0, 0.7, 4.0, 11.0)])
+    ix, iy, _ = grid.index(np.full(9, 4.0), np.linspace(0.2, 0.7, 9))
+    grid.free_at[ix[0] - 3 : ix[0] + 4, iy.min() - 1 : iy.max() + 2] = -np.inf
+    for _ in range(5):
+        memory.learn(grid, here, here, 0.0)
+    _think(memory, 0.0, 0.0, (9.0, 0.0))
+    assert max(abs(j) for _, j in memory._walk(0.0, 0.0, 500)) > 50  # round it

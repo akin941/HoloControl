@@ -32,6 +32,7 @@ _FIELD = 2  # cells of the field of distances are this many grid cells wide
 _PRICE = (1.0, 1.5, 2.0)
 _BLOCKED = 3
 _BACK_PRICE = 1.4
+_WORTH_METRES = 0.5  # nearer to the goal, for a way that does not lead all the way out
 _TURNED = 0.08  # radians
 _REACHED = 0.06  # metres
 _GUESS = 1.3
@@ -86,6 +87,8 @@ class Search:
         self._count = 0
         self._first = start
         rest = self._to_go(now.x, now.y)
+        self._least = rest - _WORTH_METRES
+        self._furthest: tuple[int, int, int] | None = None
         if math.isfinite(rest):
             self._queue.append((rest, 0, 0.0, *start, _START))
         else:
@@ -222,6 +225,9 @@ class Search:
             moves = [(FORWARD, 0), (BACK, 0), (TURN, 1), (TURN, -1)]
         for _ in range(places):
             if not self._queue or len(self._closed) > config.VEHICLE_MANEUVER_PLACES:
+                # Out of time, not out of ways: as far as it got, things look different.
+                if self._queue and self._furthest is not None:
+                    self.legs = self._way(self._furthest)
                 self.done = True
                 return
             _, _, cost, x, y, heading, gear = heapq.heappop(self._queue)
@@ -229,6 +235,8 @@ class Search:
             if key in self._closed:
                 continue
             self._closed.add(key)
+            if gear != BACK and (left := self._to_go(x, y)) < self._least - self._step:
+                self._least, self._furthest = left, key
             if gear != BACK and self._good_enough(x, y, heading):
                 self.legs, self.done = self._way(key), True
                 return
@@ -294,8 +302,12 @@ class Search:
 class Maneuver:
     """Drives the legs, one after the other."""
 
-    def __init__(self, profile: VehicleProfile, legs: Sequence[Leg]) -> None:
+    def __init__(self, profile: VehicleProfile, legs: Sequence[Leg], *, brisk: bool = False) -> None:
+        """``brisk``: through open space, as fast as usual."""
         self._profile = profile
+        self._most = profile.max_speed if brisk else min(
+            config.VEHICLE_MANEUVER_SPEED, 0.6 * profile.max_speed
+        )
         self._legs = list(legs)
         self.lost = False
         """It is no longer where the way is."""
@@ -365,10 +377,41 @@ class Maneuver:
             curve = max(-1.0 / p.min_turn_radius, min(1.0 / p.min_turn_radius, curve))
         rest = max(left, sum(math.dist(a[:2], b[:2]) for a, b in zip(leg.poses[nearest:], leg.poses[nearest + 1 :], strict=False)))
         speed = min(
-            config.VEHICLE_MANEUVER_SPEED, 0.6 * p.max_speed, _to_stop_within(max(_REACHED, rest), p.brake, p.reaction),
+            self._most, _to_stop_within(max(_REACHED, rest), p.brake, p.reaction),
             p.max_turn / max(1e-6, abs(curve)),
         )
         return DriveCommand(leg.gear * speed, speed * curve)
+
+
+def make_room(profile: VehicleProfile, grid: LocalGrid, now: Odometry) -> list[Leg]:
+    """A few steps straight ahead or back, to where it can turn: half out of a door its tail
+    is still between the posts. Empty if there is no more room there than here."""
+    ix, iy = np.nonzero(grid.occupied)
+    cells = (np.stack([ix, iy], axis=1) + grid.corner + 0.5) * CELL
+    c, s = math.cos(now.yaw), math.sin(now.yaw)
+    enough = profile.radius + profile.margin + 2.0 * CELL
+
+    def room(gone: float) -> float:
+        apart = np.hypot(cells[:, 0] - now.x - gone * c, cells[:, 1] - now.y - gone * s)
+        return min(enough, float(apart.min(initial=np.inf)))
+
+    outline = np.array(body_outline(profile.footprint, profile.margin, CELL * 0.9))
+    best, legs = room(0.0) + CELL / 2.0, []
+    for way in (FORWARD, BACK):
+        for far in np.arange(1, 7) * CELL:
+            x, y = now.x + way * far * c, now.y + way * far * s
+            there, age = grid.look(
+                x + c * outline[:, 0] - s * outline[:, 1], y + s * outline[:, 0] + c * outline[:, 1], now.t
+            )
+            if there.any() or (age > config.VEHICLE_FREE_VALID_SECONDS).mean() > 0.5:
+                break
+            if (now_room := room(way * far)) > best:
+                best = now_room
+                n = round(far / CELL) * 2
+                legs = [Leg(way, tuple(
+                    (now.x + (x - now.x) * k / n, now.y + (y - now.y) * k / n, now.yaw) for k in range(n + 1)
+                ))]
+    return legs
 
 
 def _to_stop_within(rest: float, brake: float, reaction: float) -> float:

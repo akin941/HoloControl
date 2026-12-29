@@ -35,11 +35,8 @@ corner to the other, 300 s at most:
 |---|---|---|
 | goal reached | houses 3 and 5 of 1 to 5; twice stuck, once out of time | houses 1 to 8, in 60 to 170 s |
 | dead end 20 m long, goal behind its end | gave up after 296 s | 118 s |
-| doors 0.9 m wide, tighter for a rover that wants 0.6 m | not tried | houses 1 and 3; not house 5, out of time |
 
-**Doors as narrow as real ones are the weak spot:** it gets through, with several attempts at
-each. In random clutter 60 of 60 rover runs and 60 of 60 car runs arrived, shortly before the
-last changes to the memory.
+Doors as narrow as real ones needed more: see Doorways.
 
 ## Following
 
@@ -58,9 +55,53 @@ front when it starts, and keeps the distance asked for (`vehicle/follower.py`,
 
 ## Doorways
 
-Two things found on the way: a manoeuvre the governor refuses is no longer tried again at
-once, another beginning is; and a passage that is only just too narrow by the planner's
-coarse measure is dear, not closed, since the governor measures exactly.
+- A manoeuvre the governor refuses is no longer tried again at once, another beginning is.
+- A passage that is only just too narrow by the planner's coarse measure is dear, not
+  closed, since the governor measures exactly.
+- **Stuck before a narrow passage it lines up** (`vehicle/doorway.py`, 2026-12-29): to a place
+  right in front of it, turn, look again from there, straight through. A way that bends
+  towards a door leads into it at a slant, and a slanting box is wider than a straight one.
+  Lining up before *every* narrow door was tried as well. It took longer (24 instead of 18 s
+  for one door, half of 8 runs) and was less reliable, so it is done only when stuck.
+
+- **It makes room before it turns.** Half out of a door the tail is still between the posts
+  and the governor refuses to turn, rightly; 0.3 m straight on is all it takes.
+- **A narrow place seen to be free is dear in the memory, not closed.** Its cells are 0.2 m
+  wide, and a door of 0.9 m could vanish between them. What was never seen beside a wall
+  stays closed: it is rather a bit of the wall that was not.
+- A search that runs out of time goes as far as it got, instead of giving up.
+
+The eight houses with doors 0.9 m wide, 300 s at most:
+
+| | before | now |
+|---|---|---|
+| goal reached | houses 1, 3 and 7; three stuck, two out of time | all but house 8, which takes 350 s |
+
+With doors 1.2 m wide all eight are reached as before (60 to 171 s). In random clutter 40 of 40
+rover runs arrive and 39 of 40 car runs: car 6 tries a gap hardly wider than itself again and
+again, and does not think of another way. (An earlier table here said 60 of 60; that was
+measured before the last changes of that day, and was no longer true.)
+
+The governor's grid has cells of 0.1 m. With 0.1 m of margin on each side a vehicle 0.4 m wide
+needs 0.6 m of cells that are surely free, which a door of 0.8 m has only with luck. That is
+the limit for this vehicle, and it is the governor's, so it stays.
+
+## Time
+
+One control step has 50 ms. Three pieces of work were rewritten so that they give exactly
+what they gave before (every command and position of three runs was compared, and
+`tests/test_vehicle_speed.py` compares each with the plain way of doing it): finding the
+nearest known points, the way on the coarse grid, and the lookup for a new scan. The memory
+now works out the way again once a second instead of all the time, and the simulator draws
+what stands still only once.
+
+One core of the simulator's container, 8 s of driving, everything included (the simulated
+world and sensors too):
+
+| | before | now |
+|---|---|---|
+| house 3: half of the steps under / the longest | 45 / 143 ms | 20 / 94 ms |
+| furnished room | 39 / 86 ms | 17 / 50 ms |
 
 ## Tried and left out: stepping aside
 
