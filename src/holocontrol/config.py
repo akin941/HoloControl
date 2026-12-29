@@ -978,8 +978,8 @@ VEHICLE_MANEUVER_AFTER_SECONDS: float = 3.0
 # this.
 VEHICLE_MANEUVER_SPEED: float = 1.0
 # Places looked at in one control step, and before giving up. MEASURED in the simulator's
-# container: 100 take 15 to 30 ms of the 50 there are.
-VEHICLE_MANEUVER_PLACES_A_STEP: int = 100
+# container: 80 take 15 to 45 ms of the 50 there are, more for a larger vehicle.
+VEHICLE_MANEUVER_PLACES_A_STEP: int = 80
 VEHICLE_MANEUVER_PLACES: int = 6000
 # A way that is not allowed for this long is given up for another one. After a search that
 # found nothing it waits as long: the surroundings must have a chance to change.

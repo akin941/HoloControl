@@ -40,6 +40,8 @@ _WALKED_ON_SECONDS = 3.0
 _REFUSED_SECONDS = 20.0
 _FAILED_COST = 60.0
 _MOST_ROUNDS = 3
+_PLAN_SECONDS = 0.5
+_AHEAD_SECONDS = 0.15
 _MEET_COST = 10.0  # where something will be when the vehicle gets there
 
 
@@ -63,6 +65,7 @@ class Planner:
         self._again_at = -math.inf
         self._refused: dict[tuple[int, int], float] = {}
         """What the governor did not allow, and when: something else is tried next."""
+        self._helped_at = -math.inf
         self.failures = Failures(profile)
         self._door: doorway.Doorway | None = None
         self._door_rounds = 0
@@ -89,11 +92,8 @@ class Planner:
         way_out = self._way_out(grid, now, t, beings)
         if way_out is not None:
             return way_out
-        if not 0.0 <= t - self._planned_at < 0.5:
-            self._planned_at = t
-            self.path = self._plan(grid, now, t, beings)
-            if self._door is None:
-                self._door, self._door_rounds = self._door_ahead(grid, now, t), 0
+        if not 0.0 <= t - self._planned_at < _PLAN_SECONDS:
+            self._plan_anew(grid, now, t, beings)
         if self._door is not None:
             if self._door_rounds and (moving or abs(now.velocity.turn) > 0.05):
                 return STOP  # stand to look, before it goes in
@@ -108,6 +108,28 @@ class Planner:
             return self._maneuver.command(now)
         # Asked to go and not allowed to: face the way first, where possible.
         return self._follow(now, held_up=self._is_held_up(t)) if self.path else STOP
+
+    def _plan_anew(
+        self, grid: LocalGrid, now: Odometry, t: float, beings: Sequence[Being]
+    ) -> None:
+        self._planned_at = t
+        self.path = self._plan(grid, now, t, beings)
+        if self._door is None:
+            self._door, self._door_rounds = self._door_ahead(grid, now, t), 0
+
+    def think_ahead(
+        self, grid: LocalGrid, now: Odometry, t: float, beings: Sequence[Being] = ()
+    ) -> None:
+        """Do now what ``command`` would have to do soon. For steps that have little else to
+        do: together with a new scan it would take too long. May be left out."""
+        self._helped_at = t
+        if self._search is not None:
+            self._search.work(config.VEHICLE_MANEUVER_PLACES_A_STEP)
+        elif (
+            self._maneuver is None and not self.arrived(now)
+            and t - self._planned_at >= _PLAN_SECONDS - _AHEAD_SECONDS
+        ):
+            self._plan_anew(grid, now, t, beings)
 
     def _door_ahead(self, grid: LocalGrid, now: Odometry, t: float) -> doorway.Doorway | None:
         """The narrow passage it is stuck at. Most are gone through without this, and
@@ -131,6 +153,10 @@ class Planner:
     @property
     def maneuvering(self) -> bool:
         return self._maneuver is not None
+
+    @property
+    def searching(self) -> bool:
+        return self._search is not None
 
     def _way_out(
         self, grid: LocalGrid, now: Odometry, t: float, beings: Sequence[Being]
@@ -161,7 +187,8 @@ class Planner:
                 self._stuck_since = t - config.VEHICLE_MANEUVER_AFTER_SECONDS
             return STOP
         if self._search is not None:
-            self._search.work(config.VEHICLE_MANEUVER_PLACES_A_STEP)
+            helped = 0.0 <= t - self._helped_at <= 2.0 * _AHEAD_SECONDS
+            self._search.work(config.VEHICLE_MANEUVER_PLACES_A_STEP // (3 if helped else 1))
             if not self._search.done:
                 return STOP
             legs, self._search = self._search.legs, None

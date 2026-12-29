@@ -101,6 +101,12 @@ world and sensors too):
 | | before | now |
 |---|---|---|
 | house 3: half of the steps under / the longest | 45 / 143 ms | 20 / 94 ms |
+
+Later the same day, thinking that can wait was moved to steps without a new scan
+(`Planner.think_ahead`): the longest step in the first 25 s is now 55 ms, the simulated world
+not counted, against 88 measured the same way before. Again 7 of 8 houses with 0.9 m doors
+within 300 s (now it is house 2 that is not done in time), all 8 with 1.2 m doors, 40 of 40
+cars and 40 of 40 rovers.
 | furnished room | 39 / 86 ms | 17 / 50 ms |
 
 ## Tried and left out: stepping aside

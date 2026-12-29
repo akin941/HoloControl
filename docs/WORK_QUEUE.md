@@ -56,9 +56,10 @@ Fifth round, the same day:
 
 | # | What | Why here | State |
 |---|---|---|---|
-| 26 | Everything on a real Mac, on GitHub's machines | the code that only a Mac can run had only met stand-ins; whatever is wrong there should not be found by the owner | running |
+| 26 | Everything on a real Mac, on GitHub's machines | the code that only a Mac can run had only met stand-ins; whatever is wrong there should not be found by the owner | done: the owner's kind of machine (macOS 26, Apple silicon) runs the suite, Apple's real mouse, window and screen calls with nothing sent, and every model once. The first run failed 16 tests, all of them the tests' own fault; it also showed that the control page's server waited 35 s for an answer from the network, which is gone |
 | 27 | Known security flaws in what is installed | Dependabot could not update two packages by itself | Pillow 13.0.0. protobuf stays at 4.25.9, which mediapipe 0.10.21 needs: its flaw is in reading JSON into messages, which nothing here does |
-| 28 | A bound for the longest control step | half take 20 ms, the longest 94 of the 50 there are | |
+| 28 | A bound for the longest control step | half take 20 ms, the longest 94 of the 50 there are | what can wait is done in steps without a new scan, and never two such things at once. Longest now 55 to 61 ms; over 50 ms: 3 of 501 steps in a house (11 before), 1 of 601 for a car (32 before) |
+| 29 | Giving way to what crosses | something that looks out for nobody runs into the vehicle that waits for it | tried, no benefit, taken out: 65 of 100 crossings ended well with it, 68 without. Noticing a ship from 9.8 instead of 4.7 m made standing walls count as moving in most steps, whatever the margin |
 
 ## Waits for the owner
 

@@ -8,6 +8,10 @@ this project uses semantic versioning from 0.2.0 onward.
 ### Added
 - Pillow 13.0.0, which closes several dozen security flaws. After pulling, run
   `uv sync --extra dev --extra spatial`.
+- The control page opens at once on a Mac: its server asked the network for the computer's
+  name first, which could take half a minute.
+- Tested on macOS with every push, on GitHub's machines. No camera there, and no mouse is moved.
+- The simulator's longest control steps are shorter: thinking that can wait is spread out.
 - **The guided trial speaks Turkish** where the computer does, or with `--language tr`.
 - Vehicles line up before a narrow door when they are stuck at it, make room before they
   turn, take another way after three failures, and decide in half the time. Simulator only.

@@ -144,17 +144,21 @@ class Search:
                 return far
             at = list(free[((free - np.array(at)) ** 2).sum(axis=1).argmin()])
         far[at[0] + 1, at[1] + 1] = 0.0
-        inner = far[1:-1, 1:-1]
+        steps = [(i, j, cell * math.hypot(i, j)) for i in (-1, 0, 1) for j in (-1, 0, 1) if i or j]
+        # Only around what changed last can anything change next.
+        low, high = np.array(at) + 1, np.array(at) + 2
         for _ in range(4 * n):
-            nearest = np.minimum.reduce([
-                far[1 + i : n + 1 + i, 1 + j : n + 1 + j] + (cell if i == 0 or j == 0 else cell * math.sqrt(2.0))
-                for i in (-1, 0, 1) for j in (-1, 0, 1) if i or j
-            ])
-            nearest[walls] = np.inf
+            (a, b), (c, d) = np.maximum(low - 1, 1), np.minimum(high + 1, n + 1)
+            nearest = np.minimum.reduce([far[a + i : c + i, b + j : d + j] + far_by for i, j, far_by in steps])
+            nearest[walls[a - 1 : c - 1, b - 1 : d - 1]] = np.inf
+            inner = far[a:c, b:d]
             nearer = nearest < inner - 1e-9
             if not nearer.any():
                 break
             inner[nearer] = nearest[nearer]
+            rows, columns = np.flatnonzero(nearer.any(axis=1)), np.flatnonzero(nearer.any(axis=0))
+            low = np.array([a + rows[0], b + columns[0]])
+            high = np.array([a + rows[-1] + 1, b + columns[-1] + 1])
         return far
 
     def _to_go(self, x: float, y: float) -> float:

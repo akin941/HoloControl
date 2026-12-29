@@ -36,6 +36,7 @@ class Navigator:
         """There from the first satellite position on."""
         self.memory: Memory | None = Memory(controller.profile)
         self._learned_at = -math.inf
+        self._waited = False
         self._controller, self._scanner = controller, scanner
 
     def on_map(self, here: Odometry) -> Odometry:
@@ -46,6 +47,8 @@ class Navigator:
         self, readings: list[RangeReading], t: float, fixes: Sequence[PositionFix] = ()
     ) -> None:
         """Call after the controller has taken the same readings."""
+        # A step with a new scan has enough to do. Whatever can wait is left for the others.
+        quiet = not readings
         try:
             self._recognize(readings, t)
             if fixes and self.anchor is None:
@@ -62,25 +65,35 @@ class Navigator:
                 x, y = self.anchor.from_earth(x, y)
             self.planner.goal = self.localizer.from_map(x, y) if self.localizer else (x, y)
             if self.memory is not None and here is not None:
-                self._remember(self.memory, here, (x, y), t)
+                self._remember(self.memory, here, (x, y), t, quiet)
+            if quiet and here is not None:
+                governor = self._controller.governor
+                self.planner.think_ahead(
+                    governor.grid, here, t, governor.located(t, here.x, here.y)
+                )
         except Exception:
             self._controller.halt()
             raise
 
     def _remember(
-        self, memory: Memory, here: Odometry, goal: tuple[float, float], t: float
+        self, memory: Memory, here: Odometry, goal: tuple[float, float], t: float, quiet: bool
     ) -> None:
         grid, at = self._controller.governor.grid, self.on_map(here)
         if not 0.0 <= t - self._learned_at < _LEARN_SECONDS:
             self._learned_at = t
             memory.learn(grid, here, at, t)
-        else:
+        elif self.planner.searching:
+            pass  # it stands, and thinks about something else
+        elif quiet or self._waited:
+            self._waited = False
             failures = self.planner.failures
             memory.avoid = [
                 (*(self.localizer.point_on_map(x, y) if self.localizer else (x, y)), failures.reach)
                 for x, y in failures.places(t)
             ]
             memory.think(at.x, at.y, goal)
+        else:
+            self._waited = True  # but not for ever: a scan may come every time
         # Well inside the grid, which the vehicle is seldom exactly in the middle of.
         way = memory.towards(at.x, at.y, 0.3 * grid.cells * CELL)
         if self.localizer is not None:

@@ -8,10 +8,14 @@ from itertools import pairwise
 import numpy as np
 import pytest
 
-from holocontrol.sim.world import Obstacle, World
-from holocontrol.vehicle.grid import _BINS, _Within
+from holocontrol.sim.run import Simulation
+from holocontrol.sim.scenario import Scenario
+from holocontrol.sim.world import Obstacle, SimSensor, World
+from holocontrol.spatial.frames import Mount
+from holocontrol.vehicle.commands import PROFILES, DriveCommand, Odometry
+from holocontrol.vehicle.grid import _BINS, LocalGrid, _Within
 from holocontrol.vehicle.localizer import _Nearest
-from holocontrol.vehicle.planner import _cheapest
+from holocontrol.vehicle.planner import Planner, _cheapest
 
 
 @pytest.mark.parametrize("seed", range(4))
@@ -86,3 +90,53 @@ def test_what_stands_is_drawn_once_and_what_walks_every_time():
     world = World([still, walker])
     assert world.outline(still, 0.0) is world.outline(still, 7.0)
     assert world.outline(walker, 2.0)[:, 0].mean() == pytest.approx(3.0)
+
+
+# -- what can wait is done when there is little else to do -----------------------------------
+
+
+def _counted(monkeypatch, planner):
+    planned = []
+    plan = planner._plan
+    monkeypatch.setattr(planner, "_plan", lambda grid, now, t, beings: (planned.append(t), plan(grid, now, t, beings))[1])
+    return planned
+
+
+def _free_grid():
+    grid = LocalGrid()
+    grid.follow(0.0, 0.0)
+    grid.free_at[:] = 0.0
+    return grid
+
+
+def _moving(t):
+    return Odometry(t, 0.0, 0.0, 0.0, DriveCommand(0.5))
+
+
+def test_a_plan_made_ahead_is_not_made_again(monkeypatch):
+    planner, grid = Planner(PROFILES["rover"], (6.0, 0.0)), _free_grid()
+    planned = _counted(monkeypatch, planner)
+    for i in range(40):
+        t = i * 0.05
+        planner.command(grid, _moving(t), t)
+        if i % 2:  # no scan in this step
+            planner.think_ahead(grid, _moving(t), t)
+    assert len(planned) <= 6 and all(round(t / 0.05) % 2 for t in planned[1:])
+    assert max(np.diff(planned)) <= 0.5
+
+
+def test_nobody_has_to_think_ahead(monkeypatch):
+    planner, grid = Planner(PROFILES["rover"], (6.0, 0.0)), _free_grid()
+    planned = _counted(monkeypatch, planner)
+    for i in range(40):
+        planner.command(grid, _moving(i * 0.05), i * 0.05)
+    assert len(planned) == 4 and planner.path
+
+
+def test_the_way_is_worked_out_even_if_every_step_has_a_scan():
+    lidar = SimSensor("roof", "lidar", Mount(z=1.0), 360.0, 10.0, 20.0, 0.05)
+    walls = (Obstacle(4.0, 0.0, length=0.2, width=6.0),)
+    run = Simulation(Scenario(PROFILES["rover"], (0, 0, 0), (lidar,), walls, (8.0, 0.0), (), 2.0))
+    for _ in run:
+        pass
+    assert run.navigator.memory._to_go is not None and run.planner.path
